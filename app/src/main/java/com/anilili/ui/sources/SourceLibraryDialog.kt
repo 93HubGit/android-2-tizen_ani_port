@@ -8,9 +8,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.*
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.InstalledExtensionSource
+import com.anilili.data.extensions.SourceForegroundStatus
 import com.anilili.data.library.*
 import com.anilili.data.model.MediaKind
 import com.anilili.data.model.ReadingDownload
@@ -29,7 +32,7 @@ private data class LibraryRequest(val profile: String, val revision: Long, val k
     val query: String, val status: String?, val hideAdult: Boolean, val history: Boolean, val groupId: String?)
 private class LibraryLoad(val request: LibraryRequest, val account: AccountScope?,
     val page: SourceLibraryPage?, val error: String? = null, val group: SourceGroup? = null)
-private class LibrarySelection(val source: InstalledExtensionSource, val saved: SavedSourceItem, val account: AccountScope, val resume: Boolean)
+private class LibrarySelection(val source: InstalledExtensionSource, val saved: SavedSourceItem, val account: AccountScope, val unitId: String?)
 private class OfflineSelection(val account: AccountScope, val record: ReadingDownload? = null)
 private class GroupSelection(val account: AccountScope, val media: com.anilili.data.model.MediaRef?)
 private class LibraryActions(val account: AccountScope, val row: SourceLibraryEntry, val group: SourceGroup?)
@@ -45,6 +48,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     var query by rememberSaveable(profile) { mutableStateOf("") }
     var history by rememberSaveable(profile) { mutableStateOf(false) }
     var groupId by rememberSaveable(profile) { mutableStateOf<String?>(null) }
+    var groupUnits by rememberSaveable(profile, groupId) { mutableStateOf(false) }
     var cursors by rememberSaveable(profile, kindName, status, query, history, hideAdult, groupId) { mutableStateOf(listOf(0)) }
     val offset = cursors.last()
     val kind = MediaKind.entries.firstOrNull { it.name == kindName }
@@ -73,9 +77,9 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         return
     }
     selected?.let { selection ->
-        key(selection.source.ownerKey, selection.source.lifecycle, selection.saved.item.ref.target, selection.account, selection.resume) {
+        key(selection.source.ownerKey, selection.source.lifecycle, selection.saved.item.ref.target, selection.account, selection.unitId) {
             SourceBrowseDialog(selection.source, { selected = null }, onVideoReady = onVideoReady, initialItem = selection.saved.item,
-                initialAccount = selection.account, initialUnitId = if (selection.resume) selection.saved.unitId else null)
+                initialAccount = selection.account, initialUnitId = selection.unitId)
         }
         return
     }
@@ -100,6 +104,27 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     }
     val current = load?.takeIf { it.request == request }
     val entries = current?.page?.entries.orEmpty().filter { !hideAdult || it.isAdult == false }
+    val configuration by SettingsStore.extensionConfigurationRevision.collectAsState()
+    val registry by AppGraph.sourceRegistry.changes.collectAsState()
+    val preferDub by SettingsStore.preferDub.collectAsState()
+    var active by remember(profile, groupId) { mutableStateOf(false) }
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    DisposableEffect(lifecycle, profile, groupId, groupUnits) {
+        var window: AutoCloseable? = null
+        fun start() { if (groupUnits && groupId != null && window == null) window = SourceForegroundStatus.enter(); active = true }
+        fun stop() { active = false; window?.close(); window = null }
+        val observer = LifecycleEventObserver { _, event -> when (event) {
+            Lifecycle.Event.ON_START -> start()
+            Lifecycle.Event.ON_STOP -> stop()
+            else -> Unit
+        } }
+        lifecycle?.addObserver(observer)
+        if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
+        onDispose { lifecycle?.removeObserver(observer); stop() }
+    }
+    val groupCache = remember(current?.account, groupId, revision, configuration, registry, hideAdult, preferDub, active) {
+        SourceGroupUnitCache { ref -> sourceGroupUnitRows(checkNotNull(current?.account), ref, preferDub, hideAdult) }
+    }
     fun groupWrite(account: AccountScope, operation: suspend () -> Unit) {
         if (opening) return
         opening = true; message = null
@@ -110,7 +135,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
             finally { opening = false }
         }
     }
-    fun open(row: SourceLibraryEntry, resume: Boolean) {
+    fun open(row: SourceLibraryEntry, resume: Boolean, unitId: String? = null) {
         val account = current?.account ?: return
         if (opening) return
         opening = true; message = null
@@ -129,7 +154,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
                     val installed = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == saved.ownerKey && it.active }
                     AppGraph.requireReadingAccount(account)
                     if (installed == null) message = "The saved source is not installed. Return to Sources to restore it."
-                    else selected = LibrarySelection(installed, saved, account, resume)
+                    else selected = LibrarySelection(installed, saved, account, if (resume) saved.unitId else unitId)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = "This title could not be opened. Review its original source and settings, then retry." }
@@ -151,6 +176,10 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
             FilterChip(!history, { history = false }, { Text("My List") }, modifier = Modifier.focusHighlight())
             FilterChip(history, { history = true }, { Text("History") }, modifier = Modifier.focusHighlight())
         }
+        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!groupUnits, { groupUnits = false }, { Text("Titles") }, modifier = Modifier.focusHighlight())
+            FilterChip(groupUnits, { groupUnits = true }, { Text("Episodes / chapters") }, modifier = Modifier.focusHighlight())
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { FilterChip(kind == null, { kindName = null }, { Text("All") }, modifier = Modifier.focusHighlight()) }
             items(MediaKind.entries) { option ->
@@ -163,11 +192,13 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         if (current == null || opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         (message ?: current?.error)?.let { Text(it); MidnightQuietAction("Retry", { retry++; message = null }, enabled = !opening) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            current?.group?.let { group -> current?.account?.let { account ->
+            if (!groupUnits) current?.group?.let { group -> current?.account?.let { account ->
                 item(key = "group-cover:${group.id}") { SourceGroupCover(account, group) }
             } }
             if (current?.page != null && entries.isEmpty()) item { Text("No source titles match these filters.") }
-            items(entries, key = { "${it.ref.kind}:${it.ref.mediaKey}" }) { row ->
+            if (groupId != null && groupUnits) {
+                if (active) sourceGroupUnits(entries, groupCache, !opening) { member, unit -> open(member, false, unit) }
+            } else items(entries, key = { "${it.ref.kind}:${it.ref.mediaKey}" }) { row ->
                 val cover = current?.group?.coverAssetId == sourceGroupCoverId(row.ref)
                 MidnightSettingRow(row.title, description = "${row.ref.kind.name.lowercase()} · ${sourceLibraryStatusLabel(row.ref.kind, row.status)}" + if (cover) " · Group cover" else "",
                     enabled = !opening, onClick = { open(row, false) })
