@@ -6,23 +6,26 @@ import com.anilili.data.privacy.IncognitoMode
 import java.time.LocalDate
 import kotlinx.serialization.json.*
 
+/** UPDATED moves Continue without another completion delivery. */
+internal enum class LegacyCompletionResult { IGNORED, UPDATED, COMPLETED }
+
 /** Apply within the caller's IO transaction; external effects run only after its successful return. */
 internal fun MediaDatabase.Transaction.completeLegacyEpisode(
     account: AccountScope, anilistId: Int, watchedEpisode: Double, nextEpisode: Double?, nextEpisodeTitle: String?,
     seriesCompleted: Boolean, totalEpisodes: Int?, privateSession: Boolean, markLocally: Boolean,
     dismissal: DismissedRemoteRow?, queueSavedSync: Boolean, today: LocalDate = LocalDate.now(),
-): Boolean {
+): LegacyCompletionResult {
     requireLocalMutation(); requireAccountScope(account)
-    if (privateSession || IncognitoMode.on) return false
+    if (privateSession || IncognitoMode.on) return LegacyCompletionResult.IGNORED
     val ordinal = legacyOrdinal(watchedEpisode)
     nextEpisode?.let(::legacyOrdinal)
     require(totalEpisodes == null || totalEpisodes >= 0)
     require(dismissal == null || dismissal.anilistId == anilistId)
     val state = legacyLibraryState()
-    val existing = state.history.firstOrNull { it.anilistId == anilistId } ?: return false
-    if (existing.episodeNumber != watchedEpisode) return false
+    val existing = state.history.firstOrNull { it.anilistId == anilistId } ?: return LegacyCompletionResult.IGNORED
+    if (existing.episodeNumber != watchedEpisode) return LegacyCompletionResult.IGNORED
     val updated = historyAfterEpisodeWatched(existing, watchedEpisode, nextEpisode, nextEpisodeTitle, seriesCompleted)
-    if (updated == existing) return false
+    if (updated == existing) return LegacyCompletionResult.IGNORED
     val ref = legacyAndroidAnimeRef(anilistId)
     val libraryKey = "${ref.kind}:${ref.mediaKey}"
     val library = requireNotNull(entity(LocalCollection.LIBRARY, libraryKey))
@@ -30,7 +33,11 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
     val now = System.currentTimeMillis()
     val unitId = "legacy-episode:$ordinal"
     val progress = requireNotNull(entity(LocalCollection.PROGRESS, "$libraryKey:unit:$unitId"))
-    put(LocalEntity(progress.collection, JsonObject(progress.value + buildJsonObject { put("completed", true); put("updatedAt", now) })))
+    val firstCompletion = progress.value["completed"]?.jsonPrimitive?.booleanOrNull != true
+    val countActivity = shouldRecordWatchActivity(existing, watchedEpisode)
+    if (firstCompletion || countActivity) {
+        put(LocalEntity(progress.collection, JsonObject(progress.value + buildJsonObject { put("completed", true); put("updatedAt", now) })))
+    }
     put(legacyLocalRow("unit", anilistId) {
         put("unitId", unitId); put("watched", true); put("unwatched", false); put("resumeKey", JsonNull)
     })
@@ -99,7 +106,7 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
         })
     }
     put(LocalEntity(LocalCollection.LIBRARY, JsonObject(nextLibrary)))
-    if (shouldRecordWatchActivity(existing, watchedEpisode)) {
+    if (countActivity) {
         val day = today.toEpochDay()
         val count = state.activityDays[day] ?: 0
         check(count < Int.MAX_VALUE) { "Local activity count is full" }
@@ -108,5 +115,5 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
             remove(LocalCollection.ANIME_LOCAL, "activity:$it")
         }
     }
-    return true
+    return if (firstCompletion || countActivity || seriesCompleted) LegacyCompletionResult.COMPLETED else LegacyCompletionResult.UPDATED
 }

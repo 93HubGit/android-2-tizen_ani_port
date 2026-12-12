@@ -74,7 +74,7 @@ class LegacyEpisodeCompletionTest {
             })))
         }
         val revision = database.changes.value
-        assertTrue(complete(account))
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account))
         assertEquals(revision + 1, database.changes.value)
         database.transaction("profile") {
             val state = legacyLibraryState()
@@ -88,9 +88,9 @@ class LegacyEpisodeCompletionTest {
             assertEquals(JsonPrimitive(7.5), entity(LocalCollection.LIBRARY, key)!!.value["score"])
         }
         val afterNext = snapshot(); val nextRevision = database.changes.value
-        assertFalse(complete(account, episode = 2.0, next = null, final = true))
+        assertEquals(LegacyCompletionResult.IGNORED, complete(account, episode = 2.0, next = null, final = true))
         assertEquals(afterNext, snapshot()); assertEquals(nextRevision, database.changes.value)
-        assertTrue(complete(account, episode = 3.0, next = null, final = true, dismissal = DismissedRemoteRow(42, 3), queue = true))
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account, episode = 3.0, next = null, final = true, dismissal = DismissedRemoteRow(42, 3), queue = true))
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
         database.transaction("profile") {
             val state = legacyLibraryState()
@@ -110,19 +110,33 @@ class LegacyEpisodeCompletionTest {
             assertEquals(1234L, positions.getValue("legacy-episode:3").value.getValue("positionMs").jsonPrimitive.long)
         }
         val finished = snapshot(); val finishedRevision = database.changes.value
-        assertFalse(complete(account, episode = 3.0, next = null, final = true, queue = true))
+        assertEquals(LegacyCompletionResult.IGNORED, complete(account, episode = 3.0, next = null, final = true, queue = true))
         assertEquals(finished, snapshot()); assertEquals(finishedRevision, database.changes.value)
     }
 
     @Test fun caughtUpCompletionClaimsLocalHistoryAndLaterAdvancementDoesNotCountTheEpisodeAgain() = runBlocking<Unit> {
-        database.importLegacyProfile("profile", source())
-        val account = database.accountScope("profile")
-        assertTrue(complete(account, next = null))
+        val account = boundFixture()
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account, next = null))
         database.transaction("profile") { assertFalse(legacyLibraryState().history.single().fromRemote); assertEquals(3, legacyLibraryState().activityDays[20784L]) }
         val before = snapshot(); val revision = database.changes.value
-        assertFalse(complete(account, next = null)); assertEquals(before, snapshot()); assertEquals(revision, database.changes.value)
-        assertTrue(complete(account))
-        database.transaction("profile") { assertEquals(3.0, legacyLibraryState().history.single().episodeNumber, 0.0); assertEquals(3, legacyLibraryState().activityDays[20784L]) }
+        assertEquals(LegacyCompletionResult.IGNORED, complete(account, next = null)); assertEquals(before, snapshot()); assertEquals(revision, database.changes.value)
+        val completedIntents = database.transaction("profile") { outbox(true).filter { it.collection == LocalCollection.PROGRESS && it.entityKey.endsWith("unit:legacy-episode:2") } }
+        assertEquals(LegacyCompletionResult.UPDATED, complete(account))
+        database.transaction("profile") {
+            assertEquals(3.0, legacyLibraryState().history.single().episodeNumber, 0.0); assertEquals(3, legacyLibraryState().activityDays[20784L])
+            assertEquals(completedIntents, outbox(true).filter { it.collection == LocalCollection.PROGRESS && it.entityKey.endsWith("unit:legacy-episode:2") })
+        }
+    }
+
+    @Test fun laterFinalizationCanUpdateTheTitleWithoutDuplicatingItsCompletedUnitIntent() = runBlocking<Unit> {
+        val account = boundFixture()
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account, next = null))
+        val completedIntents = database.transaction("profile") { outbox(true).filter { it.collection == LocalCollection.PROGRESS && it.entityKey.endsWith("unit:legacy-episode:2") } }
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account, next = null, final = true, dismissal = DismissedRemoteRow(42, 2), queue = true))
+        database.transaction("profile") {
+            assertTrue(legacyLibraryState().history.isEmpty()); assertEquals(3, legacyLibraryState().activityDays[20784L])
+            assertEquals(completedIntents, outbox(true).filter { it.collection == LocalCollection.PROGRESS && it.entityKey.endsWith("unit:legacy-episode:2") })
+        }
     }
 
     @Test fun automaticAdvanceKeepsAClockThatArrivedOutsideTheOldResumeMap() = runBlocking<Unit> {
@@ -135,14 +149,14 @@ class LegacyEpisodeCompletionTest {
             put(LocalEntity(flags.collection, JsonObject(flags.value + ("resumeKey" to JsonNull))))
             assertNull(legacyLibraryState().history.single().resumeFor(3.0))
         }
-        assertTrue(complete(account))
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account))
         database.transaction("profile") { assertEquals(EpisodeResume(5555, 9000), legacyLibraryState().history.single().resumeFor(3.0)) }
     }
 
     @Test fun callerPolicyCanLeaveLocalFinishedAndSavedStateToItsExistingAccountOwner() = runBlocking<Unit> {
         database.importLegacyProfile("profile", source())
         val account = database.accountScope("profile")
-        assertTrue(complete(account, next = null, final = true, markLocally = false, dismissal = DismissedRemoteRow(42, 2), queue = true))
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account, next = null, final = true, markLocally = false, dismissal = DismissedRemoteRow(42, 2), queue = true))
         database.transaction("profile") {
             val state = legacyLibraryState()
             assertTrue(state.history.isEmpty()); assertEquals(listOf(42, 77), state.watchlist.map { it.anilistId })
@@ -159,7 +173,7 @@ class LegacyEpisodeCompletionTest {
         database.importLegacyProfile("profile", input)
         val account = database.accountScope("profile")
         database.transaction("profile") {
-            assertTrue(completeLegacyEpisode(account, -42, 2.0, null, null, true, 2, false, true, null, true, today))
+            assertEquals(LegacyCompletionResult.COMPLETED, completeLegacyEpisode(account, -42, 2.0, null, null, true, 2, false, true, null, true, today))
             assertEquals(listOf(99), legacyLibraryState().pendingSavedSync)
             assertEquals(-42, legacyLibraryState().watched.first().anilistId)
         }
@@ -169,15 +183,15 @@ class LegacyEpisodeCompletionTest {
         database.importLegacyProfile("profile", source())
         val guest = database.accountScope("profile")
         val before = snapshot(); val revision = database.changes.value
-        assertFalse(complete(guest, privateSession = true)); assertEquals(before, snapshot()); assertEquals(revision, database.changes.value)
-        assertTrue(IncognitoMode.set(true)); assertFalse(complete(guest)); assertTrue(IncognitoMode.set(false))
+        assertEquals(LegacyCompletionResult.IGNORED, complete(guest, privateSession = true)); assertEquals(before, snapshot()); assertEquals(revision, database.changes.value)
+        assertTrue(IncognitoMode.set(true)); assertEquals(LegacyCompletionResult.IGNORED, complete(guest)); assertTrue(IncognitoMode.set(false))
         assertEquals(before, snapshot()); assertEquals(revision, database.changes.value)
         val binding = CloudBinding("account", "remote")
         database.transaction("profile") { activateBinding(binding) }
         val boundRevision = database.changes.value
         try { complete(guest); fail("Stale guest scope accepted") } catch (_: StaleAccountScopeException) { }
         assertEquals(boundRevision, database.changes.value)
-        assertFalse(complete(database.accountScope("profile"))) // No implicit guest adoption.
+        assertEquals(LegacyCompletionResult.IGNORED, complete(database.accountScope("profile"))) // No implicit guest adoption.
         try { database.transaction("other") {
             completeLegacyEpisode(guest, 42, 2.0, null, null, true, 3, false, true, null, false, today)
         }; fail("Other profile accepted") } catch (_: StaleAccountScopeException) { }
@@ -200,7 +214,7 @@ class LegacyEpisodeCompletionTest {
         val account = boundFixture()
         val claimed = database.transaction("profile") { outbox(true) }
         assertTrue(claimed.isNotEmpty()); assertTrue(claimed.all { it.sent })
-        assertTrue(complete(account))
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(account))
         database.transaction("profile") {
             val pending = outbox(true)
             assertTrue(pending.containsAll(claimed)); assertTrue(pending.any { !it.sent })
@@ -212,7 +226,7 @@ class LegacyEpisodeCompletionTest {
         val account = boundFixture()
         val before = snapshot(); val revision = database.changes.value
         try { database.transaction("profile") {
-            assertTrue(completeLegacyEpisode(account, 42, 2.0, null, null, true, 3, false, true, DismissedRemoteRow(42, 2), true, today))
+            assertEquals(LegacyCompletionResult.COMPLETED, completeLegacyEpisode(account, 42, 2.0, null, null, true, 3, false, true, DismissedRemoteRow(42, 2), true, today))
             throw IOException("fixture interruption")
         }; fail("Interruption committed") } catch (_: IOException) { }
         assertEquals(revision, database.changes.value)
