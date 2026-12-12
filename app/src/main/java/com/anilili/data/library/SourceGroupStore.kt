@@ -30,10 +30,13 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
 
     private fun MediaDatabase.Transaction.allRows(parent: String? = null): MutableList<LocalEntity> {
         val result = mutableListOf<LocalEntity>()
-        // shortcut: editing order loads at most 20,000 rows; larger collections need sparse ranks.
+        var bytes = 0L
+        // shortcut: order edits load at most 20,000 rows/8 MiB; larger collections need sparse ranks.
         while (true) {
             val page = orderedGroups(parent, minOf(1000, 20_001 - result.size), result.size)
             check(result.size + page.size <= 20_000) { "This group is too large to reorder" }
+            bytes += page.sumOf { it.value.toString().toByteArray(Charsets.UTF_8).size.toLong() }
+            check(bytes <= 8L * 1024 * 1024) { "This group is too large to reorder" }
             result += page
             if (page.isEmpty()) return result
         }
@@ -106,6 +109,10 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
         requireAccountScope(account); requireGroup(id)
         entity(LocalCollection.GROUP_MEMBER, memberKey(id, ref))?.let { removeMember(it) }
         Unit
+    }
+    suspend fun ungroup(account: AccountScope, ref: MediaRef) = database.transaction(account.profileId) {
+        requireAccountScope(account)
+        groupsContaining(ref).forEach { removeMember(it) }
     }
 
     private fun MediaDatabase.Transaction.move(rows: MutableList<LocalEntity>, key: String, toIndex: Int) {

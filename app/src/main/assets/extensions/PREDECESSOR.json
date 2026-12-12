@@ -901,14 +901,14 @@
       "upstreamBlob": "c26089ecc3e71a9cd600c84a028a5c3a2869d874",
       "originalSha256": "b34093ce4a37727b16af9098d0337496b5512b805a333a7e02c852a1e83cabaf",
       "target": "app/src/main/java/com/anilili/data/library/SourceGroupStore.kt",
-      "adaptedSha256": "7961e682a67257c51bf65710d341375309e38a15766fdfe55e0aa85bbd3b6c11"
+      "adaptedSha256": "30d2c54138f3dc40ba4c710887cdeacc122311519e31b55071cfa76fd8e205fa"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3Nlcmllc19ncm91cHNfdGVzdC5kYXJ0",
       "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
       "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "ff7fd8503c0d05257160d1b732864957cdeb8fdc5dcc02eac2e97b1e81bf4f74"
+      "adaptedSha256": "37857aa09ceb2d0f1683209d092a3159cb6e37cc68b8bdf06aecc92797ba438d"
     }
   ],
   "adaptations": [

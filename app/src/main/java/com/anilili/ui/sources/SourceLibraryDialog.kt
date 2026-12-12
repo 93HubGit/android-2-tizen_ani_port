@@ -26,11 +26,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 private data class LibraryRequest(val profile: String, val revision: Long, val kind: MediaKind?, val offset: Int,
-    val query: String, val status: String?, val hideAdult: Boolean, val history: Boolean)
+    val query: String, val status: String?, val hideAdult: Boolean, val history: Boolean, val groupId: String?)
 private class LibraryLoad(val request: LibraryRequest, val account: AccountScope?,
-    val page: SourceLibraryPage?, val error: String? = null)
+    val page: SourceLibraryPage?, val error: String? = null, val group: SourceGroup? = null)
 private class LibrarySelection(val source: InstalledExtensionSource, val saved: SavedSourceItem, val account: AccountScope, val resume: Boolean)
 private class OfflineSelection(val account: AccountScope, val record: ReadingDownload? = null)
+private class GroupSelection(val account: AccountScope, val media: com.anilili.data.model.MediaRef?)
 
 @Composable
 internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit) {
@@ -42,7 +43,8 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     var status by rememberSaveable(profile) { mutableStateOf<String?>(null) }
     var query by rememberSaveable(profile) { mutableStateOf("") }
     var history by rememberSaveable(profile) { mutableStateOf(false) }
-    var cursors by rememberSaveable(profile, kindName, status, query, history, hideAdult) { mutableStateOf(listOf(0)) }
+    var groupId by rememberSaveable(profile) { mutableStateOf<String?>(null) }
+    var cursors by rememberSaveable(profile, kindName, status, query, history, hideAdult, groupId) { mutableStateOf(listOf(0)) }
     val offset = cursors.last()
     val kind = MediaKind.entries.firstOrNull { it.name == kindName }
     var retry by remember(profile) { mutableIntStateOf(0) }
@@ -50,7 +52,17 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     var message by remember(profile) { mutableStateOf<String?>(null) }
     var selected by remember(profile) { mutableStateOf<LibrarySelection?>(null) }
     var offline by remember(profile) { mutableStateOf<OfflineSelection?>(null) }
+    var groups by remember(profile) { mutableStateOf<GroupSelection?>(null) }
     var statusPicker by remember { mutableStateOf(false) }
+    groups?.let { selection ->
+        key(selection.account, selection.media) {
+            SourceGroupsDialog(selection.account, groupId, selection.media, onChoose = { chosen ->
+                if (selection.media == null) groupId = chosen
+                groups = null
+            }, onDismiss = { groups = null })
+        }
+        return
+    }
     offline?.let { selection ->
         key(selection.account, selection.record?.id) {
             com.anilili.ui.downloads.ReadingDownloadsScreen({ offline = null }, initialDownload = selection.record, initialAccount = selection.account)
@@ -65,25 +77,37 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         return
     }
     val scope = rememberCoroutineScope()
-    val request = LibraryRequest(profile, revision, kind, offset, query, status, hideAdult, history)
+    val request = LibraryRequest(profile, revision, kind, offset, query, status, hideAdult, history, groupId)
     val load by produceState<LibraryLoad?>(null, request, retry) {
         try {
             val account = AppGraph.mediaDatabase.accountScope(profile)
             AppGraph.requireReadingAccount(account)
+            val group = groupId?.let { requireNotNull(AppGraph.sourceGroups.get(account, it)) }
             var cursor = offset
             var page: SourceLibraryPage
             do {
-                page = AppGraph.sourceLibrary.page(account, kind, cursor, hideAdult = hideAdult, query = query, status = status, history = history)
+                page = AppGraph.sourceLibrary.page(account, kind, cursor, hideAdult = hideAdult, query = query, status = status, history = history, groupId = groupId)
                 cursor = page.nextOffset ?: cursor
                 yield()
             } while (page.entries.isEmpty() && page.nextOffset != null)
             AppGraph.requireReadingAccount(account)
-            value = LibraryLoad(request, account, page)
+            value = LibraryLoad(request, account, page, group = group)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { value = LibraryLoad(request, null, null, "The source library could not be loaded. Check available storage and retry.") }
     }
     val current = load?.takeIf { it.request == request }
     val entries = current?.page?.entries.orEmpty().filter { !hideAdult || it.isAdult == false }
+    fun groupWrite(operation: suspend (AccountScope) -> Unit) {
+        val account = current?.account ?: return
+        if (opening) return
+        opening = true; message = null
+        scope.launch {
+            try { AppGraph.requireReadingAccount(account); operation(account); AppGraph.requireReadingAccount(account) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "The group change could not be saved. Check your profile and storage, then retry." }
+            finally { opening = false }
+        }
+    }
     fun open(row: SourceLibraryEntry, resume: Boolean) {
         val account = current?.account ?: return
         if (opening) return
@@ -112,9 +136,14 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     }
     val dismiss = { if (!opening) onDismiss() }
     MidnightPage(onDismiss = dismiss) {
-        Text("Source library", style = MaterialTheme.typography.headlineSmall)
+        Text(current?.group?.name ?: "Source library", style = MaterialTheme.typography.headlineSmall)
+        MidnightQuietAction("Series groups", { current?.account?.let { groups = GroupSelection(it, null) } }, enabled = current?.account != null && !opening)
+        if (groupId != null) {
+            MidnightQuietAction("All source titles", { groupId = null }, enabled = !opening)
+            current?.group?.let { group -> MidnightQuietAction("Use automatic group cover", { groupWrite { AppGraph.sourceGroups.cover(it, group.id, null) } }, enabled = !opening) }
+        }
         MidnightQuietAction("Reading downloads", { current?.account?.let { offline = OfflineSelection(it) } }, enabled = current?.account != null && !opening)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (groupId == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!history, { history = false }, { Text("My List") }, modifier = Modifier.focusHighlight())
             FilterChip(history, { history = true }, { Text("History") }, modifier = Modifier.focusHighlight())
         }
@@ -132,9 +161,20 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (current?.page != null && entries.isEmpty()) item { Text("No source titles match these filters.") }
             items(entries, key = { "${it.ref.kind}:${it.ref.mediaKey}" }) { row ->
-                MidnightSettingRow(row.title, description = "${row.ref.kind.name.lowercase()} · ${sourceLibraryStatusLabel(row.ref.kind, row.status)}",
+                val cover = current?.group?.coverAssetId == sourceGroupCoverId(row.ref)
+                MidnightSettingRow(row.title, description = "${row.ref.kind.name.lowercase()} · ${sourceLibraryStatusLabel(row.ref.kind, row.status)}" + if (cover) " · Group cover" else "",
                     enabled = !opening, onClick = { open(row, false) })
                 if (row.unitId != null && row.watchedAt != null) MidnightQuietAction("Continue ${row.title}", { open(row, true) }, enabled = !opening)
+                MidnightQuietAction("Group ${row.title}", { current?.account?.let { groups = GroupSelection(it, row.ref) } }, enabled = !opening)
+                val group = current?.group
+                val index = row.groupIndex
+                if (group != null && index != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MidnightQuietAction("Move earlier", { groupWrite { AppGraph.sourceGroups.moveMember(it, group.id, row.ref, index - 1) } }, enabled = !opening && index > 0)
+                        MidnightQuietAction("Move later", { groupWrite { AppGraph.sourceGroups.moveMember(it, group.id, row.ref, index + 1) } }, enabled = !opening)
+                    }
+                    MidnightQuietAction("Use as group cover", { groupWrite { AppGraph.sourceGroups.cover(it, group.id, row.ref) } }, enabled = !opening && !cover)
+                }
             }
             if (cursors.size > 1) item { MidnightQuietAction("Previous page", { cursors = cursors.dropLast(1) }, enabled = !opening) }
             current?.page?.nextOffset?.let { next -> item { MidnightQuietAction("Next page", { cursors = cursors + next }, enabled = !opening) } }

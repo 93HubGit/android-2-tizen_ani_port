@@ -12,8 +12,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 internal val SOURCE_LIBRARY_STATUSES = listOf("CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING")
-internal class SourceLibraryEntry(val ref: MediaRef, val title: String, val status: String?, val isAdult: Boolean?, val saved: Boolean,
-    val unitId: String?, val watchedAt: Long?)
+internal data class SourceLibraryEntry(val ref: MediaRef, val title: String, val status: String?, val isAdult: Boolean?, val saved: Boolean,
+    val unitId: String?, val watchedAt: Long?, val groupIndex: Int? = null)
 internal class SourceLibraryPage(val entries: List<SourceLibraryEntry>, val nextOffset: Int?)
 internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem, val unitId: String?)
 
@@ -83,8 +83,9 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
     }
 
     suspend fun page(account: AccountScope, kind: MediaKind? = null, offset: Int = 0, limit: Int = 100,
-        hideAdult: Boolean = true, query: String = "", status: String? = null, history: Boolean = false): SourceLibraryPage = database.transaction(account.profileId) {
+        hideAdult: Boolean = true, query: String = "", status: String? = null, history: Boolean = false, groupId: String? = null): SourceLibraryPage = database.transaction(account.profileId) {
         requireAccountScope(account)
+        if (groupId != null) { validateLocalId(groupId); checkNotNull(entity(LocalCollection.GROUP, groupId)) }
         require(limit in 1..1000 && offset in 0..Int.MAX_VALUE - limit)
         require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES))
         val result = mutableListOf<SourceLibraryEntry>()
@@ -93,10 +94,14 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         while (result.size < limit && cursor - offset < 1000 && more) {
             val count = minOf(100, limit - result.size, Int.MAX_VALUE - cursor)
             if (count == 0) { more = false; break }
-            val rows = entities(LocalCollection.LIBRARY, kind, count, cursor)
+            val start = cursor
+            val rows = if (groupId == null) entities(LocalCollection.LIBRARY, kind, count, cursor) else orderedGroups(groupId, count, cursor)
             cursor += rows.size
             more = rows.size == count
-            result += rows.mapNotNull(::entry).filter { (if (history) it.watchedAt != null else it.saved) && (!hideAdult || it.isAdult == false) &&
+            result += rows.mapIndexedNotNull { index, row ->
+                val metadata = if (groupId == null) row else row.ref?.let { entity(LocalCollection.LIBRARY, key(it)) }
+                metadata?.let(::entry)?.let { if (groupId == null) it else it.copy(groupIndex = start + index) }
+            }.filter { (kind == null || it.ref.kind == kind) && (groupId != null || if (history) it.watchedAt != null else it.saved) && (!hideAdult || it.isAdult == false) &&
                 it.title.contains(query.trim(), ignoreCase = true) && (status == null || it.status == status) }
         }
         SourceLibraryPage(result, cursor.takeIf { more && it <= Int.MAX_VALUE - limit })
