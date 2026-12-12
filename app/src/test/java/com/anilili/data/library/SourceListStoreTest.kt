@@ -61,10 +61,10 @@ class SourceListStoreTest {
     @Test fun nonexclusiveTypedMembershipAndSafeDeletionKeepOtherListsTitlesAndProgress() = runBlocking<Unit> {
         val account = database.accountScope("profile"); val title = ref(); val movie = ref(kind = MediaKind.MOVIE)
         database.transaction("profile") { put(library(title)); put(library(movie)) }
-        val first = store.create(account, "First"); val second = store.create(account, "Second")
+        val first = store.create(account, "First"); val second = store.create(account, "Second", title)
         assertEquals(0L, store.count(account, first.id))
+        assertEquals(setOf(second.id), store.listsOf(account, title))
         store.setMember(account, first.id, title, true); store.setMember(account, first.id, movie, true)
-        store.setMember(account, second.id, title, true)
         val revision = database.changes.value
         store.setMember(account, first.id, title, true)
         assertEquals(revision, database.changes.value)
@@ -85,6 +85,10 @@ class SourceListStoreTest {
         store.reorder(account, listOf(c.id, "deleted", a.id))
         assertEquals(listOf(c.id, a.id, b.id), store.page(account).map { it.id })
         assertEquals(listOf(a.id), store.page(account, offset = 1, limit = 1).map { it.id })
+        store.move(account, a.id, -5)
+        assertEquals(listOf(a.id, c.id, b.id), store.page(account).map { it.id })
+        store.move(account, c.id, Int.MAX_VALUE)
+        assertEquals(listOf(a.id, b.id, c.id), store.page(account).map { it.id })
         val revision = database.changes.value
         try { store.reorder(account, listOf(a.id, a.id)); fail("Duplicate order accepted") } catch (_: IllegalArgumentException) { }
         assertEquals(revision, database.changes.value)
@@ -107,7 +111,10 @@ class SourceListStoreTest {
         val before = database.transaction("profile") { outbox() }; val revision = database.changes.value
         database.writableDatabase.execSQL("CREATE TRIGGER reject_list_member BEFORE INSERT ON list_memberships BEGIN SELECT RAISE(ABORT,'fixture'); END")
         try { store.setMember(account, list.id, ref(), true); fail("Rejected membership committed") } catch (_: android.database.sqlite.SQLiteException) { }
+        try { store.create(account, "Failed creation", ref()); fail("An empty list survived rejected creation") } catch (_: android.database.sqlite.SQLiteException) { }
+        try { store.create(account, "Missing title", ref("missing")); fail("An empty list survived a missing title") } catch (_: IllegalStateException) { }
         assertEquals(revision, database.changes.value); assertEquals(0L, store.count(account, list.id))
+        assertEquals(listOf(list.id), store.page(account).map { it.id })
         database.transaction("profile") { assertEquals(before, outbox()) }
     }
 

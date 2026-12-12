@@ -83,9 +83,13 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
     }
 
     suspend fun page(account: AccountScope, kind: MediaKind? = null, offset: Int = 0, limit: Int = 100,
-        hideAdult: Boolean = true, query: String = "", status: String? = null, history: Boolean = false, groupId: String? = null): SourceLibraryPage = database.transaction(account.profileId) {
+        hideAdult: Boolean = true, query: String = "", status: String? = null, history: Boolean = false, groupId: String? = null,
+        listId: String? = null): SourceLibraryPage = database.transaction(account.profileId) {
         requireAccountScope(account)
+        require(groupId == null || listId == null)
         if (groupId != null) { validateLocalId(groupId); checkNotNull(entity(LocalCollection.GROUP, groupId)) }
+        if (listId != null) { validateLocalId(listId); checkNotNull(entity(LocalCollection.LIST, listId)) }
+        val hasParent = groupId != null || listId != null
         require(limit in 1..1000 && offset in 0..Int.MAX_VALUE - limit)
         require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES))
         val result = mutableListOf<SourceLibraryEntry>()
@@ -95,13 +99,17 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             val count = minOf(100, limit - result.size, Int.MAX_VALUE - cursor)
             if (count == 0) { more = false; break }
             val start = cursor
-            val rows = if (groupId == null) entities(LocalCollection.LIBRARY, kind, count, cursor) else orderedGroups(groupId, count, cursor)
+            val rows = when {
+                groupId != null -> orderedGroups(groupId, count, cursor)
+                listId != null -> orderedLists(listId, count, cursor)
+                else -> entities(LocalCollection.LIBRARY, kind, count, cursor)
+            }
             cursor += rows.size
             more = rows.size == count
             result += rows.mapIndexedNotNull { index, row ->
-                val metadata = if (groupId == null) row else row.ref?.let { entity(LocalCollection.LIBRARY, key(it)) }
+                val metadata = if (!hasParent) row else row.ref?.let { entity(LocalCollection.LIBRARY, key(it)) }
                 metadata?.let(::entry)?.let { if (groupId == null) it else it.copy(groupIndex = start + index) }
-            }.filter { (kind == null || it.ref.kind == kind) && (groupId != null || if (history) it.watchedAt != null else it.saved) && (!hideAdult || it.isAdult == false) &&
+            }.filter { (kind == null || it.ref.kind == kind) && (hasParent || if (history) it.watchedAt != null else it.saved) && (!hideAdult || it.isAdult == false) &&
                 it.title.contains(query.trim(), ignoreCase = true) && (status == null || it.status == status) }
         }
         SourceLibraryPage(result, cursor.takeIf { more && it <= Int.MAX_VALUE - limit })

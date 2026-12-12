@@ -49,7 +49,7 @@ internal class SourceListStore(private val database: MediaDatabase) {
     suspend fun listsOf(account: AccountScope, ref: MediaRef): Set<String> = database.transaction(account.profileId) {
         requireAccountScope(account); listsContaining(ref).map { requireNotNull(it.parentId) }.toSet()
     }
-    suspend fun create(account: AccountScope, rawName: String): SourceList = database.transaction(account.profileId) {
+    suspend fun create(account: AccountScope, rawName: String, member: MediaRef? = null): SourceList = database.transaction(account.profileId) {
         requireAccountScope(account)
         val name = name(rawName); val rows = allRows()
         check(rows.size < 20_000)
@@ -59,7 +59,9 @@ internal class SourceListStore(private val database: MediaDatabase) {
             put("id", UUID.randomUUID().toString()); put("name", name)
             put("position", (rows.lastOrNull()?.let(::list)?.position ?: -1) + 1); put("createdAt", now); put("updatedAt", now)
         })
-        put(row); list(row)
+        put(row)
+        member?.let { setMembership(row.key, it, true) }
+        list(row)
     }
     suspend fun rename(account: AccountScope, id: String, rawName: String) = database.transaction(account.profileId) {
         requireAccountScope(account)
@@ -71,7 +73,10 @@ internal class SourceListStore(private val database: MediaDatabase) {
         requireAccountScope(account); validateLocalId(id); remove(LocalCollection.LIST, id)
     }
     suspend fun setMember(account: AccountScope, id: String, ref: MediaRef, member: Boolean) = database.transaction(account.profileId) {
-        requireAccountScope(account); requireList(id)
+        requireAccountScope(account); setMembership(id, ref, member)
+    }
+    private fun MediaDatabase.Transaction.setMembership(id: String, ref: MediaRef, member: Boolean) {
+        requireList(id)
         val key = "$id:${ref.kind}:${ref.mediaKey}"
         val previous = entity(LocalCollection.LIST_MEMBER, key)
         if (!member) remove(LocalCollection.LIST_MEMBER, key)
@@ -94,5 +99,12 @@ internal class SourceListStore(private val database: MediaDatabase) {
         val remaining = allRows().associateByTo(linkedMapOf()) { it.key }
         val ordered = orderedIds.mapNotNull { remaining.remove(it) } + remaining.values
         ordered.forEachIndexed { index, row -> update(row, buildJsonObject { put("position", index) }) }
+    }
+    suspend fun move(account: AccountScope, id: String, toIndex: Int) = database.transaction(account.profileId) {
+        requireAccountScope(account); validateLocalId(id)
+        val rows = allRows().toMutableList(); val from = rows.indexOfFirst { it.key == id }
+        if (from < 0) return@transaction
+        rows.add(toIndex.coerceIn(0, rows.lastIndex), rows.removeAt(from))
+        rows.forEachIndexed { index, row -> update(row, buildJsonObject { put("position", index) }) }
     }
 }

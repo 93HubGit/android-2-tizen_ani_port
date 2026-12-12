@@ -168,6 +168,33 @@ class SourceLibraryStoreTest {
         try { store.open(account, item().ref); fail("Stale account accepted") } catch (_: StaleAccountScopeException) { }
     }
 
+    @Test fun listPagingKeepsTypedFiltersUnbookmarkedMembersAndTheirOriginalSourceWithoutCreatingHistory() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val first = item(id = "first", title = "First")
+        val adult = item(id = "adult", adult = true); val unknown = item(id = "unknown", adult = null)
+        val reading = item(MediaKind.MANGA, id = "reading", title = "Second")
+        listOf(first, adult, unknown, reading).forEach { store.save(account, source, it, "PAUSED") }
+        val lists = SourceListStore(database)
+        val list = lists.create(account, "List", first.ref)
+        listOf(adult, unknown, reading).forEach { lists.setMember(account, list.id, it.ref, true) }
+        val other = lists.create(account, "Other", reading.ref)
+        ReadingProgressStore(database).save("profile", reading.ref, "unit", 2, 10, false, account = account)
+        store.remove(account, first.ref)
+        val page = store.page(account, limit = 1, listId = list.id)
+        assertEquals(first.ref, page.entries.single().ref)
+        assertFalse(page.entries.single().saved); assertNull(page.entries.single().watchedAt)
+        assertEquals(reading.ref, store.page(account, offset = page.nextOffset!!, limit = 1, listId = list.id).entries.single().ref)
+        assertEquals(listOf(reading.ref), store.page(account, MediaKind.MANGA, listId = list.id, query = "second", status = "PAUSED").entries.map { it.ref })
+        assertEquals(4, store.page(account, listId = list.id, hideAdult = false).entries.size)
+        val group = SourceGroupStore(database).create(account, "Group", first.ref)
+        try { store.page(account, listId = list.id, groupId = group.id); fail("Ambiguous parent accepted") } catch (_: IllegalArgumentException) { }
+        try { store.page(database.accountScope("other-profile"), listId = list.id); fail("Other profile read a list") } catch (_: IllegalStateException) { }
+        lists.delete(account, list.id)
+        assertNotNull(store.open(account, first.ref)); assertEquals(listOf(reading.ref), lists.members(account, other.id))
+        assertEquals(2, ReadingProgressStore(database).get("profile", reading.ref, "unit")!!.position)
+        try { store.page(account, listId = list.id); fail("Deleted list remained available") } catch (_: IllegalStateException) { }
+    }
+
     @Test fun failedMetadataCommitRollsBackTheBindingAndOutboxTogether() = runBlocking<Unit> {
         database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }
         val account = database.accountScope("profile")
