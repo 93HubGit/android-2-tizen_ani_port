@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import com.anilili.data.model.MediaKind
+import com.anilili.data.model.MediaTarget
 import com.anilili.data.model.ReadingDownloadStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,8 @@ internal data class OutboxOperation(
 internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 private val ORDERED_COLLECTIONS = setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER, LocalCollection.LIST, LocalCollection.LIST_MEMBER)
+private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false)
+internal class LibraryMembershipRow(val key: String, val parentId: String, val target: MediaTarget)
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
@@ -58,6 +61,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     private val mutex = Mutex()
     private val _changes = MutableStateFlow(0L)
     val changes = _changes.asStateFlow()
+    private val _libraryChanges = MutableStateFlow(0L)
+    internal val libraryChanges = _libraryChanges.asStateFlow()
     private val _registryChanges = MutableStateFlow(0L)
     internal val registryChanges = _registryChanges.asStateFlow()
 
@@ -171,7 +176,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         validateLocalId(profileId)
         return atomic { db ->
             val tx = Transaction(db, profileId, origin, expectedBinding)
-            tx.block() to tx.changed
+            val value = tx.block()
+            AtomicChange(value, tx.changed, tx.libraryChanged)
         }
     }
 
@@ -179,21 +185,23 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
 
     /** Device-local source authority/cache never enters a profile's cloud outbox. */
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
-        atomic(registryWrite = write) { db -> db.block() to write }
+        atomic(registryWrite = write) { db -> AtomicChange(db.block(), write) }
 
-    private suspend fun <T> atomic(registryWrite: Boolean = false, block: (SQLiteDatabase) -> Pair<T, Boolean>): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> atomic(registryWrite: Boolean = false, block: (SQLiteDatabase) -> AtomicChange<T>): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = writableDatabase
             db.beginTransaction()
             var committed = false
             var changed = false
+            var libraryChanged = false
             var failure: Throwable? = null
             try {
-                val (result, modified) = block(db)
-                changed = modified
+                val result = block(db)
+                changed = result.changed
+                libraryChanged = result.library
                 db.setTransactionSuccessful()
                 committed = true
-                result
+                result.value
             } catch (error: Throwable) {
                 failure = error
                 throw error
@@ -206,6 +214,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 }
                 if (committed && changed) {
                     _changes.value += 1
+                    if (libraryChanged) _libraryChanges.value += 1
                     if (registryWrite) _registryChanges.value += 1
                 }
             }
@@ -219,6 +228,15 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         expectedBinding: CloudBinding?,
     ) {
         internal var changed = false
+        internal var libraryChanged = false
+
+        private fun affectsLibraryCounts(entity: LocalEntity, previous: LocalEntity?): Boolean = when (entity.collection) {
+            LocalCollection.LIST, LocalCollection.LIST_MEMBER -> true
+            LocalCollection.LOCAL_SETTING -> entity.key.startsWith("listKinds-")
+            LocalCollection.LIBRARY -> previous == null || listOf("ref", "title", "isAdult", "status").any { previous.value[it] != entity.value[it] } ||
+                listOf("savedAt", "watchedAt").any { (previous.value[it]?.jsonPrimitive?.longOrNull != null) != (entity.value[it]?.jsonPrimitive?.longOrNull != null) }
+            else -> false
+        }
         private var binding = readBinding(db, profile)
         private var scope = if (origin == MutationOrigin.MIGRATION) GUEST else binding?.scope ?: GUEST
 
@@ -278,6 +296,31 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             validateLocalId(parentId)
             return db.rawQuery("SELECT COUNT(*) FROM list_memberships WHERE profile_id=? AND scope=? AND parent_id=?",
                 arrayOf(profile, scope, parentId)).use { rows -> check(rows.moveToFirst()); rows.getLong(0) }
+        }
+
+        fun libraryCountRows(after: String?, limit: Int = 100): List<LocalEntity> {
+            require(limit in 1..1000 && (after == null || after.length in 1..512))
+            return db.query("library_items", arrayOf("entity_key", "payload"), "profile_id=? AND scope=?" + (if (after == null) "" else " AND entity_key>?"),
+                listOfNotNull(profile, scope, after).toTypedArray(), null, null, "entity_key", limit.toString()).use { rows ->
+                buildList { while (rows.moveToNext()) {
+                    val entity = LocalEntity(LocalCollection.LIBRARY, storageJson.parseToJsonElement(rows.getString(1)).jsonObject)
+                    check(entity.key == rows.getString(0)); add(entity)
+                } }
+            }
+        }
+
+        fun listCountMembershipRows(after: String?, limit: Int = 1000): List<LibraryMembershipRow> {
+            require(limit in 1..1000 && (after == null || after.length in 1..512))
+            return db.query("list_memberships", arrayOf("entity_key", "parent_id", "kind", "media_key"),
+                "profile_id=? AND scope=?" + (if (after == null) "" else " AND entity_key>?"), listOfNotNull(profile, scope, after).toTypedArray(),
+                null, null, "entity_key", limit.toString()).use { rows ->
+                buildList { while (rows.moveToNext()) {
+                    val parent = rows.getString(1).also(::validateLocalId)
+                    val target = MediaTarget(MediaKind.valueOf(rows.getString(2)), rows.getString(3))
+                    check(rows.getString(0) == "$parent:${target.kind}:${target.mediaKey}")
+                    add(LibraryMembershipRow(rows.getString(0), parent, target))
+                } }
+            }
         }
 
         fun readingDownloads(limit: Int, offset: Int = 0, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false, oldestFirst: Boolean = false): List<LocalEntity> {
@@ -358,7 +401,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
 
         fun put(entity: LocalEntity): Boolean {
             if (origin == MutationOrigin.REMOTE) require(entity.collection.portable)
-            if (this.entity(entity.collection, entity.key) == entity) return false
+            val previous = this.entity(entity.collection, entity.key)
+            if (previous == entity) return false
             requireNoRemoteOverwrite(entity.collection, entity.key)
             val row = ContentValues().apply {
                 put("profile_id", profile); put("scope", scopeFor(entity.collection)); put("entity_key", entity.key)
@@ -377,6 +421,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             val updated = db.update(entity.collection.table, row, "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, scopeFor(entity.collection), entity.key))
             if (updated == 0) db.insertOrThrow(entity.collection.table, null, row)
             queue(entity.collection, entity.key, "upsert", entity.portableValueIfEligible(), entity.parentId)
+            if (affectsLibraryCounts(entity, previous)) libraryChanged = true
             changed = true
             return true
         }
@@ -395,6 +440,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (collection == LocalCollection.LIST) db.delete(LocalCollection.LOCAL_SETTING.table,
                 "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, LOCAL_PROFILE, listKindsSettingKey(profile, scope, key)))
             queue(collection, key, "delete", null, previous.parentId)
+            if (affectsLibraryCounts(previous, null)) libraryChanged = true
             changed = true
             return true
         }
@@ -411,6 +457,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }, SQLiteDatabase.CONFLICT_REPLACE)
             binding = next
             scope = next.scope
+            libraryChanged = true
             changed = true
         }
 
@@ -420,6 +467,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             db.update("profile_bindings", ContentValues().apply { put("active", 0) }, "profile_id=?", arrayOf(profile))
             binding = null
             scope = GUEST
+            libraryChanged = true
             changed = true
         }
 
