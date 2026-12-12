@@ -2,6 +2,10 @@ package com.anilili.ui.sources
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.*
 import com.anilili.data.library.SOURCE_LIBRARY_STATUSES
@@ -75,19 +79,28 @@ internal fun SourceLibraryControl(source: InstalledExtensionSource, item: Source
             finally { saving = false }
         }
     }
-    MidnightQuietAction(if (row?.saved == true) "My List: ${sourceLibraryStatusLabel(item.ref.kind, row?.status)}" else "Save to My List",
-        { choosing = true }, enabled = enabled && !saving && loadedRevision == revision && account != null)
+    MidnightSettingRow(if (saving) "Saving My List…" else if (row?.saved == true) "My List: ${sourceLibraryStatusLabel(item.ref.kind, row?.status)}" else "Save to My List",
+        onClick = { choosing = true }, enabled = enabled && !saving && loadedRevision == revision && account != null,
+        busy = saving || (loadedRevision != revision && message == null), showChevron = false,
+        description = when {
+            saving -> "Waiting for this library change to be stored."
+            message != null -> null
+            loadedRevision != revision || account == null -> "Loading library state…"
+            !enabled -> "Wait for the current source request to finish."
+            else -> null
+        })
     message?.let {
-        Text(it)
+        Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         MidnightQuietAction("Retry library", { retry++ }, enabled = !saving)
     }
     if (choosing) MidnightDialogHost(onDismiss = { choosing = false }, canDismiss = !saving,
         header = { Text("My List") }) {
+        if (saving) Text("Saving My List…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         SOURCE_LIBRARY_STATUSES.forEach { status ->
             MidnightChoiceRow(sourceLibraryStatusLabel(item.ref.kind, status), row?.saved == true && row?.status == status,
                 { write(status) }, enabled = !saving)
         }
         if (row?.saved == true) MidnightQuietAction("Remove from My List", { write(null) }, enabled = !saving, destructive = true)
-        message?.let { Text(it) }
+        message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }

@@ -11,6 +11,17 @@ import org.junit.Test
  */
 class ManualPairingAddressTest {
     @Test
+    fun `manual address feedback waits for input and never repeats it`() {
+        assertNull(manualAddressError(""))
+        assertNull(manualAddressError("   "))
+        assertNull(manualAddressError("192.168.1.50:47001"))
+        assertNull(manualAddressError("[fe80::1]:47001"))
+        val expected = "Enter the TV address and port, for example 192.168.1.50:47001."
+        assertEquals(expected, manualAddressError("private-input"))
+        assertEquals(expected, manualAddressError("192.168.1.50:70000"))
+    }
+
+    @Test
     fun `a host and port is accepted`() {
         val parsed = parseManualAddress(" 192.168.1.50:47001 ")
         assertEquals("192.168.1.50", parsed?.host)

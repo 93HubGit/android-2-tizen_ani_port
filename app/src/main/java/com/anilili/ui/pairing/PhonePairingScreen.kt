@@ -28,7 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +62,8 @@ fun PhonePairingScreen(
 ) {
     val context = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
-    var service by remember { mutableStateOf(PAIRING_SERVICE_ANILIST) }
+    var service by rememberSaveable { mutableStateOf(PAIRING_SERVICE_ANILIST) }
+    var manualAddress by rememberSaveable { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         vm.startBrowsing(context)
@@ -94,6 +95,8 @@ fun PhonePairingScreen(
                     vm = vm,
                     service = service,
                     onServiceChange = { service = it },
+                    manualAddress = manualAddress,
+                    onAddressChange = { manualAddress = it },
                 )
 
                 is PhonePairingState.Connecting -> Centered {
@@ -184,10 +187,11 @@ private fun BrowsingContent(
     vm: PhonePairingViewModel,
     service: String,
     onServiceChange: (String) -> Unit,
+    manualAddress: String,
+    onAddressChange: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val televisions by vm.televisions.collectAsStateWithLifecycle()
-    var manualAddress by remember { mutableStateOf("") }
+    val addressError = manualAddressError(manualAddress)
 
     Text("Link a TV", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
     Text(
@@ -263,8 +267,11 @@ private fun BrowsingContent(
     ) {
         OutlinedTextField(
             value = manualAddress,
-            onValueChange = { manualAddress = it },
+            onValueChange = onAddressChange,
             singleLine = true,
+            label = { Text("TV address") },
+            isError = addressError != null,
+            supportingText = { Text(addressError ?: "Use the address and port shown on your television.") },
             placeholder = { Text("192.168.1.50:47001") },
             modifier = Modifier.weight(1f),
         )
@@ -301,6 +308,9 @@ private fun Body(text: String) {
         modifier = Modifier.padding(top = 12.dp),
     )
 }
+
+internal fun manualAddressError(value: String): String? =
+    if (value.isNotBlank() && parseManualAddress(value) == null) "Enter the TV address and port, for example 192.168.1.50:47001." else null
 
 /** `host:port`, as printed on the television. Rejects anything that is not both. */
 internal fun parseManualAddress(value: String): DiscoveredTv? {
