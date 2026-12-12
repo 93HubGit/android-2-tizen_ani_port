@@ -42,6 +42,13 @@ class SourceListStoreTest {
             ports.map { it.getValue("originalSha256").jsonPrimitive.content })
         ports.forEach { port -> assertEquals(port.getValue("adaptedSha256").jsonPrimitive.content,
             com.anilili.data.extensions.extensionSha256(java.io.File("../" + port.getValue("target").jsonPrimitive.content).readBytes())) }
+        val modes = Json.parseToJsonElement(java.io.File("src/main/assets/extensions/PREDECESSOR.json").readText())
+            .jsonObject.getValue("categoryModePorts").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("208589494b41cd0379161eacd9248c99e8da4a7a3a8eb7be46a89179d1d49f72",
+            "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad"),
+            modes.map { it.getValue("originalSha256").jsonPrimitive.content })
+        modes.forEach { port -> assertEquals(port.getValue("adaptedSha256").jsonPrimitive.content,
+            com.anilili.data.extensions.extensionSha256(java.io.File("../" + port.getValue("target").jsonPrimitive.content).readBytes())) }
     }
 
     @Test fun createsNormalizesRejectsDuplicatesAndKeepsStableIdsAcrossRenameAndRestart() = runBlocking<Unit> {
@@ -94,6 +101,104 @@ class SourceListStoreTest {
         assertEquals(revision, database.changes.value)
     }
 
+    @Test fun nullableKindsStayLocalAndSurviveRenameReorderAndRestartWithoutChangingLegacyLists() = runBlocking<Unit> {
+        database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }
+        val account = database.accountScope("profile")
+        val shared = store.create(account, "Older shared list")
+        val kinds = sourceListKindsFor(MediaKind.MANGA)!!
+        val reading = store.create(account, "Reading", kinds = kinds)
+        assertNull(store.get(account, shared.id)!!.kinds)
+        assertTrue(MediaKind.entries.all { store.get(account, shared.id)!!.supports(it) })
+        assertEquals(kinds, store.get(account, reading.id)!!.kinds)
+        assertTrue(store.get(account, reading.id)!!.supports(MediaKind.COMIC))
+        assertFalse(store.get(account, reading.id)!!.supports(MediaKind.TV))
+        store.rename(account, reading.id, "Renamed"); store.reorder(account, listOf(reading.id, shared.id))
+        database.close(); database = MediaDatabase(context, "source-lists.db"); store = SourceListStore(database)
+        assertEquals(kinds, store.page(account).first().kinds)
+        database.transaction("profile") {
+            assertEquals(1, entities(LocalCollection.LOCAL_SETTING).size)
+            assertTrue(outbox().none { it.collection == LocalCollection.LOCAL_SETTING })
+            assertTrue(outbox().none { it.value.toString().contains("MANGA") || it.value.toString().contains("listKinds-") })
+        }
+        store.delete(account, reading.id)
+        assertNull(store.get(account, reading.id))
+        assertNull(store.get(account, shared.id)!!.kinds)
+        database.transaction("profile") { assertTrue(entities(LocalCollection.LOCAL_SETTING).isEmpty()) }
+    }
+
+    @Test fun mediaFamiliesKeepExistingCanonicalKindsAndSharedSelection() {
+        assertNull(sourceListKindsFor(null))
+        assertEquals(sourceListKindsFor(MediaKind.MOVIE), sourceListKindsFor(MediaKind.TV))
+        assertEquals(sourceListKindsFor(MediaKind.MANGA), sourceListKindsFor(MediaKind.COMIC))
+        assertEquals(setOf(MediaKind.ANIME), sourceListKindsFor(MediaKind.ANIME))
+        assertEquals(setOf(MediaKind.NOVEL), sourceListKindsFor(MediaKind.NOVEL))
+        for (kind in MediaKind.entries) {
+            val model = SourceList("fixture", "List", 0, sourceListKindsFor(kind))
+            assertTrue(model.supports(null)); assertTrue(model.supports(kind))
+        }
+    }
+
+    @Test fun malformedKindsAndFailedCreationCannotChangeStoredModeOrLeaveAnEmptyList() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val list = store.create(account, "Valid", kinds = setOf(MediaKind.ANIME))
+        val revision = database.changes.value
+        for (value in listOf<JsonElement>(JsonArray(emptyList()), JsonArray(listOf(JsonPrimitive("MANGA"), JsonPrimitive("MANGA"))),
+            JsonArray(listOf(JsonPrimitive("UNKNOWN"))), JsonArray(listOf(JsonPrimitive(1))), JsonNull, JsonPrimitive("MANGA"), JsonObject(emptyMap()))) {
+            try {
+                LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", "listKinds-" + "a".repeat(64)); put("value", value) })
+                fail("Invalid local list mode accepted")
+            } catch (_: IllegalArgumentException) { }
+        }
+        try { store.create(account, "Invalid", kinds = emptySet()); fail("Invalid mode left an empty list") } catch (_: IllegalArgumentException) { }
+        try { store.create(account, "Missing", ref("missing"), sourceListKindsFor(MediaKind.MANGA)); fail("Missing member left a mode setting") } catch (_: IllegalStateException) { }
+        assertEquals(revision, database.changes.value)
+        assertEquals(setOf(MediaKind.ANIME), store.get(account, list.id)!!.kinds)
+        assertEquals(listOf(list.id), store.page(account).map { it.id })
+        database.transaction("profile") { assertEquals(1, entities(LocalCollection.LOCAL_SETTING).size) }
+    }
+
+    @Test fun identicalListIdsCannotReuseAnotherAccountOrProfilesDeviceModeAndDeletionOnlyRemovesItsOwn() = runBlocking<Unit> {
+        val guest = database.accountScope("profile")
+        val list = store.create(guest, "Shared ID", kinds = sourceListKindsFor(MediaKind.MANGA))
+        val row = database.transaction("profile") { entity(LocalCollection.LIST, list.id)!! }
+        val firstBinding = CloudBinding("first-account", "first-remote")
+        database.transaction("profile") { activateBinding(firstBinding); put(row) }
+        val first = database.accountScope("profile")
+        assertNull(store.get(first, list.id)!!.kinds)
+        val firstList = store.create(first, "First mode", kinds = setOf(MediaKind.ANIME))
+        database.transaction("profile") { activateBinding(CloudBinding("second-account", "second-remote"), replaceExisting = true); put(row) }
+        val second = database.accountScope("profile")
+        assertNull(store.get(second, list.id)!!.kinds)
+        store.create(second, "Second mode", kinds = setOf(MediaKind.NOVEL))
+        try { store.create(first, "Retired", kinds = setOf(MediaKind.ANIME)); fail("Retired account created a mode") } catch (_: StaleAccountScopeException) { }
+        database.transaction("profile") { activateBinding(firstBinding, replaceExisting = true) }
+        assertNull(store.get(first, list.id)!!.kinds)
+        assertEquals(setOf(MediaKind.ANIME), store.get(first, firstList.id)!!.kinds)
+        database.transaction("profile") { signOut(firstBinding) }
+        assertEquals(sourceListKindsFor(MediaKind.MANGA), store.get(guest, list.id)!!.kinds)
+        database.transaction("other-profile") { put(row) }
+        assertNull(store.get(database.accountScope("other-profile"), list.id)!!.kinds)
+        store.delete(guest, list.id)
+        database.transaction("profile") { assertEquals(2, entities(LocalCollection.LOCAL_SETTING).size) }
+        database.transaction("profile") { activateBinding(firstBinding) }
+        assertEquals(setOf(MediaKind.ANIME), store.get(first, firstList.id)!!.kinds)
+    }
+
+    @Test fun remoteAndMigrationParentDeletionRemoveOnlyTheirOwnDeviceModesInTheSameTransaction() = runBlocking<Unit> {
+        val guest = database.accountScope("profile")
+        val guestList = store.create(guest, "Guest", kinds = sourceListKindsFor(MediaKind.MANGA))
+        val binding = CloudBinding("account", "remote")
+        database.transaction("profile") { activateBinding(binding) }
+        val account = database.accountScope("profile")
+        val remoteList = store.create(account, "Account", kinds = setOf(MediaKind.NOVEL))
+        database.transaction("profile") { claimOutbox().forEach { assertTrue(acknowledge(it.opId, 1L)) } }
+        database.transaction("profile", MutationOrigin.REMOTE, binding) { assertTrue(remove(LocalCollection.LIST, remoteList.id)) }
+        assertNull(store.get(account, remoteList.id))
+        database.transaction("profile") { assertEquals(1, entities(LocalCollection.LOCAL_SETTING).size); assertTrue(outbox().isEmpty()) }
+        database.transaction("profile", MutationOrigin.MIGRATION) { assertTrue(remove(LocalCollection.LIST, guestList.id)) }
+        database.transaction("profile") { assertTrue(entities(LocalCollection.LOCAL_SETTING).isEmpty()); assertTrue(outbox().isEmpty()) }
+    }
+
     @Test fun manualIncognitoChangesAreLocalAndCapturedAccountCannotWriteAfterSwitch() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         IncognitoMode.set(true)
@@ -111,11 +216,11 @@ class SourceListStoreTest {
         val before = database.transaction("profile") { outbox() }; val revision = database.changes.value
         database.writableDatabase.execSQL("CREATE TRIGGER reject_list_member BEFORE INSERT ON list_memberships BEGIN SELECT RAISE(ABORT,'fixture'); END")
         try { store.setMember(account, list.id, ref(), true); fail("Rejected membership committed") } catch (_: android.database.sqlite.SQLiteException) { }
-        try { store.create(account, "Failed creation", ref()); fail("An empty list survived rejected creation") } catch (_: android.database.sqlite.SQLiteException) { }
+        try { store.create(account, "Failed creation", ref(), sourceListKindsFor(MediaKind.MANGA)); fail("An empty list survived rejected creation") } catch (_: android.database.sqlite.SQLiteException) { }
         try { store.create(account, "Missing title", ref("missing")); fail("An empty list survived a missing title") } catch (_: IllegalStateException) { }
         assertEquals(revision, database.changes.value); assertEquals(0L, store.count(account, list.id))
         assertEquals(listOf(list.id), store.page(account).map { it.id })
-        database.transaction("profile") { assertEquals(before, outbox()) }
+        database.transaction("profile") { assertEquals(before, outbox()); assertTrue(entities(LocalCollection.LOCAL_SETTING).isEmpty()) }
     }
 
     @Test fun memberPagingAndCountsUseTheParentIndex() {
