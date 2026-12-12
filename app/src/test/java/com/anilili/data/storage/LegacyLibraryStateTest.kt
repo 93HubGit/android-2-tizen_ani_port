@@ -70,6 +70,9 @@ class LegacyLibraryStateTest {
             assertEquals(50L, inferred.value.getValue("positionMs").jsonPrimitive.long)
             assertTrue(legacyLibraryState().history.single().isEpisodeWatched(3.0))
             assertFalse(legacyLibraryState().history.single().isEpisodeWatched(2.0))
+            val library = entities(LocalCollection.LIBRARY).single { it.ref!!.anilistAnimeIdOrNull() == 42 }
+            put(LocalEntity(library.collection, JsonObject(library.value + ("updatedAt" to JsonPrimitive(999)))))
+            assertEquals(listOf(history), legacyLibraryState().history) // Generic item edits are not playback recency.
             for (row in animeLocalRows(null)) {
                 assertFalse(row.value.keys.any { it in setOf("positionMs", "durationMs", "resumePoints") })
                 assertThrows(IllegalArgumentException::class.java) { row.portableValue() }
@@ -112,6 +115,8 @@ class LegacyLibraryStateTest {
         )
         invalid.forEach { value -> assertThrows(IllegalArgumentException::class.java) { LocalEntity(LocalCollection.ANIME_LOCAL, JsonObject(value)) } }
         assertThrows(IllegalArgumentException::class.java) { legacyLocalRow("activity") { put("day", 0); put("count", "3") } }
+        assertThrows(IllegalArgumentException::class.java) { legacyLocalRow("remote-score", 42) { put("score", JsonNull); put("position", 0) } }
+        assertThrows(IllegalArgumentException::class.java) { legacyLocalRow("remote-status", 42) { put("status", JsonNull); put("position", 0) } }
         assertThrows(IllegalArgumentException::class.java) { legacyLocalRow("unit", 42) {
             put("unitId", "legacy-episode:01"); put("watched", false); put("unwatched", false); put("resumeKey", JsonNull)
         } }

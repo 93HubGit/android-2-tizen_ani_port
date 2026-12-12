@@ -180,7 +180,7 @@ private fun legacyProjection(profileId: String, snapshot: LegacyMediaSnapshot): 
         local += legacyLocalRow("history", row.anilistId) {
             put("title", row.title); put("poster", row.cover?.let(::JsonPrimitive) ?: JsonNull)
             put("episodeTitle", row.episodeTitle?.let(::JsonPrimitive) ?: JsonNull)
-            put("provider", row.provider); put("category", row.category); put("fromRemote", row.fromRemote); put("position", index)
+            put("provider", row.provider); put("category", row.category); put("fromRemote", row.fromRemote); put("position", index); put("updatedAt", row.updatedAt)
         }
         metadata(row.anilistId, row.title, row.cover, buildJsonObject {
             put("currentUnitId", "legacy-episode:$ordinal"); put("updatedAt", row.updatedAt)

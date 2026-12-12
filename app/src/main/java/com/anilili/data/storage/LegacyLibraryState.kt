@@ -63,9 +63,9 @@ internal fun MediaDatabase.Transaction.legacyLibraryState(): LegacyLibraryState 
             HistoryEntry(row.id(), row.text("title"), row.optional("poster"), currentId.removePrefix("legacy-episode:").toDouble(),
                 row.optional("episodeTitle"), row.text("provider"), row.text("category"),
                 current["positionMs"]?.jsonPrimitive?.longOrNull ?: 0, current["durationMs"]?.jsonPrimitive?.longOrNull ?: 0,
-                metadata.getValue("updatedAt").jsonPrimitive.long, numbers("watched"), row.getValue("fromRemote").jsonPrimitive.boolean,
+                row.getValue("updatedAt").jsonPrimitive.long, numbers("watched"), row.getValue("fromRemote").jsonPrimitive.boolean,
                 resumes, metadata["legacyWatchedBefore"]?.jsonPrimitive?.contentOrNull?.toDouble(), numbers("unwatched"))
-        },
+        }.let(::sortHistoryLatestFirst),
         watched = rows("watched").map { row -> WatchedEntry(row.id(), row.text("title"), row.optional("poster"), row.optional("format"),
             row["averageScore"]?.jsonPrimitive?.intOrNull, row["episodes"]?.jsonPrimitive?.intOrNull,
             row.library().getValue("watchedAt").jsonPrimitive.long) },

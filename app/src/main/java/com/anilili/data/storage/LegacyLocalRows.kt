@@ -11,7 +11,7 @@ private val cardFields = setOf("title", "poster", "format", "averageScore", "pos
 private val legacyRoleFields = mapOf(
     "saved" to animeFields + cardFields,
     "watched" to animeFields + cardFields + "episodes",
-    "history" to animeFields + setOf("title", "poster", "episodeTitle", "provider", "category", "fromRemote", "position"),
+    "history" to animeFields + setOf("title", "poster", "episodeTitle", "provider", "category", "fromRemote", "position", "updatedAt"),
     "unit" to animeFields + setOf("unitId", "watched", "unwatched", "resumeKey"),
     "member" to animeFields + (cardFields - "position") + "parentId",
     "list-alias" to setOf("parentId", "name", "position"),
@@ -66,6 +66,7 @@ internal fun legacyLocalKey(value: JsonObject): String {
         if (field in value) nonnegative(field, nullable = field in setOf("episodes", "progressAtDismissal"))
     }
     if ("averageScore" in value) nonnegative("averageScore", 100, nullable = true)
+    for (field in listOf("updatedAt", "score", "status")) if (field in value) require(value.getValue(field) != JsonNull)
     for (field in listOf("format", "episodeTitle")) if (field in value) text(field, nullable = true)
     for (field in listOf("provider", "category")) if (field in value) text(field)
     for (field in listOf("watched", "unwatched", "fromRemote")) value[field]?.let {
