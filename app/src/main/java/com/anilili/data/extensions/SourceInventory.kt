@@ -2,6 +2,7 @@ package com.anilili.data.extensions
 
 import com.anilili.data.ProviderCatalog
 import com.anilili.data.model.MediaKind
+import com.anilili.data.settings.ContentSelection
 
 internal enum class SourceCategory(val label: String) { STREAMING("Streaming"), MANGA("Manga"), NOVEL("Novel") }
 
@@ -18,6 +19,8 @@ internal data class SourceInventoryItem(
     private val searchable = (listOf(name, builtIn.orEmpty(), installation?.identity.orEmpty())
         + offers.flatMap { listOf(it.repository.displayName, it.repository.trust.baseUrl, it.source.identity) +
             it.source.humanLanguages + it.source.capabilities }).joinToString("\n")
+
+    fun supportsContent(selection: ContentSelection) = kinds.isEmpty() || kinds.any { it in selection.kinds }
 
     fun matches(category: SourceCategory, query: String, installedOnly: Boolean, language: String): Boolean {
         val categoryMatch = kinds.isEmpty() || when (category) {

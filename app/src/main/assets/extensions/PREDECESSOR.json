@@ -924,7 +924,7 @@
       "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
       "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "5dbf47ba0f779a524e835df1e3b05e9ab2016a4c1a0fd7b9c1b9de5958f7e437"
+      "adaptedSha256": "211aca6f2c8376486527cc9099bab94e2598c49fd67244a41208d922f6371290"
     }
   ],
   "groupSheetPorts": [
@@ -972,7 +972,7 @@
       "upstreamBlob": "dc1bd7559b3589687ad51560f0f02235a97c8172",
       "originalSha256": "8f0dbc24db407a253e2525d299c1acca9468bdfa6b2bc6df5925dee7dc7cd7be",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceListsDialog.kt",
-      "adaptedSha256": "460c7bf2166572545f0646df57c77ec94fea3e8a7f87ff07261e83e25c2973d8"
+      "adaptedSha256": "47e4fd966761ff62c1cc5830c8aa8878f39e0677c456dddb3038c7290eed8275"
     }
   ],
   "categoryModePorts": [
@@ -988,7 +988,7 @@
       "upstreamBlob": "a2531c4bc1fc2a70d98231d17d9663a8b4f5bcfe",
       "originalSha256": "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "5dbf47ba0f779a524e835df1e3b05e9ab2016a4c1a0fd7b9c1b9de5958f7e437"
+      "adaptedSha256": "211aca6f2c8376486527cc9099bab94e2598c49fd67244a41208d922f6371290"
     }
   ],
   "libraryCountPorts": [
@@ -997,24 +997,25 @@
       "upstreamBlob": "bff237860a40f373bdd4ce2275032e77fcb4d7ad",
       "originalSha256": "ca19612995e623ca1890b27e4931c824c418b39674389a1c672f2cf219d093d6",
       "target": "app/src/main/java/com/anilili/data/library/SourceLibraryStore.kt",
-      "adaptedSha256": "d29e54865cabbb78dcb974152717058f1ac42b57e138dda8f4b3b4f01ea57b1d"
+      "adaptedSha256": "2af17a6906e7541bf59716d8a1ac65163c8972e10a9ebf88df808903c9f80c9c"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvbXlfbGlzdF9zY3JlZW4uZGFydA==",
       "upstreamBlob": "a2531c4bc1fc2a70d98231d17d9663a8b4f5bcfe",
       "originalSha256": "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceListsDialog.kt",
-      "adaptedSha256": "460c7bf2166572545f0646df57c77ec94fea3e8a7f87ff07261e83e25c2973d8"
+      "adaptedSha256": "47e4fd966761ff62c1cc5830c8aa8878f39e0677c456dddb3038c7290eed8275"
     },
     {
       "sourcePathB64": "dGVzdC9mZWF0dXJlcy9ob21lL2xpYnJhcnlfY2F0ZWdvcnlfY291bnRzX3Rlc3QuZGFydA==",
       "upstreamBlob": "7ca7a4c260d1112a839d4cc14d56f6bbefefef77",
       "originalSha256": "ad2dcb87dd7ccefd98eb55ab03f60d62b8b3863706e1c3c3c94ab779c7901487",
       "target": "app/src/test/java/com/anilili/data/library/SourceLibraryStoreTest.kt",
-      "adaptedSha256": "c588d34412df4c8877175b4187467e3657609ce9fdea3433df7e90231d03a251"
+      "adaptedSha256": "eac13c49c39f5422b3374743d0faa769fad597126fcdd355c5be5d136b8aa804"
     }
   ],
   "adaptations": [
+    "Connect native content selection to cached installed-source Home, source catalogue results and source-library paging/count predicates while retaining the existing Anime Home. Keep raw source pagination when a mode filters a page empty, validate declared Manhwa/Webtoon formats without name/language guesses, and keep scoped/legacy list visibility and assignment choices separate. Apply the latest typed result before age/classification filtering so an old visible row cannot survive a corrected adult/unknown/foreign-format result. Existing original-source, progress, account and bounded-cache contracts remain intact. The far-right selector, contextual root My List/search/TV actions and remaining migration/parity gates are separate required integration work.",
     "Preserve an already declared Manhwa/Webtoon or other format when the same typed source title's detail payload omits it. Explicit detail classification remains authoritative, different title/kind/origin identities are never inherited, and decoded chapter references retain the selected title's format. Native decoder and durable source-binding/reopen regressions cover this correction for the forthcoming contextual content-mode consumers; no canonical media ID or tracker authority changes.",
     "Adapt library_filter64-105's profile/revision/input-filter count reuse and immutable per-mode results, its count fixtures, and my_list_screen1582-1591's legacy visibility rules to the native source library. Count the whole saved/history universe using the same kind/query/status/age predicates as paging; retain global assignment totals separately. Native keyset chunks release transactions between pages and revalidate account/revision; bounded input/maps/cache fail without publishing partial counts. Progress timestamps/outbox receipts do not invalidate; relevant membership/library/mode/account changes do only after commit. The existing list picker uses exact filtered matching counts, preserves globally empty/selected legacy categories and keeps all assignment choices. This partial native adaptation does not complete tracker-library facade activation, root content navigation, collapsed groups or all-writer migration/backup/cloud.",
     "Adapt nullable category-mode creation/round-trip fixtures and my_list_screen1551-1569 selected-foreign-category clearing to existing canonical MediaKind families. New native lists inherit current context; old absent modes remain shared. Store strictly validated mode sets only in account/profile/list-bound device settings, preserving them across rename/reorder/restart without adding portable fields. Shared database parent deletion cleans the matching local mode in the same transaction for local, remote and migration writers. Native account-collision, malformed-input, failure rollback, cleanup and namespace tests strengthen the originals. This is a partial behavioral/fixture adaptation, not a whole My List screen port; filtered count/legacy-tab visibility, actual root mode navigation and owned backup remapping remain required.",

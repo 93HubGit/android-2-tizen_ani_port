@@ -27,17 +27,19 @@ import com.anilili.ui.dialogs.*
 internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit,
     onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
     onPictureInPictureReadyChanged: (Boolean) -> Unit = {}, initialItem: SourceMediaItem? = null,
-    initialAccount: com.anilili.data.storage.AccountScope? = null, initialUnitId: String? = null) {
-    val factory = remember(source.ownerKey, initialItem, initialAccount, initialUnitId) { object : ViewModelProvider.Factory {
+    initialAccount: com.anilili.data.storage.AccountScope? = null, initialUnitId: String? = null,
+    selection: com.anilili.data.settings.ContentSelection? = null) {
+    val factory = remember(source.ownerKey, initialItem, initialAccount, initialUnitId, selection) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem,
-            initialAccount = initialAccount, initialUnitId = initialUnitId) as T
+            initialAccount = initialAccount, initialUnitId = initialUnitId, selection = selection) as T
     } }
-    val store = remember(source.ownerKey, initialItem, initialAccount, initialUnitId) { ViewModelStore() }
+    val store = remember(source.ownerKey, initialItem, initialAccount, initialUnitId, selection) { ViewModelStore() }
     val storeOwner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
     val vm: SourceBrowseViewModel = viewModel(viewModelStoreOwner = storeOwner, factory = factory)
     DisposableEffect(store) { onDispose { vm.stop(keepVideo = true); store.clear() } }
     val state by vm.state.collectAsState()
+    val language by com.anilili.data.settings.SettingsStore.menuLanguage.collectAsState()
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     val resultsScroll = rememberLazyListState()
@@ -102,6 +104,11 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             contentPadding = PaddingValues(vertical = 16.dp)) {
             if (!state.detailsOpen) {
                 item {
+                    selection?.let {
+                        Text("Content: ${it.mode.label(language)}${it.streamingKind?.let { kind -> " · ${kind.name}" }.orEmpty()}")
+                        if (it.mode in setOf(com.anilili.data.settings.ContentMode.MANHWA, com.anilili.data.settings.ContentMode.COMICS))
+                            Text("This view uses explicit classifications. Unclassified reading titles remain available in Manga.")
+                    }
                     PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
                 }

@@ -12,6 +12,7 @@ import com.anilili.data.library.SourceList
 import com.anilili.data.library.SourceLibraryCounts
 import com.anilili.data.library.SourceLibraryFilter
 import com.anilili.data.library.sourceListKindsFor
+import com.anilili.data.library.supports
 import com.anilili.data.model.MediaRef
 import com.anilili.data.storage.AccountScope
 import com.anilili.ui.components.CustomListNameDialog
@@ -52,7 +53,7 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
     }
     val current = load?.takeIf { it.revision == revision && it.offset == offset && it.filter == filter }
     val rows = current?.lists.orEmpty().take(100)
-    val visible = rows.withIndex().filter { (_, list) -> media != null || (current?.counts?.shows(list, selected) ?: list.supports(filter.kind)) }
+    val visible = rows.withIndex().filter { (_, list) -> media != null || (current?.counts?.shows(list, selected) ?: list.supports(filter)) }
     fun write(operation: suspend () -> Unit, done: () -> Unit = {}) {
         if (saving) return
         saving = true; message = null
@@ -100,7 +101,7 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
     if (naming) CustomListNameDialog(if (renamed == null) "New source list" else "Rename source list", if (renamed == null) "Create" else "Save",
         onSave = { name ->
             val target = renamed
-            write({ if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(filter.kind ?: media?.kind))
+            write({ if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(filter.kind ?: media?.kind ?: filter.selection?.mode?.kinds?.firstOrNull()))
                 else AppGraph.sourceLists.rename(account, target.id, name) }, { naming = false })
             name
         }, onDismiss = { if (!saving) naming = false }, initial = renamed?.name.orEmpty(),
