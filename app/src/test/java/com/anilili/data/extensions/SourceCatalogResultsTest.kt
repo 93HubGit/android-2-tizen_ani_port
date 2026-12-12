@@ -79,6 +79,40 @@ class SourceCatalogResultsTest {
         }
     }
 
+    @Test fun omittedDetailTypeUsesOnlyTheSameOwnedTitleClassification() = runBlocking<Unit> {
+        val selectedOrigin = origin(MediaKind.entries.toSet())
+        for ((type, format) in listOf("anime" to "MOVIE", "movie" to null, "tv" to null,
+            "manga" to "MANHWA", "comic" to "WEBTOON", "novel" to null)) {
+            val raw = JsonObject(item(kind = type) + listOfNotNull(format?.let { "format" to JsonPrimitive(it) }).toMap())
+            val selected = decodeSourceMediaPage(selectedOrigin, JsonArray(listOf(raw))).items.single()
+            val unit = buildJsonObject { put("id", "unit-1"); put("url", "https://catalogue.example/unit-1") }
+            val detail = JsonObject(raw.filterKeys { it != "type" && it != "format" } + ("episodes" to JsonArray(listOf(unit))))
+            val decoded = decodeSourceMediaDetail(selectedOrigin, detail, selected.ref)
+            assertEquals(selected.ref, decoded.item.ref)
+            assertEquals(selected.ref, decoded.units!!.single().media)
+            val invalid = listOf(
+                JsonObject(detail + ("id" to JsonPrimitive("other-title"))),
+                JsonObject(detail + ("type" to JsonPrimitive(if (type == "anime") "movie" else "anime"))),
+                JsonObject(detail + ("type" to JsonPrimitive("unsupported"))),
+                JsonObject(detail + ("type" to JsonPrimitive(123))),
+            )
+            for (payload in invalid) {
+                try { decodeSourceMediaDetail(selectedOrigin, payload, selected.ref); fail("Invalid detail inherited selected identity") }
+                catch (_: InvalidSourceCatalogResult) { }
+            }
+            for (foreign in listOf(origin(MediaKind.entries.toSet(), base = "https://other.example/extensions/"),
+                SourceCatalogOrigin(selectedOrigin.baseUrl, source(MediaKind.entries.toSet()).copy(sourceId = "other")),
+                origin(setOf(if (selected.ref.kind == MediaKind.ANIME) MediaKind.MOVIE else MediaKind.ANIME)))) {
+                try { decodeSourceMediaDetail(foreign, detail, selected.ref); fail("Foreign source inherited selected identity") }
+                catch (_: InvalidSourceCatalogResult) { }
+            }
+            try { decodeSourceMediaDetail(selectedOrigin, detail); fail("Unknown multi-kind detail classification guessed") }
+            catch (_: InvalidSourceCatalogResult) { }
+            try { decodeSourceMediaPage(selectedOrigin, JsonArray(listOf(detail))); fail("Search classification guessed") }
+            catch (_: InvalidSourceCatalogResult) { }
+        }
+    }
+
     @Test fun pagingMetadataNullValuesAndArtworkHeadersSurviveWithoutClientFilterGuessing() = runBlocking<Unit> {
         val raw = JsonObject(item(kind = "manhwa") + mapOf("status" to JsonPrimitive("unknown"), "score" to JsonPrimitive(0),
             "cover" to JsonPrimitive("https://images.example/cover.jpg"),

@@ -82,7 +82,7 @@ private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement, e
         "manga", "manhwa", "manhua", "webtoon" -> if (MediaKind.MANGA !in origin.source.contentKinds && MediaKind.COMIC in origin.source.contentKinds) MediaKind.COMIC else MediaKind.MANGA
         "comic" -> MediaKind.COMIC
         "novel" -> MediaKind.NOVEL
-        null -> origin.source.contentKinds.singleOrNull() ?: error("Ambiguous source item kind")
+        null -> expected?.kind ?: origin.source.contentKinds.singleOrNull() ?: error("Ambiguous source item kind")
         else -> error("Unsupported source item kind")
     }
     val format = row.sourceText("format", 32) ?: type?.takeIf { it in setOf("manhwa", "manhua", "webtoon") }?.uppercase()
@@ -125,6 +125,7 @@ internal suspend fun decodeSourceMediaPage(origin: SourceCatalogOrigin, value: J
 }
 
 internal suspend fun decodeSourceMediaDetail(origin: SourceCatalogOrigin, value: JsonElement, expected: MediaRef? = null): SourceMediaDetail = decodeCatalog {
+    expected?.let(origin::requireOwned)
     val row = value as? JsonObject ?: error("Invalid source detail")
     val item = mediaItem(origin, row, expected)
     expected?.let { require(item.ref.target == it.target) }
