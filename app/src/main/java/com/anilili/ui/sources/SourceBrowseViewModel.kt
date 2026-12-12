@@ -54,9 +54,10 @@ internal data class SourceBrowseState(
     val saveFailed: Boolean = false,
 )
 
-internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hideAdult: Boolean): SourceBrowseState {
-    val visible = result.items.filter { !hideAdult || it.isAdult == false }
-    val merged = ((if (number == 1) emptyList() else items) + visible).associateBy { it.ref.target }.values.toList()
+internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hideAdult: Boolean,
+    selection: com.anilili.data.settings.ContentSelection? = null): SourceBrowseState {
+    val merged = ((if (number == 1) emptyList() else items) + result.items).associateBy { it.ref.target }.values
+        .filter { (!hideAdult || it.isAdult == false) && (selection == null || selection.matches(it.ref)) }
     // shortcut: retain 2,000 catalogue rows per window; use search to narrow larger listings.
     val limited = merged.size >= 2000 || number >= 10_000
     val sourceHasMore = result.hasMore ?: result.items.isNotEmpty()
@@ -67,7 +68,7 @@ internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hi
 internal class SourceBrowseViewModel(private val owner: String,
     private val catalogue: SourceCatalogRepository = AppGraph.sourceCatalog,
     private val initialItem: SourceMediaItem? = null, private val initialAccount: AccountScope? = null,
-    private val initialUnitId: String? = null) : ViewModel() {
+    private val initialUnitId: String? = null, private val selection: com.anilili.data.settings.ContentSelection? = null) : ViewModel() {
     init { require(EXTENSION_HASH.matches(owner)) }
     private val _state = MutableStateFlow(SourceBrowseState())
     val state = _state.asStateFlow()
@@ -217,7 +218,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             }
             if (current(epoch, snapshot)) {
                 resultStamp = snapshot
-                _state.update { it.withPage(result, number, SettingsStore.hideAdultContent.value).copy(submittedQuery = query) }
+                _state.update { it.withPage(result, number, SettingsStore.hideAdultContent.value, selection).copy(submittedQuery = query) }
             }
         }
     }

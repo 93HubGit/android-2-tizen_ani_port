@@ -2,16 +2,18 @@ package com.anilili.ui.sources
 
 import com.anilili.data.extensions.*
 import com.anilili.data.model.*
+import com.anilili.data.settings.ContentMode
+import com.anilili.data.settings.ContentSelection
 import org.junit.Assert.*
 import org.junit.Test
 
 class SourceBrowseStateTest {
-    private fun ref(id: String, kind: MediaKind = MediaKind.MANGA): MediaRef {
+    private fun ref(id: String, kind: MediaKind = MediaKind.MANGA, format: String? = null): MediaRef {
         val source = MediaSourceRef("quickjs", "fixture", "fixture", id, IdentityProvenance("test"))
-        return MediaRef(kind, source.mediaKey(kind), emptyList(), sourceRef = source)
+        return MediaRef(kind, source.mediaKey(kind), emptyList(), format = format, sourceRef = source)
     }
-    private fun item(id: String, adult: Boolean? = false, title: String = id) = SourceMediaItem("profile", "a".repeat(64),
-        ref(id), "https://source.example/$id", title, null, null, null, emptyList(), null,
+    private fun item(id: String, adult: Boolean? = false, title: String = id, kind: MediaKind = MediaKind.MANGA, format: String? = null) = SourceMediaItem("profile", "a".repeat(64),
+        ref(id, kind, format), "https://source.example/$id", title, null, null, null, emptyList(), null,
         adult, null, null, null, null, null, emptyList())
 
     @Test fun resumeRequiresTheExactUnambiguousSourceUnitAndConfiguration() {
@@ -27,6 +29,31 @@ class SourceBrowseStateTest {
         assertNull(sourceResumeUnit(listOf(unit(unavailable = "Unavailable")), title, exact.unitId))
         assertNull(sourceResumeUnit(listOf(unit(profile = "other")), title, exact.unitId))
         assertNull(sourceResumeUnit(listOf(unit(configuration = "b".repeat(64))), title, exact.unitId))
+    }
+
+    @Test fun contentFiltersKeepRawPaginationAndRequireDeclaredReadingClassification() {
+        val selection = ContentSelection(ContentMode.MANHWA)
+        val foreign = SourceMediaPage(listOf(item("unknown"), item("webtoon", format = "WEBTOON")), true)
+        val first = SourceBrowseState().withPage(foreign, 1, true, selection)
+        assertTrue(first.items.isEmpty()); assertTrue(first.more)
+        val second = first.withPage(SourceMediaPage(listOf(item("manhwa", format = "MANHWA")), false), 2, true, selection)
+        assertEquals(listOf("manhwa"), second.items.map { it.title }); assertFalse(second.more)
+        val video = SourceMediaPage(listOf(item("movie", kind = MediaKind.MOVIE), item("series", kind = MediaKind.TV)), false)
+        assertEquals(listOf("series"), SourceBrowseState().withPage(video, 1, true,
+            ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV)).items.map { it.title })
+    }
+
+    @Test fun latestMetadataEvictsAnOldVisibleVersionInsteadOfKeepingStaleAgeOrFormatClaims() {
+        val selection = ContentSelection(ContentMode.MANHWA)
+        for (adult in listOf(true, null)) {
+            val first = SourceBrowseState().withPage(SourceMediaPage(listOf(item("same", format = "MANHWA")), true), 1, true, selection)
+            val updated = first.withPage(SourceMediaPage(listOf(item("same", adult, format = "MANHWA")), false), 2, true, selection)
+            assertTrue(updated.items.isEmpty())
+        }
+        val first = SourceBrowseState().withPage(SourceMediaPage(listOf(item("same", format = "MANHWA")), true), 1, true, selection)
+        val updated = first.withPage(SourceMediaPage(listOf(item("same", format = "WEBTOON")), false), 2, true, selection)
+        assertTrue(updated.items.isEmpty())
+        assertTrue(first.withPage(SourceMediaPage(emptyList(), false), 2, true, ContentSelection(ContentMode.NOVEL)).items.isEmpty())
     }
 
     @Test fun filteredPagesKeepSourcePagination() {

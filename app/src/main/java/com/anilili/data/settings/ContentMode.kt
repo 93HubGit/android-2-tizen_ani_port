@@ -24,9 +24,9 @@ internal enum class ContentMode(val storedValue: String, val kinds: Set<MediaKin
 
 internal data class ContentSelection(val mode: ContentMode = ContentMode.ANIME, val streamingKind: MediaKind? = null) {
     init { require(streamingKind == null || streamingKind in setOf(MediaKind.MOVIE, MediaKind.TV)) }
+    val kinds: Set<MediaKind> = if (mode == ContentMode.MOVIE_TV && streamingKind != null) setOf(streamingKind) else mode.kinds
 
-    fun matches(ref: MediaRef) = mode.matches(ref) &&
-        (mode != ContentMode.MOVIE_TV || streamingKind == null || ref.kind == streamingKind)
+    fun matches(ref: MediaRef) = ref.kind in kinds && mode.matches(ref)
 
     companion object {
         fun fromStored(mode: String?, streaming: String?) = ContentSelection(ContentMode.fromStored(mode),

@@ -5,6 +5,8 @@ import com.anilili.data.extensions.*
 import com.anilili.data.model.*
 import com.anilili.data.privacy.IncognitoMode
 import com.anilili.data.reading.ReadingProgressStore
+import com.anilili.data.settings.ContentMode
+import com.anilili.data.settings.ContentSelection
 import com.anilili.data.storage.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -61,6 +63,36 @@ class SourceLibraryStoreTest {
             assertEquals(title.ref.target, store.open(account, title.ref)?.item?.ref?.target)
         }
         assertEquals(setOf("MANHWA", "WEBTOON"), store.page(account, MediaKind.MANGA).entries.map { it.ref.format }.toSet())
+    }
+
+    @Test fun contextualPagingAndCountsShareTypedClassificationWithoutExposingGlobalTotals() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val lists = SourceListStore(database)
+        val mixed = lists.create(account, "Mixed")
+        val scoped = lists.create(account, "Reading", kinds = sourceListKindsFor(MediaKind.MANGA))
+        val titles = listOf(item(MediaKind.MANGA, id = "unknown"), item(MediaKind.MANGA, id = "manhwa", format = "MANHWA"),
+            item(MediaKind.MANGA, id = "webtoon", format = "WEBTOON"), item(MediaKind.COMIC, id = "comic"),
+            item(MediaKind.MOVIE, id = "film"), item(MediaKind.TV, id = "series"), item(MediaKind.NOVEL, id = "novel"),
+            item(MediaKind.MANGA, adult = true, id = "adult", format = "MANHWA"))
+        database.transaction("profile") { titles.forEach { put(metadata(it)); put(membership(mixed.id, it.ref)) } }
+        for ((selection, expected) in listOf(ContentSelection(ContentMode.MANHWA) to 1, ContentSelection(ContentMode.COMICS) to 2,
+            ContentSelection(ContentMode.MANGA) to 4, ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV) to 1)) {
+            val filter = SourceLibraryFilter(selection = selection)
+            val count = counts(account, filter)
+            val page = store.page(account, selection = selection)
+            assertEquals(expected, page.entries.size); assertTrue(page.entries.all { selection.matches(it.ref) })
+            assertEquals(expected.toLong(), count.matching[mixed.id]); assertEquals(8L, count.totals[mixed.id])
+        }
+        val reading = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MANHWA)))
+        val films = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MOVIE_TV)))
+        assertNotSame(reading, films)
+        assertTrue(reading.shows(scoped, null)); assertFalse(films.shows(scoped, scoped.id))
+        val unmatched = counts(account, SourceLibraryFilter(query = "missing", selection = ContentSelection(ContentMode.MANHWA)))
+        assertFalse(unmatched.shows(mixed, null)); assertTrue(unmatched.shows(mixed, mixed.id))
+        val original = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MANHWA)))
+        database.transaction("profile") { put(metadata(item(MediaKind.MANGA, id = "manhwa", format = "WEBTOON"))) }
+        val corrected = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MANHWA)))
+        assertNotSame(original, corrected); assertNull(corrected.matching[mixed.id]); assertEquals(8L, corrected.totals[mixed.id])
+        assertTrue(store.page(account, selection = ContentSelection(ContentMode.MANHWA)).entries.isEmpty())
     }
 
     @Test fun countsScanAllPagesAndReuseImmutableResultsAcrossResizeAndSeparateKindFilters() = runBlocking<Unit> {

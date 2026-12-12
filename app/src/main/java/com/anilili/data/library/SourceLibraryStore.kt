@@ -6,6 +6,7 @@ import com.anilili.data.extensions.*
 import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
 import com.anilili.data.privacy.IncognitoMode
+import com.anilili.data.settings.ContentSelection
 import com.anilili.data.storage.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,17 +22,19 @@ internal data class SourceLibraryEntry(val ref: MediaRef, val title: String, val
 internal class SourceLibraryPage(val entries: List<SourceLibraryEntry>, val nextOffset: Int?)
 internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem, val unitId: String?)
 internal data class SourceLibraryFilter(val kind: MediaKind? = null, val query: String = "", val status: String? = null,
-    val hideAdult: Boolean = true, val history: Boolean = false) {
+    val hideAdult: Boolean = true, val history: Boolean = false, val selection: ContentSelection? = null) {
     init { require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES)) }
 }
+internal fun SourceList.supports(filter: SourceLibraryFilter) = supports(filter.kind) &&
+    (filter.selection == null || kinds == null || kinds.any { it in filter.selection.kinds })
 internal class StaleLibraryCounts : IllegalStateException("The library changed while counting")
 internal class SourceLibraryCounts(val revision: Long, val filter: SourceLibraryFilter,
     matching: Map<String, Long>, totals: Map<String, Long>) {
     val matching: Map<String, Long> = Collections.unmodifiableMap(matching)
     val totals: Map<String, Long> = Collections.unmodifiableMap(totals)
     internal val estimatedBytes = totals.keys.sumOf { 256L + 4L * it.length }
-    fun shows(list: SourceList, selected: String?) = list.supports(filter.kind) &&
-        (filter.kind == null || list.kinds != null || list.id == selected || matching.getOrDefault(list.id, 0L) > 0 || totals.getOrDefault(list.id, 0L) == 0L)
+    fun shows(list: SourceList, selected: String?) = list.supports(filter) &&
+        ((filter.kind == null && filter.selection == null) || list.kinds != null || list.id == selected || matching.getOrDefault(list.id, 0L) > 0 || totals.getOrDefault(list.id, 0L) == 0L)
 }
 
 /** Portable library metadata and device-only source authority commit together, including offline guest edits. */
@@ -53,7 +56,8 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             row.value["currentUnitId"]?.jsonPrimitive?.contentOrNull, row.value["watchedAt"]?.jsonPrimitive?.longOrNull)
     }
     private fun SourceLibraryEntry.matches(filter: SourceLibraryFilter) = (filter.kind == null || ref.kind == filter.kind) &&
-        (!filter.hideAdult || isAdult == false) && title.contains(filter.query.trim(), ignoreCase = true) && (filter.status == null || status == filter.status)
+        (!filter.hideAdult || isAdult == false) && title.contains(filter.query.trim(), ignoreCase = true) && (filter.status == null || status == filter.status) &&
+        (filter.selection == null || filter.selection.matches(ref))
     private fun SourceLibraryEntry.inLibrary(history: Boolean) = if (history) watchedAt != null else saved
     private fun MediaDatabase.Transaction.requireCountRevision(account: AccountScope, revision: Long) {
         requireAccountScope(account)
@@ -164,14 +168,14 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
 
     suspend fun page(account: AccountScope, kind: MediaKind? = null, offset: Int = 0, limit: Int = 100,
         hideAdult: Boolean = true, query: String = "", status: String? = null, history: Boolean = false, groupId: String? = null,
-        listId: String? = null): SourceLibraryPage = database.transaction(account.profileId) {
+        listId: String? = null, selection: ContentSelection? = null): SourceLibraryPage = database.transaction(account.profileId) {
         requireAccountScope(account)
         require(groupId == null || listId == null)
         if (groupId != null) { validateLocalId(groupId); checkNotNull(entity(LocalCollection.GROUP, groupId)) }
         if (listId != null) { validateLocalId(listId); checkNotNull(entity(LocalCollection.LIST, listId)) }
         val hasParent = groupId != null || listId != null
         require(limit in 1..1000 && offset in 0..Int.MAX_VALUE - limit)
-        val filter = SourceLibraryFilter(kind, query, status, hideAdult, history)
+        val filter = SourceLibraryFilter(kind, query, status, hideAdult, history, selection)
         val result = mutableListOf<SourceLibraryEntry>()
         var cursor = offset
         var more = true

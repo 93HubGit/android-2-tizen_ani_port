@@ -158,6 +158,7 @@ import com.anilili.data.remote.canHostPipeEngine
 import com.anilili.data.settings.MenuLanguage
 import com.anilili.data.settings.AppLayoutMode
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.settings.ContentMode
 import com.anilili.data.update.UpdateManager
 import com.anilili.diagnostics.CrashReportDialog
 import com.anilili.diagnostics.CrashReporter
@@ -242,6 +243,7 @@ import com.anilili.ui.schedule.ScheduleScreen
 import com.anilili.ui.search.SearchScreen
 import com.anilili.ui.settings.SettingsScreen
 import com.anilili.ui.sources.SourcesScreen
+import com.anilili.ui.sources.SourceContentHome
 import com.anilili.ui.settings.UpdatePromptHost
 import com.anilili.ui.theme.MiruroTheme
 import com.anilili.ui.watch.DownloadedEpisodeScreen
@@ -797,6 +799,7 @@ private fun MiruroRoot(
     val showPhoneNavigation = showBottomBar || currentRoute == Routes.DETAIL
     val menuLanguage by SettingsStore.menuLanguage.collectAsState()
     val appLayoutMode by SettingsStore.appLayoutMode.collectAsState()
+    val contentSelection by SettingsStore.contentSelection.collectAsState()
     val cinema = appLayoutMode == AppLayoutMode.CINEMA
     val navigationTabs = if (cinema) cinemaPhoneTabs else phoneTabs
     val railTabs = if (cinema) cinemaTabs else Tab.entries
@@ -1147,7 +1150,7 @@ private fun MiruroRoot(
             // while the feed scrolls, either way: it used to step aside with the top bar on a
             // downward scroll, which hid it exactly while someone was browsing for something to
             // watch — and the capsule it sits on never hides, so it read as a button that vanished.
-            if (currentRoute == Routes.HOME && !deviceProfile.isTv && !chromeTakeover.active) {
+            if (currentRoute == Routes.HOME && contentSelection.mode == ContentMode.ANIME && !deviceProfile.isTv && !chromeTakeover.active) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1880,6 +1883,7 @@ private fun AppNavHost(
     tabSwipe: TabSwipeState? = null,
     modifier: Modifier = Modifier,
 ) {
+    val contentProfile by com.anilili.data.profiles.Profiles.activeId.collectAsState()
     val context = LocalContext.current
     NavHost(
         navController = nav,
@@ -1892,26 +1896,40 @@ private fun AppNavHost(
     ) {
             composable(Routes.HOME) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route HOME content entered") }
-                HomeScreen(
-                    onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
-                    onWatchNow = { id ->
-                        val saved = com.anilili.data.library.LibraryStore.historyFor(id)
-                        if (saved != null) nav.navigate(resumeRoute(context, id, saved.provider, saved.category, saved.episodeLabel))
-                        else nav.navigate(resumeRoute(context, id, "auto", if (com.anilili.data.settings.SettingsStore.preferDub.value) "dub" else "sub", "1"))
-                    },
-                    onResume = { e -> nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel)) },
-                    onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
-                    onSearchClick = { nav.navigateTab(Routes.SEARCH) },
-                    onScheduleClick = { nav.navigateTab(Routes.SCHEDULE) },
-                    onGenreClick = { genre ->
-                        if (genre == null) nav.navigateTab(Routes.SEARCH)
-                        else nav.navigate(Routes.genreSearch(genre)) { launchSingleTop = true }
-                    },
-                    onNotificationsClick = { nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
-                    onDownloadsClick = { nav.navigateTab(Routes.DOWNLOADS) },
-                    tvPrimaryFocusTarget = tvHomePrimaryFocusTarget,
-                    tvRefreshRequest = tvHomeRefresh,
-                )
+                val settingsReady by produceState(false) { SettingsStore.awaitLoaded(); value = true }
+                if (!settingsReady) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading content settings…") }
+                    return@composable
+                }
+                val contentSelection by SettingsStore.contentSelection.collectAsState()
+                val contentStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                contentStates.SaveableStateProvider("${contentProfile ?: "default"}:${contentSelection.mode.storedValue}") {
+                    if (contentSelection.mode != ContentMode.ANIME) TvTopNavigationInset {
+                        SourceContentHome(contentSelection,
+                            onSources = { nav.navigateTab(Routes.SOURCES) },
+                            onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            primaryFocus = tvHomePrimaryFocusTarget)
+                    } else HomeScreen(
+                        onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
+                        onWatchNow = { id ->
+                            val saved = com.anilili.data.library.LibraryStore.historyFor(id)
+                            if (saved != null) nav.navigate(resumeRoute(context, id, saved.provider, saved.category, saved.episodeLabel))
+                            else nav.navigate(resumeRoute(context, id, "auto", if (com.anilili.data.settings.SettingsStore.preferDub.value) "dub" else "sub", "1"))
+                        },
+                        onResume = { e -> nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel)) },
+                        onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
+                        onSearchClick = { nav.navigateTab(Routes.SEARCH) },
+                        onScheduleClick = { nav.navigateTab(Routes.SCHEDULE) },
+                        onGenreClick = { genre ->
+                            if (genre == null) nav.navigateTab(Routes.SEARCH)
+                            else nav.navigate(Routes.genreSearch(genre)) { launchSingleTop = true }
+                        },
+                        onNotificationsClick = { nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
+                        onDownloadsClick = { nav.navigateTab(Routes.DOWNLOADS) },
+                        tvPrimaryFocusTarget = tvHomePrimaryFocusTarget,
+                        tvRefreshRequest = tvHomeRefresh,
+                    )
+                }
             }
             composable(Routes.NOTIFICATIONS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route NOTIFICATIONS content entered") }

@@ -1,6 +1,8 @@
 package com.anilili.data.extensions
 
 import com.anilili.data.model.MediaKind
+import com.anilili.data.settings.ContentMode
+import com.anilili.data.settings.ContentSelection
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,6 +19,19 @@ class SourceInventoryTest {
         val state = ExtensionFeedState("fixture", base, 1, "d".repeat(64), 100, emptyMap(), emptySet())
         return CachedExtensionRepository(ExtensionRepositoryRecord(trust, "Fixture repository", null, true, 1, 101, "e".repeat(64), "f".repeat(64)),
             AcceptedExtensionFeed("fixture-key", "Fixture repository", 1000, sources, state), stale)
+    }
+
+    @Test fun modeInventoryUsesDeclaredKindsAndDoesNotGuessTitleClassificationFromLanguage() {
+        val packages = listOf(source("anime", MediaKind.ANIME), source("film", MediaKind.MOVIE), source("series", MediaKind.TV),
+            source("korean", MediaKind.MANGA, "ko"), source("english", MediaKind.MANGA, "en"), source("comic", MediaKind.COMIC), source("novel"))
+        val rows = sourceInventory(listOf(repository(first, packages)), emptyList(), emptyMap(), true).filter { it.builtIn == null }
+        fun ids(selection: ContentSelection) = rows.filter { it.supportsContent(selection) }.map { it.offers.single().source.sourceId }.toSet()
+        assertEquals(setOf("film", "series"), ids(ContentSelection(ContentMode.MOVIE_TV)))
+        assertEquals(setOf("series"), ids(ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV)))
+        assertEquals(setOf("korean", "english", "comic"), ids(ContentSelection(ContentMode.MANHWA)))
+        assertEquals(setOf("novel"), ids(ContentSelection(ContentMode.NOVEL)))
+        assertTrue(SourceInventoryItem("unknown", "Unknown").supportsContent(ContentSelection(ContentMode.NOVEL)))
+        assertFalse(SourceInventoryItem("built-in", "Built-in", builtIn = "fixture").supportsContent(ContentSelection(ContentMode.MOVIE_TV)))
     }
 
     @Test fun identicalBytesAndNamesFromDifferentRepositoriesRemainDistinctUntilReviewed() {
