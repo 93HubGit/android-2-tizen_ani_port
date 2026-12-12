@@ -56,6 +56,7 @@ object AppGraph {
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
     internal val sourceLibrary by lazy { com.anilili.data.library.SourceLibraryStore(applicationContext, mediaDatabase) }
+    internal val sourceGroups by lazy { com.anilili.data.library.SourceGroupStore(mediaDatabase) }
     private val sourceProgressScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private fun sourceProgressStamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
     internal val sourceNovelProgress by lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
