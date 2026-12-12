@@ -4,6 +4,7 @@ import com.anilili.data.extensions.*
 import com.anilili.data.model.*
 import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.ContentSelection
+import com.anilili.data.settings.ComicFormat
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -32,7 +33,7 @@ class SourceBrowseStateTest {
     }
 
     @Test fun contentFiltersKeepRawPaginationAndRequireDeclaredReadingClassification() {
-        val selection = ContentSelection(ContentMode.MANHWA)
+        val selection = ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHWA)
         val foreign = SourceMediaPage(listOf(item("unknown"), item("webtoon", format = "WEBTOON")), true)
         val first = SourceBrowseState().withPage(foreign, 1, true, selection)
         assertTrue(first.items.isEmpty()); assertTrue(first.more)
@@ -44,7 +45,7 @@ class SourceBrowseStateTest {
     }
 
     @Test fun latestMetadataEvictsAnOldVisibleVersionInsteadOfKeepingStaleAgeOrFormatClaims() {
-        val selection = ContentSelection(ContentMode.MANHWA)
+        val selection = ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHWA)
         for (adult in listOf(true, null)) {
             val first = SourceBrowseState().withPage(SourceMediaPage(listOf(item("same", format = "MANHWA")), true), 1, true, selection)
             val updated = first.withPage(SourceMediaPage(listOf(item("same", adult, format = "MANHWA")), false), 2, true, selection)
@@ -53,7 +54,7 @@ class SourceBrowseStateTest {
         val first = SourceBrowseState().withPage(SourceMediaPage(listOf(item("same", format = "MANHWA")), true), 1, true, selection)
         val updated = first.withPage(SourceMediaPage(listOf(item("same", format = "WEBTOON")), false), 2, true, selection)
         assertTrue(updated.items.isEmpty())
-        assertTrue(first.withPage(SourceMediaPage(emptyList(), false), 2, true, ContentSelection(ContentMode.NOVEL)).items.isEmpty())
+        assertTrue(first.withPage(SourceMediaPage(emptyList(), false), 2, true, ContentSelection(ContentMode.MOVIE_TV)).items.isEmpty())
     }
 
     @Test fun filteredPagesKeepSourcePagination() {

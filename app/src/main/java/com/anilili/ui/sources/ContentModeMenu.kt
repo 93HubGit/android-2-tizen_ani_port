@@ -72,7 +72,7 @@ internal fun ContentModeMenu(onDismiss: () -> Unit, onSelected: () -> Unit) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             } else ContentMode.entries.forEach { mode ->
                 MidnightChoiceRow(mode.label(language), mode == current.mode,
-                    { state.choose(current.copy(mode = mode)) { onSelected(); onDismiss() } }, enabled = !state.saving)
+                    { state.choose(ContentSelection(mode)) { onSelected(); onDismiss() } }, enabled = !state.saving)
             }
             if (state.saving) {
                 Text(if (language.usesSpanish()) "Guardando contenido…" else "Saving content choice…")

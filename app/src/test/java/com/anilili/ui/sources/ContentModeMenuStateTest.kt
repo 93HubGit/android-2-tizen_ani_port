@@ -19,7 +19,7 @@ class ContentModeMenuStateTest {
         val state = ContentModeMenuState(this) { requests += it; written.await() }
         val movie = ContentSelection(ContentMode.MOVIE_TV)
         state.choose(movie) { navigated++ }
-        state.choose(ContentSelection(ContentMode.NOVEL)) { navigated++ }
+        state.choose(ContentSelection(ContentMode.COMICS)) { navigated++ }
         assertTrue(state.saving)
         runCurrent()
         assertEquals(listOf(movie), requests); assertEquals(0, navigated)
@@ -30,7 +30,7 @@ class ContentModeMenuStateTest {
     @Test fun failureKeepsTheMenuAvailableAndDoesNotNavigateOrPreventRetry() = runTest {
         var fail = true; var navigated = 0
         val state = ContentModeMenuState(this) { if (fail) throw java.io.IOException("fixture") }
-        val selection = ContentSelection(ContentMode.MANHWA)
+        val selection = ContentSelection(ContentMode.COMICS)
         state.choose(selection) { navigated++ }; runCurrent()
         assertFalse(state.saving); assertNotNull(state.message); assertEquals(0, navigated)
         fail = false

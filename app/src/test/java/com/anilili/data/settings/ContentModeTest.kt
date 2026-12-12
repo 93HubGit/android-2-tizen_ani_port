@@ -17,7 +17,8 @@ class ContentModeTest {
         assertEquals(ContentSelection(), ContentSelection.fromStored(null, null))
         assertEquals(ContentSelection(), ContentSelection.fromStored("future_mode", "MANGA"))
         ContentMode.entries.forEach { mode -> assertEquals(mode, ContentSelection.fromStored(mode.storedValue, null).mode) }
-        assertEquals(setOf(MediaKind.MANGA, MediaKind.COMIC), ContentMode.MANHWA.kinds)
+        assertEquals(listOf(ContentMode.ANIME, ContentMode.MOVIE_TV, ContentMode.COMICS), ContentMode.entries)
+        assertEquals(setOf(MediaKind.MANGA, MediaKind.COMIC), ContentMode.COMICS.kinds)
     }
 
     @Test fun filmAndSeriesFiltersPreserveTypedIdentityAndDontAffectOtherModes() {
@@ -26,23 +27,52 @@ class ContentModeTest {
         assertTrue(ContentSelection(ContentMode.MOVIE_TV).matches(series))
         assertFalse(ContentSelection(ContentMode.MOVIE_TV, MediaKind.MOVIE).matches(series))
         assertFalse(ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV).matches(film))
-        assertTrue(ContentSelection(ContentMode.MANGA, MediaKind.TV).matches(ref(MediaKind.MANGA)))
+        assertTrue(ContentSelection(ContentMode.COMICS, MediaKind.TV).matches(ref(MediaKind.MANGA)))
         assertFalse(ContentSelection(ContentMode.MOVIE_TV).matches(ref(MediaKind.ANIME)))
         try { ContentSelection(ContentMode.MOVIE_TV, MediaKind.MANGA); fail("Reading kind accepted as a streaming filter") }
         catch (_: IllegalArgumentException) { }
     }
 
-    @Test fun narrowReadingModesRequireActualClassificationAndBroaderReadingRetainsUnknowns() {
+    @Test fun comicsMixAllFormatsByDefaultAndOptionalFiltersRequireDeclaredClassification() {
         val unclassified = ref(MediaKind.MANGA)
         val manhwa = ref(MediaKind.MANGA, "manhwa")
         val webtoon = ref(MediaKind.MANGA, "WEBTOON")
-        assertTrue(ContentMode.MANGA.matches(unclassified))
-        assertFalse(ContentMode.MANHWA.matches(unclassified)); assertFalse(ContentMode.COMICS.matches(unclassified))
-        assertTrue(ContentMode.MANHWA.matches(manhwa)); assertFalse(ContentMode.COMICS.matches(manhwa))
-        assertTrue(ContentMode.COMICS.matches(webtoon)); assertFalse(ContentMode.MANHWA.matches(webtoon))
-        assertTrue(ContentMode.COMICS.matches(ref(MediaKind.COMIC)))
-        assertFalse(ContentMode.NOVEL.matches(webtoon))
-        assertTrue(ContentMode.NOVEL.matches(ref(MediaKind.NOVEL)))
+        val manhua = ref(MediaKind.MANGA, "MANHUA")
+        val comic = ref(MediaKind.COMIC)
+        val all = ContentSelection(ContentMode.COMICS)
+        assertTrue(listOf(unclassified, manhwa, manhua, webtoon, comic).all(all::matches))
+        for (format in ComicFormat.entries) {
+            val filtered = all.copy(comicFormat = format)
+            assertTrue(filtered.matches(ref(MediaKind.MANGA, format.name)))
+            assertFalse(filtered.matches(unclassified))
+            assertFalse(filtered.matches(ref(MediaKind.NOVEL, format.name)))
+        }
+        assertTrue(all.copy(comicFormat = ComicFormat.MANHWA).matches(manhwa))
+        assertFalse(all.copy(comicFormat = ComicFormat.MANHWA).matches(webtoon))
+        assertTrue(all.copy(comicFormat = ComicFormat.COMIC).matches(comic))
+        assertFalse(all.matches(ref(MediaKind.NOVEL)))
         assertEquals(MediaKind.MANGA, manhwa.kind)
+    }
+
+    @Test fun oldReadingPreferencesRestoreAsComicsAllAndNovelsFallBackWithoutReclassification() {
+        for (legacy in listOf("manga", "manhwa", "comics_webtoon")) {
+            assertEquals(ContentSelection(ContentMode.COMICS), ContentSelection.fromStored(legacy, "TV", "MANHWA"))
+        }
+        assertEquals(ContentSelection(), ContentSelection.fromStored("novel", "TV", "MANHWA"))
+        assertEquals(ContentSelection(ContentMode.COMICS), ContentSelection.fromStored("comics", null, "future-format"))
+        assertEquals(ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHUA), ContentSelection.fromStored("comics", null, "MANHUA"))
+        val novel = ref(MediaKind.NOVEL)
+        ContentMode.entries.forEach { assertFalse(it.matches(novel)) }
+        assertEquals(MediaKind.NOVEL, novel.kind)
+    }
+
+    @Test fun animeFilmsAndSpecialsStayInAnimeAndKeepTheirCanonicalIdentity() {
+        for (format in listOf("MOVIE", "OVA", "SPECIAL", "TV")) {
+            val anime = ref(MediaKind.ANIME, format)
+            assertTrue(ContentSelection(ContentMode.ANIME).matches(anime))
+            assertFalse(ContentSelection(ContentMode.MOVIE_TV).matches(anime))
+            assertFalse(ContentSelection(ContentMode.COMICS).matches(anime))
+            assertEquals(MediaKind.ANIME, anime.kind)
+        }
     }
 }

@@ -105,9 +105,9 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             if (!state.detailsOpen) {
                 item {
                     selection?.let {
-                        Text("Content: ${it.mode.label(language)}${it.streamingKind?.let { kind -> " · ${kind.name}" }.orEmpty()}")
-                        if (it.mode in setOf(com.anilili.data.settings.ContentMode.MANHWA, com.anilili.data.settings.ContentMode.COMICS))
-                            Text("This view uses explicit classifications. Unclassified reading titles remain available in Manga.")
+                        Text("Content: ${it.mode.label(language)}${it.streamingKind?.let { kind -> " · ${kind.name}" }.orEmpty()}${it.comicFormat?.let { format -> " · ${format.label()}" }.orEmpty()}")
+                        if (it.comicFormat != null && it.mode == com.anilili.data.settings.ContentMode.COMICS)
+                            Text("This view uses declared classifications. Unclassified reading titles remain available in Comics with All selected.")
                     }
                     PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)

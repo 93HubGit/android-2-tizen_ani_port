@@ -28,9 +28,9 @@ class SourceInventoryTest {
         fun ids(selection: ContentSelection) = rows.filter { it.supportsContent(selection) }.map { it.offers.single().source.sourceId }.toSet()
         assertEquals(setOf("film", "series"), ids(ContentSelection(ContentMode.MOVIE_TV)))
         assertEquals(setOf("series"), ids(ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV)))
-        assertEquals(setOf("korean", "english", "comic"), ids(ContentSelection(ContentMode.MANHWA)))
-        assertEquals(setOf("novel"), ids(ContentSelection(ContentMode.NOVEL)))
-        assertTrue(SourceInventoryItem("unknown", "Unknown").supportsContent(ContentSelection(ContentMode.NOVEL)))
+        assertEquals(setOf("korean", "english", "comic"), ids(ContentSelection(ContentMode.COMICS)))
+        assertFalse("novel" in ids(ContentSelection(ContentMode.COMICS)))
+        assertTrue(SourceInventoryItem("unknown", "Unknown").supportsContent(ContentSelection(ContentMode.COMICS)))
         assertFalse(SourceInventoryItem("built-in", "Built-in", builtIn = "fixture").supportsContent(ContentSelection(ContentMode.MOVIE_TV)))
     }
 

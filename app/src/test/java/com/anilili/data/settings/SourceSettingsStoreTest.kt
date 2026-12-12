@@ -42,27 +42,39 @@ class SourceSettingsStoreTest {
         val backup = SettingsStore.backupSettings()
         assertEquals(JsonPrimitive("movie_tv"), backup["content_mode"])
         assertEquals(JsonPrimitive("TV"), backup["content_streaming_kind"])
-        assertTrue(runCatching { SettingsStore.setContentSelection(ContentSelection(ContentMode.NOVEL), "retired-$profile") }.isFailure)
+        assertTrue(runCatching { SettingsStore.setContentSelection(ContentSelection(ContentMode.COMICS), "retired-$profile") }.isFailure)
         assertEquals(backup, SettingsStore.backupSettings())
         SettingsStore.restoreSettings(JsonObject(emptyMap()))
         withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection() } }
         SettingsStore.restoreSettings(backup)
         withTimeout(5000) { SettingsStore.contentSelection.first { it == selection } }
-        SettingsStore.setContentSelection(ContentSelection(ContentMode.MANHWA), profile)
+        val comics = ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHWA)
+        SettingsStore.setContentSelection(comics, profile)
         val reading = SettingsStore.backupSettings()
-        assertEquals(JsonPrimitive("manhwa"), reading["content_mode"])
+        assertEquals(JsonPrimitive("comics"), reading["content_mode"])
+        assertEquals(JsonPrimitive("MANHWA"), reading["content_comic_format"])
         assertNull(reading["content_streaming_kind"])
-        withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection(ContentMode.MANHWA) } }
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == comics } }
         val originalStore = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
         val failing = object : DataStore<Preferences> by originalStore {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw java.io.IOException("fixture")
         }
         ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", failing)
         try {
-            assertTrue(runCatching { SettingsStore.setContentSelection(ContentSelection(ContentMode.NOVEL), profile) }.isFailure)
-            assertEquals(ContentSelection(ContentMode.MANHWA), SettingsStore.contentSelection.value)
+            assertTrue(runCatching { SettingsStore.setContentSelection(ContentSelection(ContentMode.ANIME), profile) }.isFailure)
+            assertEquals(comics, SettingsStore.contentSelection.value)
         } finally { ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", originalStore) }
         assertEquals(reading, SettingsStore.backupSettings())
+        for (legacy in listOf("manga", "manhwa", "comics_webtoon")) {
+            SettingsStore.restoreSettings(buildJsonObject {
+                put("content_mode", legacy); put("content_streaming_kind", "TV"); put("content_comic_format", "MANHWA")
+            })
+            withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection(ContentMode.COMICS) } }
+        }
+        SettingsStore.restoreSettings(reading)
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == comics } }
+        SettingsStore.restoreSettings(buildJsonObject { put("content_mode", "novel") })
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection() } }
     }
     @Test fun concurrentEditorsAndStaleProfilesCannotOverwriteEncryptedConfiguration() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
