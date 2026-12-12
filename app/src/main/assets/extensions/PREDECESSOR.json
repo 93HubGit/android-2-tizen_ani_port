@@ -655,7 +655,7 @@
       "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
       "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
-      "adaptedSha256": "4b13d8d508eeb615690c9b2c2fb160fd24fcdcda81fb9c8c74ac6cd3ecfbd5ba"
+      "adaptedSha256": "1d76dfe77f1e47c6b6c246b086be3dd31501d91564720b747f258345a510c8db"
     }
   ],
   "archivePorts": [
@@ -694,7 +694,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "a730657b041c13880d8e8b7098c6e885e430d1d05fb5c79bc690f9f82ad96779"
+      "adaptedSha256": "481915ad542377f7ea9862869927ca3cc949a9b338324f21b25beef1d79f5d0d"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -860,7 +860,7 @@
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "6eb9ad127cb8089fe18a289dd0e754d8f6323526b8164a349074956279b699a1"
+      "adaptedSha256": "16b3d89d5c4ba39a10eaf2f76b1c84ca9c9449005ddc54639046c5c65500ade1"
     }
   ],
   "chapterNavigationPorts": [
@@ -908,7 +908,7 @@
       "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
       "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "0d37d87b47ce92e8cd80a327da660c5991c81bcb38aa4281d00f52e9b82d812c"
+      "adaptedSha256": "1568c1d9acbdd7a88e577ff867c7e230b1e67cba53ff1c42cef9b02131654f65"
     }
   ],
   "seriesViewPorts": [
@@ -947,10 +947,27 @@
       "upstreamBlob": "54362cf05b11d952aed0c8796dece632cd8e4ae4",
       "originalSha256": "3d10356aae3aacc108ac3931da60b185f411291fddbb96e192ec207b216c782c",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "0d37d87b47ce92e8cd80a327da660c5991c81bcb38aa4281d00f52e9b82d812c"
+      "adaptedSha256": "1568c1d9acbdd7a88e577ff867c7e230b1e67cba53ff1c42cef9b02131654f65"
+    }
+  ],
+  "categoryPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svY2F0ZWdvcnlfc3RvcmUuZGFydA==",
+      "upstreamBlob": "2142424c5cc5a67c1c0f17d17e6eeb42faf6c91c",
+      "originalSha256": "f16484aa3f5f11f2b897ac94866d59b821b8ed9c2c1cbb618ae62a978daf1454",
+      "target": "app/src/main/java/com/anilili/data/library/SourceListStore.kt",
+      "adaptedSha256": "4fbdb3662611c618b40f676a1f9db7701811dd3d77a4de9d870d296db75cdbca"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL2NhdGVnb3J5X3N0b3JlX3Rlc3QuZGFydA==",
+      "upstreamBlob": "0b70f710fdfba40b34aa048263675a423e013190",
+      "originalSha256": "a040e2909bbd4ff6e37229a1a893f3dd0bc28cf19362c43925efe1f97758a19b",
+      "target": "app/src/test/java/com/anilili/data/library/SourceListStoreTest.kt",
+      "adaptedSha256": "ad1a2fa552854939c4a982e95ed990cf34dcabb2b20c8c8bc8482091860da7f4"
     }
   ],
   "adaptations": [
+    "Adapt pinned category stable IDs/names/nonexclusive membership/counts/title-safe deletion and stale-order retention with their meaningful original fixtures to typed native SQLite/account/outbox transactions. Add schema9 indexed list/member ordering and actual schema8 migration, retain old payloads/outboxes and legacy display-order fallback, and keep the existing tracker custom-list facade unchanged. Native failure/account/incognito/index/restart tests strengthen the original cases. This partial storage/fixture adaptation does not complete source-list UI, nullable device-local media-mode metadata, backup/migration/facade activation or deployed v2 sync; do not copy old Hive/Supabase cloud-wins behavior.",
     "Adapt the pinned series picker51-55 and its create-and-assign fixture122-131 to the existing Anilife name dialog and typed group store. Creating from a title creates and exclusively assigns in one native transaction, clearing an old selected cover and retaining the old explicit empty group. Reuse the same membership validation as ordinary add; preserve title/progress and rollback the new group, old membership/cover and outbox on failure. Existing exclusive-selection/removal fixture behaviors are retained by the native picker/group tests. This is a partial behavioral/fixture adaptation, not copied Flutter styling or a new framework; standalone empty creation and rename remain unchanged.",
     "Adapt the pinned series screen's member-ordered Titles/Episodes browsing, lazy per-member unit requests and per-window result reuse to Anilife native library controls. Flatten unit rows into the existing lazy list; bound parallel source requests to two, retain four members/32 MiB of locator-free summaries and reload evicted results on demand. Fresh original-source detail/unit validation precedes exact selected-unit playback/reading; preserve account/configuration/age/lifecycle boundaries. Reserved or missing cover modes fall back to automatic member artwork, matching the actual predecessor picker; it has no custom-photo upload. This is a partial behavioral adaptation of series_screen.dart, not a whole-file UI port. Native tests add failure/cancellation/identity/cache-budget coverage; the source widget's existing grouping cases remain covered by group-store/control work.",
     "Adapt the pinned manual series-group membership/order/cover algorithms and their local fixtures to typed, account-scoped native SQLite transactions and the existing outbox. Keep exact identities, exclusive moves, single-member groups, title-safe deletion, selected-member cover fallback and explicit purge semantics. Add indexed native ordering, non-destructive schema migration and rollback/privacy/account tests; use the existing native source library for UI. Do not import Hive/Supabase endpoints or best-effort cloud-wins replacement; native v2 sync and complete residual library/migration parity remain required until independently evidenced.",
