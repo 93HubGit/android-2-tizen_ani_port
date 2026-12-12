@@ -185,6 +185,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     val content: @Composable ColumnScope.() -> Unit = {
         Text(current?.group?.name ?: current?.list?.name ?: contentSelection?.mode?.label(language)?.let { "$it library" } ?: "Source library", style = MaterialTheme.typography.headlineSmall)
         Text("Titles saved from installed sources.")
+        contentSelection?.comicFormat?.let { Text("Format: ${it.label()}") }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { MidnightQuietAction("Series groups", { current?.account?.let { groups = LabelSelection(it, null) } }, enabled = current?.account != null && !opening) }
             item { MidnightQuietAction("Custom lists", { current?.account?.let { lists = LabelSelection(it, null) } }, enabled = current?.account != null && !opening) }

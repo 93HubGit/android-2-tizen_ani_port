@@ -14,6 +14,7 @@ import com.anilili.data.model.MediaKind
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.ContentSelection
+import com.anilili.data.settings.ComicFormat
 import com.anilili.data.settings.MenuLanguage
 import com.anilili.data.settings.SettingsStore
 import com.anilili.ui.adaptive.TvFocusTarget
@@ -26,12 +27,11 @@ import kotlinx.coroutines.launch
 
 internal fun ContentMode.label(language: MenuLanguage): String = when (this) {
     ContentMode.ANIME -> "Anime"
-    ContentMode.MOVIE_TV -> if (language.usesSpanish()) "Películas / TV" else "Movie / TV"
-    ContentMode.MANGA -> "Manga"
-    ContentMode.MANHWA -> "Manhwa"
-    ContentMode.COMICS -> if (language.usesSpanish()) "Cómics / Webtoon" else "Comics / Webtoon"
-    ContentMode.NOVEL -> if (language.usesSpanish()) "Novelas" else "Novels"
+    ContentMode.MOVIE_TV -> if (language.usesSpanish()) "Películas y TV" else "Movies & TV"
+    ContentMode.COMICS -> if (language.usesSpanish()) "Cómics" else "Comics"
 }
+
+internal fun ComicFormat.label(): String = name.lowercase().replaceFirstChar { it.uppercase() }
 
 /** Cached inventory only; opening a chosen source starts its bounded catalogue request. */
 @Composable
@@ -59,8 +59,8 @@ internal fun SourceContentHome(selection: ContentSelection, onSources: () -> Uni
         item {
             Text(if (search) "Choose an installed source, then search its titles."
                 else "Browse an installed source to find titles. Sources are queried only when you open them.")
-            if (selection.mode == ContentMode.MANHWA || selection.mode == ContentMode.COMICS)
-                Text("This view uses explicit title classifications. Unclassified reading titles remain available in Manga.")
+            if (selection.comicFormat != null && selection.mode == ContentMode.COMICS)
+                Text("Format filters use declared classifications. Unclassified reading titles remain available in Comics with All selected.")
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -69,14 +69,17 @@ internal fun SourceContentHome(selection: ContentSelection, onSources: () -> Uni
                 item { MidnightQuietAction("Source library", { if (!saving) library = true }, enabled = !saving) }
             }
         }
-        if (selection.mode == ContentMode.MOVIE_TV) item {
+        if (selection.mode == ContentMode.MOVIE_TV || selection.mode == ContentMode.COMICS) item {
+            val filters = if (selection.mode == ContentMode.COMICS) listOf(selection.copy(comicFormat = null) to "All") +
+                ComicFormat.entries.map { selection.copy(comicFormat = it) to it.label() }
+            else listOf(null to "All", MediaKind.MOVIE to "Movies", MediaKind.TV to "TV").map { (kind, label) -> selection.copy(streamingKind = kind) to label }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf(null to "All", MediaKind.MOVIE to "Movies", MediaKind.TV to "Series")) { (kind, label) ->
-                    FilterChip(selection.streamingKind == kind, {
+                items(filters) { (filter, label) ->
+                    FilterChip(selection == filter, {
                         if (!saving) {
                             saving = true; message = null
                             scope.launch {
-                                try { SettingsStore.setContentSelection(selection.copy(streamingKind = kind), profile) }
+                                try { SettingsStore.setContentSelection(filter, profile) }
                                 catch (cancelled: CancellationException) { throw cancelled }
                                 catch (_: Exception) { message = "The content filter could not be saved. Your previous choice is retained." }
                                 finally { saving = false }

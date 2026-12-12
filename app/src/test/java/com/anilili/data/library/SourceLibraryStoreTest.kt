@@ -74,25 +74,47 @@ class SourceLibraryStoreTest {
             item(MediaKind.MOVIE, id = "film"), item(MediaKind.TV, id = "series"), item(MediaKind.NOVEL, id = "novel"),
             item(MediaKind.MANGA, adult = true, id = "adult", format = "MANHWA"))
         database.transaction("profile") { titles.forEach { put(metadata(it)); put(membership(mixed.id, it.ref)) } }
-        for ((selection, expected) in listOf(ContentSelection(ContentMode.MANHWA) to 1, ContentSelection(ContentMode.COMICS) to 2,
-            ContentSelection(ContentMode.MANGA) to 4, ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV) to 1)) {
+        val manhwa = ContentSelection(ContentMode.COMICS, comicFormat = com.anilili.data.settings.ComicFormat.MANHWA)
+        for ((selection, expected) in listOf(manhwa to 1,
+            ContentSelection(ContentMode.COMICS, comicFormat = com.anilili.data.settings.ComicFormat.WEBTOON) to 1,
+            ContentSelection(ContentMode.COMICS) to 4, ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV) to 1)) {
             val filter = SourceLibraryFilter(selection = selection)
             val count = counts(account, filter)
             val page = store.page(account, selection = selection)
             assertEquals(expected, page.entries.size); assertTrue(page.entries.all { selection.matches(it.ref) })
             assertEquals(expected.toLong(), count.matching[mixed.id]); assertEquals(8L, count.totals[mixed.id])
         }
-        val reading = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MANHWA)))
+        val reading = counts(account, SourceLibraryFilter(selection = manhwa))
         val films = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MOVIE_TV)))
         assertNotSame(reading, films)
         assertTrue(reading.shows(scoped, null)); assertFalse(films.shows(scoped, scoped.id))
-        val unmatched = counts(account, SourceLibraryFilter(query = "missing", selection = ContentSelection(ContentMode.MANHWA)))
+        val unmatched = counts(account, SourceLibraryFilter(query = "missing", selection = manhwa))
         assertFalse(unmatched.shows(mixed, null)); assertTrue(unmatched.shows(mixed, mixed.id))
-        val original = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MANHWA)))
+        val original = counts(account, SourceLibraryFilter(selection = manhwa))
         database.transaction("profile") { put(metadata(item(MediaKind.MANGA, id = "manhwa", format = "WEBTOON"))) }
-        val corrected = counts(account, SourceLibraryFilter(selection = ContentSelection(ContentMode.MANHWA)))
+        val corrected = counts(account, SourceLibraryFilter(selection = manhwa))
         assertNotSame(original, corrected); assertNull(corrected.matching[mixed.id]); assertEquals(8L, corrected.totals[mixed.id])
-        assertTrue(store.page(account, selection = ContentSelection(ContentMode.MANHWA)).entries.isEmpty())
+        assertTrue(store.page(account, selection = manhwa).entries.isEmpty())
+        assertTrue(store.page(account).entries.any { it.ref.kind == MediaKind.NOVEL })
+    }
+
+    @Test fun regroupedModesDoNotRewriteSavedNovelsOrTheirExactResumePosition() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val novel = item(MediaKind.NOVEL, id = "saved-novel")
+        val chapter = unit(novel, "chapter-12.5")
+        store.save(account, source, novel, "CURRENT")
+        val history = store.prepareHistory(account, source, novel, chapter, false)!!
+        ReadingProgressStore(database).save("profile", novel.ref, chapter.unitId, 321, 1000, false, account = account, history = history)
+        for (mode in ContentMode.entries) {
+            assertTrue(store.page(account, selection = ContentSelection(mode)).entries.isEmpty())
+            assertTrue(store.page(account, history = true, selection = ContentSelection(mode)).entries.isEmpty())
+        }
+        database.close(); database = MediaDatabase(context, "source-library.db"); store = SourceLibraryStore(context, database)
+        val reopened = store.open(account, novel.ref)!!
+        assertEquals(novel.ref, reopened.item.ref)
+        assertEquals(chapter.unitId, reopened.unitId)
+        assertEquals(321, ReadingProgressStore(database).get("profile", novel.ref, chapter.unitId)!!.position)
+        assertEquals(novel.ref, store.page(account, history = true).entries.single().ref)
     }
 
     @Test fun countsScanAllPagesAndReuseImmutableResultsAcrossResizeAndSeparateKindFilters() = runBlocking<Unit> {

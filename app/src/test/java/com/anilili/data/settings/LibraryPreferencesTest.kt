@@ -107,10 +107,11 @@ class LibraryPreferencesTest {
         val skip = booleanPreferencesKey("show_skip_button")
         val mode = stringPreferencesKey("content_mode")
         val streaming = stringPreferencesKey("content_streaming_kind")
+        val format = stringPreferencesKey("content_comic_format")
         source.sink().buffer().use {
             PreferencesSerializer.writeTo(mutablePreferencesOf(
                 layout to "cinema", migration to 1, views to "", hiddenLists to "favorites",
-                accent to "purple", skip to false, mode to "novel", streaming to "TV",
+                accent to "purple", skip to false, mode to "comics", streaming to "TV", format to "MANHWA",
             ), it)
         }
         val original = source.readBytes()
@@ -122,6 +123,7 @@ class LibraryPreferencesTest {
         assertNull(seeded[hiddenLists])
         assertNull(seeded[mode])
         assertNull(seeded[streaming])
+        assertNull(seeded[format])
         assertEquals("purple", seeded[accent])
         assertEquals(false, seeded[skip])
         assertArrayEquals(original, source.readBytes())

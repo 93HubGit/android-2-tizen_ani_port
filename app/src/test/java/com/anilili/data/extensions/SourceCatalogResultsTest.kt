@@ -29,6 +29,19 @@ class SourceCatalogResultsTest {
         put("id", id); put("url", "https://catalogue.example/$id?sourceToken=private-fixture"); put("title", "Fixture title"); put("type", kind)
     }
 
+    @Test fun animeFilmAndSpecialClassificationSurvivesDecodingAndModeFiltering() = runBlocking<Unit> {
+        for (format in listOf("MOVIE", "OVA", "SPECIAL")) {
+            val raw = JsonObject(item(kind = "anime") + ("format" to JsonPrimitive(format)))
+            for (payload in listOf(raw, JsonObject(raw.filterKeys { it != "type" }))) {
+                val title = decodeSourceMediaPage(origin(setOf(MediaKind.ANIME)), JsonArray(listOf(payload))).items.single()
+                assertEquals(MediaKind.ANIME, title.ref.kind)
+                assertEquals(format, title.ref.format)
+                assertTrue(com.anilili.data.settings.ContentSelection().matches(title.ref))
+                assertFalse(com.anilili.data.settings.ContentSelection(com.anilili.data.settings.ContentMode.MOVIE_TV).matches(title.ref))
+            }
+        }
+    }
+
     @Test fun originAndKindOwnIdentityWhileTrackerClaimsAndSourceIdSpoofingStayUnverified() = runBlocking<Unit> {
         val raw = JsonObject(item() + mapOf("sourceId" to JsonPrimitive("spoof"), "anilistId" to JsonPrimitive(123), "malId" to JsonPrimitive(456)))
         suspend fun decode(origin: SourceCatalogOrigin) = decodeSourceMediaPage(origin, JsonArray(listOf(raw))).items.single()
