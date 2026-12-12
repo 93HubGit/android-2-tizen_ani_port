@@ -197,8 +197,7 @@ object LibraryStore {
     ) {
         if (com.anilili.data.privacy.IncognitoMode.on) return
         val existing = historyFor(anilistId) ?: return
-        // Before the row logic, which ignores an episode the row is not on: the series is finished
-        // whichever episode the row happened to be showing.
+        if (existing.episodeNumber != watchedEpisode) return
         if (seriesCompleted) LocalWatchedStore.markFinished(anilistId, existing.title, existing.cover, totalEpisodes)
         val updated = historyAfterEpisodeWatched(
             existing = existing,
