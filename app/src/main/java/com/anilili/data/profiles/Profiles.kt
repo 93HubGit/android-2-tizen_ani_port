@@ -206,7 +206,9 @@ object Profiles {
 
     /** The first profile adopts everything already on the device, so an update loses nothing. */
     fun createFirst(name: String, avatarUrl: String?, colorIndex: Int): LocalProfile {
-        val profile = newProfile(name, avatarUrl, colorIndex)
+        check(_profiles.value.isEmpty() && _activeId.value == null) { "First profile already exists" }
+        // Keep the unprofiled database scope and encrypted source-binding identity.
+        val profile = newProfile(name, avatarUrl, colorIndex).copy(id = "default")
         _profiles.value = listOf(profile)
         _activeId.value = profile.id
         persist()
