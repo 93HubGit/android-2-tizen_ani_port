@@ -129,7 +129,7 @@ class SourceLibraryStoreTest {
             ReadingDownloadStatus.DONE, "e".repeat(32), 1L, pageCount = 2, pagesDone = 2, bytes = 42, artifactSha256 = "f".repeat(64), isAdult = false)
         val history = SourceHistoryWrite.offline(account, record, false)!!
         val progress = ReadingProgressStore(database)
-        database.writableDatabase.execSQL("CREATE TRIGGER reject_offline_history BEFORE INSERT ON library_items BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_offline_history BEFORE UPDATE ON library_items BEGIN SELECT RAISE(ABORT,'fixture'); END")
         try { progress.save("profile", title.ref, unit.unitId, 1, 2, false, account = account, history = history); fail("Partial offline history") }
         catch (_: android.database.sqlite.SQLiteException) { }
         assertNull(progress.get("profile", title.ref, unit.unitId))
