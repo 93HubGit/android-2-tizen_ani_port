@@ -23,10 +23,10 @@ class SourceLibraryStoreTest {
     private lateinit var store: SourceLibraryStore
     private val source = InstalledExtensionSource("a".repeat(64), "https://repository.example/", "quickjs:fixture",
         "Fixture", "1", 1, "b".repeat(64), 1, true, null)
-    private fun item(kind: MediaKind = MediaKind.TV, adult: Boolean? = false, id: String = "42", title: String = "Fixture title"): SourceMediaItem {
+    private fun item(kind: MediaKind = MediaKind.TV, adult: Boolean? = false, id: String = "42", title: String = "Fixture title", format: String? = null): SourceMediaItem {
         val bound = MediaSourceRef("quickjs", "origin-${extensionSha256(source.baseUrl.toByteArray())}", "fixture",
             extensionSha256(id.toByteArray()), IdentityProvenance("fixture"))
-        val ref = MediaRef(kind, bound.mediaKey(kind), emptyList(), sourceRef = bound)
+        val ref = MediaRef(kind, bound.mediaKey(kind), emptyList(), format = format, sourceRef = bound)
         return SourceMediaItem("profile", "c".repeat(64), ref, "https://provider.example/title/42?token=private-fixture",
             title, null, null, null, emptyList(), null, adult, null, null, null, null, null, emptyList())
     }
@@ -50,6 +50,18 @@ class SourceLibraryStoreTest {
     })
     private suspend fun counts(account: AccountScope, filter: SourceLibraryFilter = SourceLibraryFilter()) =
         store.counts(account, filter, database.libraryChanges.value)
+
+    @Test fun savedSourceBindingsAndReopenedTitlesRetainTheirReadingClassification() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        for (format in listOf("MANHWA", "WEBTOON")) {
+            val title = item(MediaKind.MANGA, id = format, format = format)
+            store.save(account, source, title, "PLANNING")
+            assertEquals(format, store.get(account, title.ref)?.ref?.format)
+            assertEquals(format, store.open(account, title.ref)?.item?.ref?.format)
+            assertEquals(title.ref.target, store.open(account, title.ref)?.item?.ref?.target)
+        }
+        assertEquals(setOf("MANHWA", "WEBTOON"), store.page(account, MediaKind.MANGA).entries.map { it.ref.format }.toSet())
+    }
 
     @Test fun countsScanAllPagesAndReuseImmutableResultsAcrossResizeAndSeparateKindFilters() = runBlocking<Unit> {
         val account = database.accountScope("profile")
