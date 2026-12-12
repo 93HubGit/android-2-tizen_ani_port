@@ -1014,7 +1014,17 @@
       "adaptedSha256": "9bab34c919a93cac8a589a8653165eb3d3cb71b85acb709d8f759946e08420d6"
     }
   ],
+  "titleNormalizationPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2l0ZW0uZGFydA==",
+      "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
+      "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
+      "target": "app/src/main/java/com/anilili/data/remote/NativeProviderParsers.kt",
+      "adaptedSha256": "62b0d12426eb27c62a0cb490f0b73685778edd9170c733393857ea4f685a48c1"
+    }
+  ],
   "adaptations": [
+    "Adapt media_item.dart379-432's Latin accent/ligature folding, ampersand spelling and Unicode letter/number preservation to the existing shared native provider title matcher. Use one StringBuilder pass and a cached Unicode pattern; retain native ranking/season selection and all canonical identity/progress/tracker authorities. Keep Kartoons' existing broader outgoing-query folding and Xfdm's exact Bangumi gate. This is title-comparison normalization, not source title deduplication or permission to trust claimed metadata IDs.",
     "Connect native content selection to cached installed-source Home, source catalogue results and source-library paging/count predicates while retaining the existing Anime Home. Keep raw source pagination when a mode filters a page empty, validate declared Manhwa/Webtoon formats without name/language guesses, and keep scoped/legacy list visibility and assignment choices separate. Apply the latest typed result before age/classification filtering so an old visible row cannot survive a corrected adult/unknown/foreign-format result. Existing original-source, progress, account and bounded-cache contracts remain intact. The far-right selector, contextual root My List/search/TV actions and remaining migration/parity gates are separate required integration work.",
     "Preserve an already declared Manhwa/Webtoon or other format when the same typed source title's detail payload omits it. Explicit detail classification remains authoritative, different title/kind/origin identities are never inherited, and decoded chapter references retain the selected title's format. Native decoder and durable source-binding/reopen regressions cover this correction for the forthcoming contextual content-mode consumers; no canonical media ID or tracker authority changes.",
     "Adapt library_filter64-105's profile/revision/input-filter count reuse and immutable per-mode results, its count fixtures, and my_list_screen1582-1591's legacy visibility rules to the native source library. Count the whole saved/history universe using the same kind/query/status/age predicates as paging; retain global assignment totals separately. Native keyset chunks release transactions between pages and revalidate account/revision; bounded input/maps/cache fail without publishing partial counts. Progress timestamps/outbox receipts do not invalidate; relevant membership/library/mode/account changes do only after commit. The existing list picker uses exact filtered matching counts, preserves globally empty/selected legacy categories and keeps all assignment choices. This partial native adaptation does not complete tracker-library facade activation, root content navigation, collapsed groups or all-writer migration/backup/cloud.",
