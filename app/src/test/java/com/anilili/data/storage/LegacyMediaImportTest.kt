@@ -3,6 +3,10 @@ package com.anilili.data.storage
 import android.app.Application
 import com.anilili.data.library.*
 import com.anilili.data.model.legacyAndroidAnimeRef
+import com.anilili.data.model.IdentityProvenance
+import com.anilili.data.model.MediaKind
+import com.anilili.data.model.MediaRef
+import com.anilili.data.model.MediaSourceRef
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -136,24 +140,75 @@ class LegacyMediaImportTest {
         }
     }
 
-    @Test fun `migration cannot adopt a bound account or overwrite unrelated guest rows`() = runBlocking<Unit> {
+    @Test fun `migration stays guest scoped and leaves bound account rows and claimed delivery unchanged`() = runBlocking<Unit> {
         val binding = CloudBinding("account-one", "remote-one")
-        database.transaction("local-one") { activateBinding(binding) }
+        val accountItem = LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(legacyAndroidAnimeRef(42))); put("title", "Account title")
+        })
+        val claimed = database.transaction("local-one") { activateBinding(binding); put(accountItem); claimOutbox() }
+        assertEquals(1, claimed.size)
         assertTrue(database.importLegacyProfile("local-one", snapshot()))
         database.transaction("local-one") {
-            assertTrue(entities(LocalCollection.LIBRARY).isEmpty()); assertTrue(outbox(true).isEmpty())
+            assertEquals(listOf(accountItem), entities(LocalCollection.LIBRARY)); assertEquals(claimed, outbox(true))
             assertNotNull(entity(LocalCollection.LOCAL_SETTING, "libraryViewNames"))
             signOut(binding)
             assertEquals(2, entities(LocalCollection.LIBRARY).size)
         }
+    }
+
+    @Test fun `first import preserves existing source library and reading positions across reopen`() = runBlocking<Unit> {
+        val source = MediaSourceRef("quickjs", "fixture", "reader", "book", IdentityProvenance("fixture"))
+        val ref = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = source)
+        val reading = LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(ref)); put("title", "Existing reading title"); put("savedAt", 50)
+        })
+        val position = LocalEntity(LocalCollection.READING_POSITION, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(ref)); put("unitId", "chapter-12.5")
+            put("position", 2); put("total", 10); put("markedRead", false); put("updatedAt", 60)
+        })
+        database.transaction("local-one") { put(reading); put(position) }
+        assertTrue(database.importLegacyProfile("local-one", snapshot()))
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        database.transaction("local-one") {
+            assertEquals(3, entities(LocalCollection.LIBRARY).size)
+            assertEquals(reading, entity(LocalCollection.LIBRARY, reading.key))
+            assertEquals(listOf(position), entities(LocalCollection.READING_POSITION))
+            assertTrue(migrationComplete(LEGACY_MIGRATION)); assertTrue(outbox(true).isEmpty())
+        }
+        assertFalse(database.importLegacyProfile("local-one", snapshot()))
+    }
+
+    @Test fun `identical imported rows are counted once alongside unrelated guest rows`() = runBlocking<Unit> {
+        val same = LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(legacyAndroidAnimeRef(saved.anilistId)))
+            put("title", saved.title); put("poster", saved.cover); put("savedAt", saved.addedAt)
+        })
         val extra = LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
             put("ref", storageJson.encodeToJsonElement(legacyAndroidAnimeRef(555))); put("title", "Existing")
         })
-        database.transaction("local-two") { put(extra) }
-        try { database.importLegacyProfile("local-two", snapshot()); fail("count mismatch committed") } catch (_: IllegalArgumentException) { }
+        database.transaction("local-two") { put(same); put(extra) }
+        assertTrue(database.importLegacyProfile("local-two", LegacyMediaSnapshot(mapOf("watchlist" to storageJson.encodeToString(listOf(saved))))))
         database.transaction("local-two") {
-            assertEquals(listOf(extra), entities(LocalCollection.LIBRARY))
+            assertEquals(setOf(same, extra), entities(LocalCollection.LIBRARY).toSet())
+            assertTrue(migrationComplete(LEGACY_MIGRATION))
+        }
+    }
+
+    @Test fun `a conflicting late progress row rolls back inserted library lists recovery and completion`() = runBlocking<Unit> {
+        val existing = LocalEntity(LocalCollection.PROGRESS, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(legacyAndroidAnimeRef(42))); put("unitId", "legacy-episode:3.5")
+            put("completed", false); put("positionMs", 999); put("durationMs", 24_000); put("updatedAt", 100)
+        })
+        database.transaction("local-two") { put(existing) }
+        val revision = database.changes.value
+        try { database.importLegacyProfile("local-two", snapshot()); fail("conflicting import committed") } catch (_: IllegalArgumentException) { }
+        assertEquals(revision, database.changes.value)
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        database.transaction("local-two") {
+            assertEquals(listOf(existing), entities(LocalCollection.PROGRESS))
+            LocalCollection.entries.filter { it != LocalCollection.PROGRESS }.forEach { assertTrue(entities(it).isEmpty()) }
             assertFalse(migrationComplete(LEGACY_MIGRATION)); assertNull(legacySection("watchlist"))
+            assertNull(legacySection("custom_list_ids")); assertTrue(outbox(true).isEmpty())
         }
     }
 
