@@ -79,7 +79,7 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
         fallback
     }
 
-    suspend fun create(account: AccountScope, rawName: String): SourceGroup = database.transaction(account.profileId) {
+    suspend fun create(account: AccountScope, rawName: String, member: MediaRef? = null): SourceGroup = database.transaction(account.profileId) {
         requireAccountScope(account)
         val name = name(rawName)
         val groups = allRows()
@@ -90,7 +90,9 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
             put("id", id); put("name", name); put("position", (groups.lastOrNull()?.let(::group)?.position ?: -1) + 1)
             put("coverMode", "auto"); put("createdAt", now); put("updatedAt", now)
         })
-        put(row); group(row)
+        put(row)
+        member?.let { addMember(id, it) }
+        group(row)
     }
     suspend fun rename(account: AccountScope, id: String, rawName: String) = database.transaction(account.profileId) {
         requireAccountScope(account)
@@ -110,7 +112,11 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
             update(parent, buildJsonObject { put("coverMode", "auto"); put("coverAssetId", JsonNull) })
     }
     suspend fun add(account: AccountScope, id: String, ref: MediaRef) = database.transaction(account.profileId) {
-        requireAccountScope(account); requireGroup(id)
+        requireAccountScope(account)
+        addMember(id, ref)
+    }
+    private fun MediaDatabase.Transaction.addMember(id: String, ref: MediaRef) {
+        requireGroup(id)
         checkNotNull(entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")) { "Save or open this title before grouping it" }
         val previous = groupsContaining(ref)
         previous.filter { it.parentId != id }.forEach { removeMember(it) }
