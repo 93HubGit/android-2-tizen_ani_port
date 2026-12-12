@@ -62,6 +62,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Casino
@@ -96,6 +99,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
@@ -114,6 +118,10 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -190,11 +198,13 @@ import com.anilili.ui.adaptive.TvRefreshRequest
 import com.anilili.ui.adaptive.UnscaledUi
 import com.anilili.ui.adaptive.dpadClickable
 import com.anilili.ui.adaptive.focusFill
+import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.adaptive.rememberAppDeviceProfile
 import com.anilili.ui.adaptive.rememberFocusFill
 import com.anilili.ui.adaptive.rememberTvFocusTarget
 import com.anilili.ui.adaptive.rememberTvRefreshRequest
 import com.anilili.ui.adaptive.tvFocusHandoff
+import com.anilili.ui.adaptive.tvFocusTarget
 import com.anilili.ui.announce.AnnouncementHost
 import com.anilili.ui.components.DefaultNavEnter
 import com.anilili.ui.components.DefaultNavExit
@@ -212,6 +222,8 @@ import com.anilili.ui.components.launchIntroExitStartMillis
 import com.anilili.ui.components.launchIntroResource
 import com.anilili.ui.components.FloatingNavBarExpandedHeight
 import com.anilili.ui.components.FloatingNavBarMargin
+import com.anilili.ui.components.FloatingNavDisc
+import com.anilili.ui.components.FloatingNavDiscSize
 import com.anilili.ui.components.FloatingNavItem
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -244,6 +256,9 @@ import com.anilili.ui.search.SearchScreen
 import com.anilili.ui.settings.SettingsScreen
 import com.anilili.ui.sources.SourcesScreen
 import com.anilili.ui.sources.SourceContentHome
+import com.anilili.ui.sources.ContentModeAction
+import com.anilili.ui.sources.ContentModeMenu
+import com.anilili.ui.sources.label
 import com.anilili.ui.settings.UpdatePromptHost
 import com.anilili.ui.theme.MiruroTheme
 import com.anilili.ui.watch.DownloadedEpisodeScreen
@@ -754,8 +769,10 @@ internal val phoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SOURCES, Tab.SETTINGS)
 internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SOURCES, Tab.SETTINGS)
 internal val cinemaPhoneTabs = phoneTabs
 
-internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean): String = when {
+internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean, contentMode: ContentMode = ContentMode.ANIME): String = when {
     this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
+    this == Tab.SEARCH && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Buscar en fuentes" else "Search sources"
+    this == Tab.SCHEDULE && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Calendario de anime" else "Anime schedule"
     !cinema -> label(language)
     this == Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
     else -> label(language)
@@ -763,6 +780,9 @@ internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean): Strin
 
 private fun Tab.navigationIcon(cinema: Boolean): ImageVector =
     if (this == Tab.SETTINGS) Icons.Default.Person else icon
+
+internal fun usesSourceSearch(mode: ContentMode, studioId: Int?, genre: String?, query: String?): Boolean =
+    mode != ContentMode.ANIME && (studioId == null || studioId <= 0) && genre == null && query == null
 
 /**
  * Room the floating phone navigation capsule occupies above the system navigation inset — the
@@ -800,6 +820,33 @@ private fun MiruroRoot(
     val menuLanguage by SettingsStore.menuLanguage.collectAsState()
     val appLayoutMode by SettingsStore.appLayoutMode.collectAsState()
     val contentSelection by SettingsStore.contentSelection.collectAsState()
+    var showContentMenu by rememberSaveable { mutableStateOf(false) }
+    var restoreContentFocus by remember { mutableIntStateOf(0) }
+    val contentMenuFocus = rememberTvFocusTarget()
+    val inputMode = LocalInputModeManager.current
+    val contentLabel = if (menuLanguage.usesSpanish()) "Contenido: ${contentSelection.mode.label(menuLanguage)}" else "Content mode: ${contentSelection.mode.label(menuLanguage)}"
+    val contentState = if (showContentMenu) {
+        if (menuLanguage.usesSpanish()) "Abierto" else "Expanded"
+    } else if (menuLanguage.usesSpanish()) "Cerrado" else "Collapsed"
+    val contentControlModifier = Modifier.tvFocusTarget(contentMenuFocus).semantics { stateDescription = contentState }
+    val contentControl: @Composable () -> Unit = {
+        ContentModeAction(contentLabel, { showContentMenu = true }, contentControlModifier)
+    }
+    val dismissContentMenu = {
+        showContentMenu = false
+        if (deviceProfile.isTv || inputMode.inputMode == InputMode.Keyboard) restoreContentFocus++
+    }
+    LaunchedEffect(restoreContentFocus) {
+        if (restoreContentFocus == 0) return@LaunchedEffect
+        repeat(TV_FOCUS_ATTEMPTS) {
+            withFrameNanos { }
+            if (contentMenuFocus.isAttached) {
+                runCatching { contentMenuFocus.requester.requestFocus() }
+                if (contentMenuFocus.holdsFocus) return@LaunchedEffect
+            }
+        }
+        DiagnosticsLog.event("Content menu focus return unavailable")
+    }
     val cinema = appLayoutMode == AppLayoutMode.CINEMA
     val navigationTabs = if (cinema) cinemaPhoneTabs else phoneTabs
     val railTabs = if (cinema) cinemaTabs else Tab.entries
@@ -1050,9 +1097,11 @@ private fun MiruroRoot(
                                 menuLanguage = menuLanguage,
                                 tabs = railTabs,
                                 cinema = cinema,
+                                contentMode = contentSelection.mode,
                                 onNavigate = nav::navigateTab,
                                 searchRailFocusRequester = tvSearchRailFocusRequester,
                                 searchFieldFocusTarget = tvSearchFieldFocusTarget,
+                                contentMenu = contentControl,
                                 modifier = Modifier.fillMaxHeight(),
                             )
                         }
@@ -1096,12 +1145,14 @@ private fun MiruroRoot(
                             searchNavFocusRequester = tvSearchRailFocusRequester,
                             searchFieldFocusTarget = tvSearchFieldFocusTarget,
                             homeContentFocusTarget = tvHomePrimaryFocusTarget,
+                            contentMenu = contentControl,
+                            contentMode = contentSelection.mode,
                             // Whatever is on display, not whatever tab is lit: on an anime page
                             // the bar still lights "Home", because that is the tab the page
                             // belongs to, and a hold there has to reload the page in front of the
                             // viewer rather than the list behind it.
                             onRefreshCurrent = when (currentRoute) {
-                                Routes.HOME -> tvHomeRefresh::request
+                                Routes.HOME -> if (contentSelection.mode == ContentMode.ANIME) tvHomeRefresh::request else null
                                 Routes.DETAIL -> tvDetailRefresh::request
                                 else -> null
                             },
@@ -1127,11 +1178,11 @@ private fun MiruroRoot(
                 // that one with a drawn books-on-a-shelf vector, which was the right picture for a
                 // destination called "Library" and the wrong one for a list: a shelf says "things
                 // you own", and a bookmark says "things you marked", which is what the page is.
-                val navItems = remember(menuLanguage, cinema) {
+                val navItems = remember(menuLanguage, cinema, contentSelection.mode) {
                     navigationTabs.map { tab ->
                         FloatingNavItem(
                             route = tab.route,
-                            label = tab.navigationLabel(menuLanguage, cinema),
+                            label = tab.navigationLabel(menuLanguage, cinema, contentSelection.mode),
                             icon = tab.navigationIcon(cinema),
                         )
                     }
@@ -1142,9 +1193,16 @@ private fun MiruroRoot(
                     onSelect = nav::navigateTab,
                     bottomInset = navBarInset,
                     backdrop = navBackdrop,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(end = FloatingNavDiscSize + 8.dp),
                 )
+                FloatingNavDisc(contentLabel, { showContentMenu = true }, backdrop = navBackdrop,
+                    modifier = contentControlModifier.align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = navBarInset + FloatingNavBarMargin)
+                        .focusHighlight(shape = CircleShape)) {
+                    Icon(Icons.Default.Menu, contentDescription = null)
+                }
             }
+            if (showContentMenu) ContentModeMenu(dismissContentMenu, { nav.navigateTab(Routes.HOME) })
             // Home's dice, over the capsule's right-hand end (or the corner, beside a rail). Home
             // only: it is a way into the catalogue, and Home is where browsing starts. It stays put
             // while the feed scrolls, either way: it used to step aside with the top bar on a
@@ -1308,6 +1366,8 @@ private fun AppTvTopNavigation(
     searchNavFocusRequester: FocusRequester,
     searchFieldFocusTarget: TvFocusTarget,
     homeContentFocusTarget: TvFocusTarget,
+    contentMenu: @Composable () -> Unit,
+    contentMode: ContentMode,
     /** Raised by a hold on the lit tab; null on the screens that have no reload to offer. */
     onRefreshCurrent: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1418,6 +1478,7 @@ private fun AppTvTopNavigation(
             },
             tabs = {
                 Row(
+                    modifier = Modifier.padding(end = 8.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1426,7 +1487,7 @@ private fun AppTvTopNavigation(
                             (currentRoute == Routes.DETAIL && tab == Tab.HOME)
                         TvTopNavigationItem(
                             tab = tab,
-                            label = tab.label(menuLanguage),
+                            label = tab.navigationLabel(menuLanguage, cinema = false, contentMode = contentMode),
                             selected = isSelected,
                             onClick = { onNavigate(tab.route) },
                             focusRequester = focusRequesters.getValue(tab),
@@ -1443,6 +1504,7 @@ private fun AppTvTopNavigation(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    contentMenu()
                     // First of the actions, nearest the tabs: it is a way into the catalogue, which
                     // is what the tabs are, rather than a setting or an inbox.
                     val randomFocus = rememberFocusFill()
@@ -1531,8 +1593,7 @@ private fun AppTvTopNavigation(
 }
 
 /**
- * Fits the header's five pieces into the width the panel actually has, dropping the ones it cannot
- * seat rather than letting any two of them share a pixel.
+ * Fits the header into the width the panel actually has, keeping essential controls reachable.
  *
  * The bar used to be a Box with three independently aligned rows, which keeps them apart only for
  * as long as they happen to be narrow enough. Interface scale breaks that from the other end: every
@@ -1540,9 +1601,8 @@ private fun AppTvTopNavigation(
  * measures 960dp at Medium but about 835dp at Large, and the centred tabs slid straight under the
  * wordmark, Home first. Spanish labels are longer again and reach it sooner.
  *
- * So the pieces are measured in the order they earn their place: the destinations, then the
- * notifications and settings buttons that live nowhere else on television, then the wordmark, and
- * last the clock. Whatever no longer fits is composed but not placed. The tabs stay
+ * Essential actions keep their space, while destinations scroll when labels grow. The wordmark
+ * and clock use the remaining room. The tabs stay
  * exactly centred while there is room on both sides for that, and slide off centre instead of
  * colliding when there is not.
  */
@@ -1569,13 +1629,11 @@ private fun TvTopNavigationLayout(
         val time = 3
 
         val placeables = arrayOfNulls<Placeable>(measurables.size)
-        // Measured at their natural size: nothing in the header wants to be squeezed, and a
-        // half-drawn tab label reads worse than one that stepped aside. The tab strip is never
-        // dropped whatever it measures — a header without its destinations would leave the remote
-        // with nowhere to go.
-        placeables[tabStrip] = measurables[tabStrip].measure(Constraints())
-        var remaining = constraints.maxWidth - placeables[tabStrip]!!.width
-        for (index in intArrayOf(actionButtons, brandMark, time)) {
+        placeables[actionButtons] = measurables[actionButtons].measure(Constraints(maxWidth = constraints.maxWidth))
+        val tabSpace = (constraints.maxWidth - placeables[actionButtons]!!.width).coerceAtLeast(0)
+        placeables[tabStrip] = measurables[tabStrip].measure(Constraints(maxWidth = tabSpace))
+        var remaining = tabSpace - placeables[tabStrip]!!.width
+        for (index in intArrayOf(brandMark, time)) {
             val placeable = measurables[index].measure(Constraints())
             if (placeable.width > remaining) continue
             remaining -= placeable.width
@@ -1729,9 +1787,11 @@ private fun AppNavigationRail(
     menuLanguage: MenuLanguage,
     tabs: List<Tab>,
     cinema: Boolean,
+    contentMode: ContentMode,
     onNavigate: (String) -> Unit,
     searchRailFocusRequester: FocusRequester,
     searchFieldFocusTarget: TvFocusTarget,
+    contentMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val device = LocalAppDeviceProfile.current
@@ -1777,10 +1837,11 @@ private fun AppNavigationRail(
             } else {
                 Spacer(Modifier.height(20.dp))
             }
+            contentMenu()
         },
     ) {
         tabs.forEach { tab ->
-            val label = tab.navigationLabel(menuLanguage, cinema)
+            val label = tab.navigationLabel(menuLanguage, cinema, contentMode)
             val railFocus = rememberFocusFill()
             NavigationRailItem(
                 colors = if (railFocus.focused) NavigationRailItemDefaults.colors(
@@ -1871,6 +1932,18 @@ private fun resumeRoute(
 }
 
 @Composable
+private fun ContentModeDestination(profile: String?, content: @Composable (com.anilili.data.settings.ContentSelection) -> Unit) {
+    val settingsReady by produceState(false, profile) { SettingsStore.awaitLoaded(); value = true }
+    if (!settingsReady) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading content settings…") }
+        return
+    }
+    val selection by SettingsStore.contentSelection.collectAsState()
+    val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    states.SaveableStateProvider("${profile ?: "default"}:${selection.mode.storedValue}") { content(selection) }
+}
+
+@Composable
 private fun AppNavHost(
     nav: androidx.navigation.NavHostController,
     inPictureInPicture: Boolean,
@@ -1896,17 +1969,11 @@ private fun AppNavHost(
     ) {
             composable(Routes.HOME) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route HOME content entered") }
-                val settingsReady by produceState(false) { SettingsStore.awaitLoaded(); value = true }
-                if (!settingsReady) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading content settings…") }
-                    return@composable
-                }
-                val contentSelection by SettingsStore.contentSelection.collectAsState()
-                val contentStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                contentStates.SaveableStateProvider("${contentProfile ?: "default"}:${contentSelection.mode.storedValue}") {
+                ContentModeDestination(contentProfile) { contentSelection ->
                     if (contentSelection.mode != ContentMode.ANIME) TvTopNavigationInset {
                         SourceContentHome(contentSelection,
                             onSources = { nav.navigateTab(Routes.SOURCES) },
+                            onSearch = { nav.navigateTab(Routes.SEARCH) },
                             onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
                             primaryFocus = tvHomePrimaryFocusTarget)
                     } else HomeScreen(
@@ -1964,14 +2031,22 @@ private fun AppNavHost(
             ) { entry ->
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SEARCH content entered") }
                 TvTopNavigationInset {
-                    SearchScreen(
-                        onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
-                        tvFieldFocusTarget = tvSearchFieldFocusTarget,
-                        initialStudioId = entry.arguments?.getInt(Routes.Arg.STUDIO_ID)?.takeIf { it > 0 },
-                        initialStudioName = entry.arguments?.getString(Routes.Arg.STUDIO_NAME),
-                        initialGenre = entry.arguments?.getString(Routes.Arg.GENRE),
-                        initialQuery = entry.arguments?.getString(Routes.Arg.QUERY),
-                    )
+                    ContentModeDestination(contentProfile) { selection ->
+                        if (usesSourceSearch(selection.mode, entry.arguments?.getInt(Routes.Arg.STUDIO_ID),
+                            entry.arguments?.getString(Routes.Arg.GENRE), entry.arguments?.getString(Routes.Arg.QUERY))) {
+                            SourceContentHome(selection,
+                                onSources = { nav.navigateTab(Routes.SOURCES) },
+                                onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                                primaryFocus = tvSearchFieldFocusTarget, search = true)
+                        } else SearchScreen(
+                            onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
+                            tvFieldFocusTarget = tvSearchFieldFocusTarget,
+                            initialStudioId = entry.arguments?.getInt(Routes.Arg.STUDIO_ID)?.takeIf { it > 0 },
+                            initialStudioName = entry.arguments?.getString(Routes.Arg.STUDIO_NAME),
+                            initialGenre = entry.arguments?.getString(Routes.Arg.GENRE),
+                            initialQuery = entry.arguments?.getString(Routes.Arg.QUERY),
+                        )
+                    }
                 }
             }
             composable(Routes.SCHEDULE) {
@@ -1983,17 +2058,23 @@ private fun AppNavHost(
             composable(Routes.MORE) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route MORE content entered") }
                 TvTopNavigationInset {
-                    ProfileScreen(
-                        onSourceVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
-                        onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
-                        onResume = { e ->
-                            nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel))
-                        },
-                        onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
-                        onPlayDownload = { downloadId ->
-                            nav.navigate(Routes.download(downloadId))
-                        },
-                    )
+                    ContentModeDestination(contentProfile) { selection ->
+                        if (selection.mode != ContentMode.ANIME) com.anilili.ui.sources.SourceLibraryDialog(
+                            onDismiss = { nav.navigateTab(Routes.HOME) },
+                            onVideoReady = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            contentSelection = selection, embedded = true,
+                        ) else ProfileScreen(
+                            onSourceVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
+                            onResume = { e ->
+                                nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel))
+                            },
+                            onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
+                            onPlayDownload = { downloadId ->
+                                nav.navigate(Routes.download(downloadId))
+                            },
+                        )
+                    }
                 }
             }
             composable(Routes.DOWNLOADS) {

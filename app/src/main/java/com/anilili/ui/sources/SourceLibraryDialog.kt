@@ -1,6 +1,7 @@
 package com.anilili.ui.sources
 
 import androidx.compose.foundation.layout.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,7 @@ import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.AccountScope
 import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.components.PageSearch
+import com.anilili.ui.components.LocalAppChromeBottomInset
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -40,7 +42,7 @@ private class LibraryActions(val account: AccountScope, val row: SourceLibraryEn
 
 @Composable
 internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit,
-    contentSelection: com.anilili.data.settings.ContentSelection? = null) {
+    contentSelection: com.anilili.data.settings.ContentSelection? = null, embedded: Boolean = false) {
     val selectedProfile by Profiles.activeId.collectAsState()
     val profile = selectedProfile ?: "default"
     val revision by AppGraph.mediaDatabase.changes.collectAsState()
@@ -180,8 +182,9 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         }
     }
     val dismiss = { if (!opening) onDismiss() }
-    MidnightPage(onDismiss = dismiss) {
+    val content: @Composable ColumnScope.() -> Unit = {
         Text(current?.group?.name ?: current?.list?.name ?: contentSelection?.mode?.label(language)?.let { "$it library" } ?: "Source library", style = MaterialTheme.typography.headlineSmall)
+        Text("Titles saved from installed sources.")
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { MidnightQuietAction("Series groups", { current?.account?.let { groups = LabelSelection(it, null) } }, enabled = current?.account != null && !opening) }
             item { MidnightQuietAction("Custom lists", { current?.account?.let { lists = LabelSelection(it, null) } }, enabled = current?.account != null && !opening) }
@@ -230,6 +233,11 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
             current?.page?.nextOffset?.let { next -> item { MidnightQuietAction("Next page", { cursors = cursors + next }, enabled = !opening) } }
         }
     }
+    if (embedded) {
+        BackHandler(onBack = dismiss)
+        Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 16.dp,
+            bottom = LocalAppChromeBottomInset.current + 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    } else MidnightPage(onDismiss = dismiss, content = content)
     if (statusPicker) MidnightDialogHost(onDismiss = { statusPicker = false }, header = { Text("Library status") }) {
         MidnightChoiceRow("All statuses", status == null, { status = null; statusPicker = false })
         SOURCE_LIBRARY_STATUSES.forEach { option ->

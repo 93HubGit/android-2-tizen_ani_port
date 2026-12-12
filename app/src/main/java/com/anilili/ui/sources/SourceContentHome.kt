@@ -36,7 +36,7 @@ internal fun ContentMode.label(language: MenuLanguage): String = when (this) {
 /** Cached inventory only; opening a chosen source starts its bounded catalogue request. */
 @Composable
 internal fun SourceContentHome(selection: ContentSelection, onSources: () -> Unit, onVideo: () -> Unit,
-    primaryFocus: TvFocusTarget? = null, vm: SourcesViewModel = viewModel()) {
+    primaryFocus: TvFocusTarget? = null, search: Boolean = false, onSearch: (() -> Unit)? = null, vm: SourcesViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val choices by SettingsStore.extensionSourceChoices.collectAsState()
     val language by SettingsStore.menuLanguage.collectAsState()
@@ -55,15 +55,17 @@ internal fun SourceContentHome(selection: ContentSelection, onSources: () -> Uni
         }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
         bottom = LocalAppChromeBottomInset.current + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(selection.mode.label(language), style = MaterialTheme.typography.headlineLarge) }
+        item { Text(if (search) "Search · ${selection.mode.label(language)}" else selection.mode.label(language), style = MaterialTheme.typography.headlineLarge) }
         item {
-            Text("Browse an installed source to find titles. Sources are queried only when you open them.")
+            Text(if (search) "Choose an installed source, then search its titles."
+                else "Browse an installed source to find titles. Sources are queried only when you open them.")
             if (selection.mode == ContentMode.MANHWA || selection.mode == ContentMode.COMICS)
                 Text("This view uses explicit title classifications. Unclassified reading titles remain available in Manga.")
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { MidnightQuietAction("Sources", { if (!saving) onSources() }, modifier = Modifier.tvFocusTarget(primaryFocus), enabled = !saving) }
+                onSearch?.let { action -> item { MidnightQuietAction("Search titles", action, enabled = !saving) } }
                 item { MidnightQuietAction("Source library", { if (!saving) library = true }, enabled = !saving) }
             }
         }
