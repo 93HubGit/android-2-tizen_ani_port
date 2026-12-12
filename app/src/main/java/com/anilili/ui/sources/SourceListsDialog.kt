@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.anilili.data.AppGraph
 import com.anilili.data.library.SourceList
+import com.anilili.data.library.sourceListKindsFor
+import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
 import com.anilili.data.storage.AccountScope
 import com.anilili.ui.components.CustomListNameDialog
@@ -19,7 +21,7 @@ import kotlinx.coroutines.launch
 private class ListPage(val revision: Long, val offset: Int, val lists: List<SourceList>, val membership: Set<String>)
 
 @Composable
-internal fun SourceListsDialog(account: AccountScope, selected: String?, media: MediaRef?,
+internal fun SourceListsDialog(account: AccountScope, selected: String?, media: MediaRef?, kind: MediaKind? = null,
     onChoose: (String?) -> Unit, onDismiss: () -> Unit) {
     val revision by AppGraph.mediaDatabase.changes.collectAsState()
     var offset by remember(account) { mutableIntStateOf(0) }
@@ -64,9 +66,10 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (current != null && rows.isEmpty()) item { Text("No lists on this page.") }
             itemsIndexed(rows, key = { _, list -> list.id }) { index, list ->
-                if (media == null) MidnightChoiceRow(list.name, selected == list.id, { onChoose(list.id) }, enabled = !saving)
+                val family = list.kinds?.joinToString(" / ") { it.name.lowercase().replaceFirstChar { initial -> initial.uppercase() } } ?: "Shared list"
+                if (media == null) MidnightChoiceRow(list.name, selected == list.id, { onChoose(list.id) }, subtitle = family, enabled = !saving)
                 else MidnightSelectionRow(list.name, list.id in current?.membership.orEmpty(),
-                    { checked -> write({ AppGraph.sourceLists.setMember(account, list.id, media, checked) }) }, enabled = !saving)
+                    { checked -> write({ AppGraph.sourceLists.setMember(account, list.id, media, checked) }) }, subtitle = family, enabled = !saving)
                 MidnightQuietAction("Options for ${list.name}", { options = list to (offset + index) }, enabled = !saving)
             }
             if (offset > 0) item { MidnightQuietAction("Previous page", { offset = (offset - 100).coerceAtLeast(0) }, enabled = !saving) }
@@ -84,7 +87,8 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
     if (naming) CustomListNameDialog(if (renamed == null) "New source list" else "Rename source list", if (renamed == null) "Create" else "Save",
         onSave = { name ->
             val target = renamed
-            write({ if (target == null) AppGraph.sourceLists.create(account, name, media) else AppGraph.sourceLists.rename(account, target.id, name) }, { naming = false })
+            write({ if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(kind ?: media?.kind))
+                else AppGraph.sourceLists.rename(account, target.id, name) }, { naming = false })
             name
         }, onDismiss = { if (!saving) naming = false }, initial = renamed?.name.orEmpty(),
         description = "Choose a name for this list.", saving = saving, saveError = message)

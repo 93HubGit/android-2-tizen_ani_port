@@ -5,6 +5,8 @@ import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaUnitRef
 import com.anilili.data.model.ReadingDownload
 import com.anilili.data.model.READING_DOWNLOAD_HASH
+import com.anilili.data.extensions.extensionCanonical
+import com.anilili.data.extensions.extensionSha256
 import java.net.URI
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -98,10 +100,14 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         if (collection in setOf(LocalCollection.LIST, LocalCollection.GROUP)) require("name" in value)
         if (collection == LocalCollection.PORTABLE_SETTING) validatePortableSetting(key, value.getValue("value"))
         if (collection == LocalCollection.LOCAL_SETTING) {
-            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key) || READER_MODE_SETTING.matches(key))
+            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key) || READER_MODE_SETTING.matches(key) || LIST_KINDS_SETTING.matches(key))
             if (key == "hiddenLibraryListIds") {
                 val ids = value.getValue("value").jsonArray
                 ids.forEach { require(it.jsonPrimitive.isString); validateLocalId(it.jsonPrimitive.content) }
+            } else if (LIST_KINDS_SETTING.matches(key)) {
+                val kinds = value.getValue("value").jsonArray
+                require(kinds.size in 1..MediaKind.entries.size && kinds.distinct().size == kinds.size)
+                kinds.forEach { require(it.jsonPrimitive.isString && MediaKind.entries.any { kind -> kind.name == it.jsonPrimitive.content }) }
             } else {
                 require(value.getValue("value").jsonPrimitive.isString)
                 if (READER_FIT_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.content in setOf("contain", "width", "height", "original", "smart"))
@@ -137,9 +143,14 @@ internal const val MAX_OPERATION_BYTES = 10240
 private const val MAX_JSON_INTEGER = 9_007_199_254_740_991L
 private val LOCAL_ID = Regex("[A-Za-z0-9._-]{1,128}")
 internal fun validateLocalId(id: String) { require(LOCAL_ID.matches(id)) }
+internal fun listKindsSettingKey(profile: String, scope: String, id: String): String {
+    validateLocalId(profile); validateLocalId(id)
+    return "listKinds-" + extensionSha256(extensionCanonical(JsonArray(listOf("source-list-kinds-v1", profile, scope, id).map(::JsonPrimitive))))
+}
 private val LOCAL_SETTING_KEYS = setOf("libraryViewNames", "hiddenLibraryListIds", "selectedMediaMode", "selectedStreamingFilter", "selectedReadingFilter", "readerPreferences")
 private val READER_FIT_SETTING = Regex("readerFit-[0-9a-f]{64}")
 private val READER_MODE_SETTING = Regex("readerMode-[0-9a-f]{64}")
+private val LIST_KINDS_SETTING = Regex("listKinds-[0-9a-f]{64}")
 private val BOOLEAN_SETTINGS = setOf("autoPlayNext", "autoSkipIntro", "skipFiller", "showSkipButton", "subtitlesOnDub", "showSubtitlesByDefault", "hideAdultContent", "displayRelatedManga", "blurSpoilers")
 
 internal fun validatePortableSetting(key: String, value: JsonElement) {

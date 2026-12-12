@@ -1,16 +1,39 @@
 package com.anilili.data.library
 
 import com.anilili.data.model.MediaRef
+import com.anilili.data.model.MediaKind
 import com.anilili.data.storage.*
 import java.util.UUID
 import kotlinx.serialization.json.*
 
-internal class SourceList(val id: String, val name: String, val position: Long)
+internal class SourceList(val id: String, val name: String, val position: Long, val kinds: Set<MediaKind>? = null) {
+    fun supports(kind: MediaKind?) = kind == null || kinds == null || kind in kinds
+}
+internal fun sourceListKindsFor(kind: MediaKind?): Set<MediaKind>? = when (kind) {
+    null -> null
+    MediaKind.ANIME -> setOf(MediaKind.ANIME)
+    MediaKind.MOVIE, MediaKind.TV -> setOf(MediaKind.MOVIE, MediaKind.TV)
+    MediaKind.MANGA, MediaKind.COMIC -> setOf(MediaKind.MANGA, MediaKind.COMIC)
+    MediaKind.NOVEL -> setOf(MediaKind.NOVEL)
+}
 
 /** Typed local categories stay independent of tracker lists and title/progress ownership. */
 internal class SourceListStore(private val database: MediaDatabase) {
-    private fun list(row: LocalEntity) = SourceList(row.key, row.value.getValue("name").jsonPrimitive.content,
-        row.value["position"]?.jsonPrimitive?.longOrNull ?: 0)
+    private fun list(row: LocalEntity, kinds: Set<MediaKind>? = null) = SourceList(row.key, row.value.getValue("name").jsonPrimitive.content,
+        row.value["position"]?.jsonPrimitive?.longOrNull ?: 0, kinds)
+    private fun kindsKey(account: AccountScope, id: String) = listKindsSettingKey(account.profileId, account.binding?.scope ?: "guest", id)
+    private fun MediaDatabase.Transaction.readList(row: LocalEntity): SourceList {
+        val setting = entity(LocalCollection.LOCAL_SETTING, kindsKey(accountScope(), row.key))
+        val kinds = setting?.value?.getValue("value")?.jsonArray?.map { MediaKind.valueOf(it.jsonPrimitive.content) }?.toSet()
+        return list(row, kinds)
+    }
+    private fun MediaDatabase.Transaction.writeKinds(id: String, kinds: Set<MediaKind>?) {
+        val key = kindsKey(accountScope(), id)
+        if (kinds == null) remove(LocalCollection.LOCAL_SETTING, key)
+        else put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject {
+            put("key", key); put("value", JsonArray(kinds.sortedBy { it.ordinal }.map { JsonPrimitive(it.name) }))
+        }))
+    }
     private fun name(raw: String) = requireNotNull(normalizedListName(raw)).also {
         require(it.none(Char::isISOControl) && Charsets.UTF_8.newEncoder().canEncode(it))
     }
@@ -35,10 +58,10 @@ internal class SourceListStore(private val database: MediaDatabase) {
         if (next != row.value) put(LocalEntity(row.collection, JsonObject(next + ("updatedAt" to JsonPrimitive(System.currentTimeMillis())))))
     }
     suspend fun page(account: AccountScope, offset: Int = 0, limit: Int = 100): List<SourceList> = database.transaction(account.profileId) {
-        requireAccountScope(account); orderedLists(limit = limit, offset = offset).map(::list)
+        requireAccountScope(account); orderedLists(limit = limit, offset = offset).map { readList(it) }
     }
     suspend fun get(account: AccountScope, id: String): SourceList? = database.transaction(account.profileId) {
-        requireAccountScope(account); validateLocalId(id); entity(LocalCollection.LIST, id)?.let(::list)
+        requireAccountScope(account); validateLocalId(id); entity(LocalCollection.LIST, id)?.let { readList(it) }
     }
     suspend fun members(account: AccountScope, id: String, offset: Int = 0, limit: Int = 100): List<MediaRef> = database.transaction(account.profileId) {
         requireAccountScope(account); requireList(id); orderedLists(id, limit, offset).map { requireNotNull(it.ref) }
@@ -49,7 +72,7 @@ internal class SourceListStore(private val database: MediaDatabase) {
     suspend fun listsOf(account: AccountScope, ref: MediaRef): Set<String> = database.transaction(account.profileId) {
         requireAccountScope(account); listsContaining(ref).map { requireNotNull(it.parentId) }.toSet()
     }
-    suspend fun create(account: AccountScope, rawName: String, member: MediaRef? = null): SourceList = database.transaction(account.profileId) {
+    suspend fun create(account: AccountScope, rawName: String, member: MediaRef? = null, kinds: Set<MediaKind>? = null): SourceList = database.transaction(account.profileId) {
         requireAccountScope(account)
         val name = name(rawName); val rows = allRows()
         check(rows.size < 20_000)
@@ -57,11 +80,12 @@ internal class SourceListStore(private val database: MediaDatabase) {
         val now = System.currentTimeMillis()
         val row = LocalEntity(LocalCollection.LIST, buildJsonObject {
             put("id", UUID.randomUUID().toString()); put("name", name)
-            put("position", (rows.lastOrNull()?.let(::list)?.position ?: -1) + 1); put("createdAt", now); put("updatedAt", now)
+            put("position", (rows.lastOrNull()?.let { list(it) }?.position ?: -1) + 1); put("createdAt", now); put("updatedAt", now)
         })
         put(row)
+        writeKinds(row.key, kinds)
         member?.let { setMembership(row.key, it, true) }
-        list(row)
+        readList(row)
     }
     suspend fun rename(account: AccountScope, id: String, rawName: String) = database.transaction(account.profileId) {
         requireAccountScope(account)

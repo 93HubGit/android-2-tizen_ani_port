@@ -74,7 +74,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     }
     lists?.let { selection ->
         key(selection.account, selection.media) {
-            SourceListsDialog(selection.account, listId, selection.media, onChoose = { chosen ->
+            SourceListsDialog(selection.account, listId, selection.media, kind = kind, onChoose = { chosen ->
                 if (selection.media == null) { listId = chosen; groupId = null }
                 lists = null
             }, onDismiss = { lists = null })
@@ -102,6 +102,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
             AppGraph.requireReadingAccount(account)
             val group = groupId?.let { requireNotNull(AppGraph.sourceGroups.get(account, it)) }
             val list = listId?.let { requireNotNull(AppGraph.sourceLists.get(account, it)) }
+            if (list != null && !list.supports(kind)) { listId = null; return@produceState }
             var cursor = offset
             var page: SourceLibraryPage
             do {

@@ -392,6 +392,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 db.delete("sync_outbox", "profile_id=? AND scope=? AND collection=? AND parent_id=?", args)
             }
             db.delete(collection.table, "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, scopeFor(collection), key))
+            if (collection == LocalCollection.LIST) db.delete(LocalCollection.LOCAL_SETTING.table,
+                "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, LOCAL_PROFILE, listKindsSettingKey(profile, scope, key)))
             queue(collection, key, "delete", null, previous.parentId)
             changed = true
             return true
