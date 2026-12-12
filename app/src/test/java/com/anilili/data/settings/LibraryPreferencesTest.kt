@@ -105,10 +105,12 @@ class LibraryPreferencesTest {
         val destination = temporaryFolder.root.resolve("new.preferences_pb")
         val accent = stringPreferencesKey("theme_accent")
         val skip = booleanPreferencesKey("show_skip_button")
+        val mode = stringPreferencesKey("content_mode")
+        val streaming = stringPreferencesKey("content_streaming_kind")
         source.sink().buffer().use {
             PreferencesSerializer.writeTo(mutablePreferencesOf(
                 layout to "cinema", migration to 1, views to "", hiddenLists to "favorites",
-                accent to "purple", skip to false,
+                accent to "purple", skip to false, mode to "novel", streaming to "TV",
             ), it)
         }
         val original = source.readBytes()
@@ -118,6 +120,8 @@ class LibraryPreferencesTest {
         assertEquals(1, seeded[migration])
         assertNull(seeded[views])
         assertNull(seeded[hiddenLists])
+        assertNull(seeded[mode])
+        assertNull(seeded[streaming])
         assertEquals("purple", seeded[accent])
         assertEquals(false, seeded[skip])
         assertArrayEquals(original, source.readBytes())
