@@ -287,7 +287,7 @@ class SourceGroupStoreTest {
             arrayOf<Any?>("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), 1L))
         db.version = 7
         database.close(); database = MediaDatabase(context, "source-groups.db"); store = SourceGroupStore(database)
-        assertEquals(8, database.readableDatabase.version)
+        assertEquals(9, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") { assertEquals(before, outbox()); assertEquals(2, entities(LocalCollection.LIBRARY).size) }

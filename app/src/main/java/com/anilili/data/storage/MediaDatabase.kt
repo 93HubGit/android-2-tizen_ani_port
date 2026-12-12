@@ -48,9 +48,11 @@ internal data class OutboxOperation(
 
 internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
+private val ORDERED_COLLECTIONS = setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER, LocalCollection.LIST, LocalCollection.LIST_MEMBER)
+
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 8,
+    context, name, null, 9,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -77,7 +79,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..7 && newVersion == 8) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..8 && newVersion == 9) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
@@ -88,19 +90,32 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             createCleanupIndex(db)
         }
         if (oldVersion < 7) createCollection(db, LocalCollection.SOURCE_BINDING)
-        if (oldVersion < 8) for (collection in listOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER)) {
+        val ordered = (if (oldVersion < 8) listOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER) else emptyList()) +
+            listOf(LocalCollection.LIST, LocalCollection.LIST_MEMBER)
+        for (collection in ordered) {
             val columns = db.rawQuery("PRAGMA table_info(${collection.table})", null).use { rows ->
                 buildSet { while (rows.moveToNext()) add(rows.getString(rows.getColumnIndexOrThrow("name"))) }
             }
             if ("sort_position" !in columns) db.execSQL("ALTER TABLE ${collection.table} ADD COLUMN sort_position INTEGER NOT NULL DEFAULT 0")
-            db.query(collection.table, arrayOf("profile_id", "scope", "entity_key", "payload"), null, null, null, null, null).use { rows ->
+            val legacyOrder = if (collection == LocalCollection.LIST) "profile_id, scope, updated_at DESC, entity_key" else null
+            db.query(collection.table, arrayOf("profile_id", "scope", "entity_key", "payload"), null, null, null, null, legacyOrder).use { rows ->
+                var listScope: Pair<String, String>? = null; var legacyPosition = 0L
                 while (rows.moveToNext()) {
-                    val position = storageJson.parseToJsonElement(rows.getString(3)).jsonObject["position"]?.jsonPrimitive?.longOrNull ?: 0
-                    db.update(collection.table, ContentValues().apply { put("sort_position", position) },
+                    val scope = rows.getString(0) to rows.getString(1)
+                    if (scope != listScope) { listScope = scope; legacyPosition = 0 }
+                    val payload = storageJson.parseToJsonElement(rows.getString(3)).jsonObject
+                    val saved = payload["position"]?.jsonPrimitive?.longOrNull
+                    val position = saved ?: if (collection == LocalCollection.LIST) legacyPosition else 0
+                    db.update(collection.table, ContentValues().apply {
+                        put("sort_position", position)
+                        // Give old lists stable ranks so renaming cannot change their former display order.
+                        if (collection == LocalCollection.LIST && saved == null) put("payload", JsonObject(payload + ("position" to kotlinx.serialization.json.JsonPrimitive(position))).toString())
+                    },
                         "profile_id=? AND scope=? AND entity_key=?", arrayOf(rows.getString(0), rows.getString(1), rows.getString(2)))
+                    legacyPosition++
                 }
             }
-            createGroupOrderIndex(db, collection)
+            createCollectionOrderIndex(db, collection)
         }
     }
 
@@ -112,10 +127,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
         val foreign = parent?.let { ", FOREIGN KEY(profile_id, scope, parent_id) REFERENCES $it(profile_id, scope, entity_key) ON DELETE CASCADE" }.orEmpty()
         val readingDownload = if (collection == LocalCollection.READING_DOWNLOAD) ", created_at INTEGER NOT NULL, download_status TEXT NOT NULL, is_adult INTEGER, cleanup_pending INTEGER NOT NULL DEFAULT 1, cleanup_attempted_at INTEGER NOT NULL DEFAULT 0" else ""
-        val groupOrder = if (collection in setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER)) ", sort_position INTEGER NOT NULL DEFAULT 0" else ""
+        val groupOrder = if (collection in ORDERED_COLLECTIONS) ", sort_position INTEGER NOT NULL DEFAULT 0" else ""
         db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL$readingDownload$groupOrder, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
         db.execSQL("CREATE INDEX ${collection.table}_media ON ${collection.table}(profile_id, scope, kind, media_key)")
-        if (groupOrder.isNotEmpty()) createGroupOrderIndex(db, collection)
+        if (groupOrder.isNotEmpty()) createCollectionOrderIndex(db, collection)
         if (collection == LocalCollection.READING_DOWNLOAD) {
             db.execSQL("CREATE INDEX reading_downloads_date ON reading_downloads(profile_id, scope, created_at DESC, entity_key)")
             db.execSQL("CREATE INDEX reading_downloads_status ON reading_downloads(profile_id, scope, download_status, kind)")
@@ -123,9 +138,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
     }
 
-    private fun createGroupOrderIndex(db: SQLiteDatabase, collection: LocalCollection) {
-        val parent = if (collection == LocalCollection.GROUP_MEMBER) "parent_id, " else ""
-        db.execSQL("CREATE INDEX IF NOT EXISTS ${collection.table}_order ON ${collection.table}(profile_id, scope, ${parent}sort_position, entity_key)")
+    private fun createCollectionOrderIndex(db: SQLiteDatabase, collection: LocalCollection) {
+        val parent = if (collection in setOf(LocalCollection.GROUP_MEMBER, LocalCollection.LIST_MEMBER)) "parent_id, " else ""
+        val legacyOrder = if (collection == LocalCollection.LIST) ", updated_at DESC" else ""
+        db.execSQL("CREATE INDEX IF NOT EXISTS ${collection.table}_order ON ${collection.table}(profile_id, scope, ${parent}sort_position$legacyOrder, entity_key)")
     }
 
     private fun createCleanupIndex(db: SQLiteDatabase) {
@@ -230,14 +246,20 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (it.moveToFirst()) LocalEntity(collection, storageJson.parseToJsonElement(it.getString(0)).jsonObject) else null
         }
 
-        fun orderedGroups(parentId: String? = null, limit: Int = 100, offset: Int = 0): List<LocalEntity> {
+        fun orderedGroups(parentId: String? = null, limit: Int = 100, offset: Int = 0): List<LocalEntity> =
+            orderedCollection(if (parentId == null) LocalCollection.GROUP else LocalCollection.GROUP_MEMBER, parentId, limit, offset)
+
+        fun orderedLists(parentId: String? = null, limit: Int = 100, offset: Int = 0): List<LocalEntity> =
+            orderedCollection(if (parentId == null) LocalCollection.LIST else LocalCollection.LIST_MEMBER, parentId, limit, offset)
+
+        private fun orderedCollection(collection: LocalCollection, parentId: String?, limit: Int, offset: Int): List<LocalEntity> {
             require(limit in 1..1000 && offset >= 0)
             parentId?.let(::validateLocalId)
-            val collection = if (parentId == null) LocalCollection.GROUP else LocalCollection.GROUP_MEMBER
             val parent = if (parentId == null) "" else " AND parent_id=?"
             val args = listOfNotNull(profile, scope, parentId).toTypedArray()
+            val legacyOrder = if (collection == LocalCollection.LIST) ", updated_at DESC" else ""
             return db.query(collection.table, arrayOf("payload"), "profile_id=? AND scope=?$parent", args, null, null,
-                "sort_position, entity_key", "$offset,$limit").use { rows ->
+                "sort_position$legacyOrder, entity_key", "$offset,$limit").use { rows ->
                 buildList { while (rows.moveToNext()) add(LocalEntity(collection, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
             }
         }
@@ -245,6 +267,17 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         fun groupsContaining(ref: com.anilili.data.model.MediaRef): List<LocalEntity> = db.query("group_memberships", arrayOf("payload"),
             "profile_id=? AND scope=? AND kind=? AND media_key=?", arrayOf(profile, scope, ref.kind.name, ref.mediaKey), null, null, "parent_id").use { rows ->
             buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.GROUP_MEMBER, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+        }
+
+        fun listsContaining(ref: com.anilili.data.model.MediaRef): List<LocalEntity> = db.query("list_memberships", arrayOf("payload"),
+            "profile_id=? AND scope=? AND kind=? AND media_key=?", arrayOf(profile, scope, ref.kind.name, ref.mediaKey), null, null, "parent_id").use { rows ->
+            buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.LIST_MEMBER, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+        }
+
+        fun listMemberCount(parentId: String): Long {
+            validateLocalId(parentId)
+            return db.rawQuery("SELECT COUNT(*) FROM list_memberships WHERE profile_id=? AND scope=? AND parent_id=?",
+                arrayOf(profile, scope, parentId)).use { rows -> check(rows.moveToFirst()); rows.getLong(0) }
         }
 
         fun readingDownloads(limit: Int, offset: Int = 0, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false, oldestFirst: Boolean = false): List<LocalEntity> {
@@ -331,7 +364,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 put("profile_id", profile); put("scope", scopeFor(entity.collection)); put("entity_key", entity.key)
                 put("kind", entity.ref?.kind?.name); put("media_key", entity.ref?.mediaKey); put("parent_id", entity.parentId)
                 put("payload", entity.value.toString()); put("updated_at", System.currentTimeMillis())
-                if (entity.collection in setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER)) put("sort_position", entity.value["position"]?.jsonPrimitive?.longOrNull ?: 0)
+                if (entity.collection in ORDERED_COLLECTIONS) put("sort_position", entity.value["position"]?.jsonPrimitive?.longOrNull ?: 0)
                 if (entity.collection == LocalCollection.READING_DOWNLOAD) {
                     put("created_at", entity.value.getValue("createdAt").jsonPrimitive.long)
                     put("download_status", entity.value.getValue("status").jsonPrimitive.content)
