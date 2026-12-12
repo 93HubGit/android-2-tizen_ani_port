@@ -38,6 +38,171 @@ class SourceLibraryStoreTest {
     @After fun close() = runBlocking<Unit> { IncognitoMode.set(false); database.close(); context.deleteDatabase("source-library.db") }
     private fun unit(item: SourceMediaItem, id: String = "unit-12.5") = SourceMediaUnit(item.profileId, item.configurationSha256,
         item.ref, id, "https://provider.example/chapter/private", "Chapter 12.5", "12.5", null, null, null, null, null, null, null)
+    private fun metadata(item: SourceMediaItem, saved: Boolean = true, history: Boolean = false, status: String = "CURRENT") =
+        LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(item.ref)); put("title", item.title)
+            put("isAdult", item.isAdult?.let(::JsonPrimitive) ?: JsonNull); put("status", status)
+            if (saved) put("savedAt", 1L)
+            if (history) put("watchedAt", 1L)
+        })
+    private fun membership(parent: String, ref: MediaRef, position: Int = 0) = LocalEntity(LocalCollection.LIST_MEMBER, buildJsonObject {
+        put("parentId", parent); put("ref", storageJson.encodeToJsonElement(ref)); put("position", position); put("addedAt", 1L)
+    })
+    private suspend fun counts(account: AccountScope, filter: SourceLibraryFilter = SourceLibraryFilter()) =
+        store.counts(account, filter, database.libraryChanges.value)
+
+    @Test fun countsScanAllPagesAndReuseImmutableResultsAcrossResizeAndSeparateKindFilters() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val lists = SourceListStore(database)
+        val first = lists.create(account, "First"); val second = lists.create(account, "Second"); val empty = lists.create(account, "Empty")
+        database.transaction("profile") {
+            repeat(251) { index ->
+                val title = item(MediaKind.MANGA, id = index.toString(), title = "Book$index")
+                put(metadata(title)); put(membership(first.id, title.ref, index))
+                if (index < 2) put(membership(second.id, title.ref, index))
+            }
+        }
+        val filter = SourceLibraryFilter(MediaKind.MANGA)
+        val original = counts(account, filter)
+        assertEquals(251L, original.matching[first.id]); assertEquals(2L, original.matching[second.id])
+        assertEquals(251L, original.totals[first.id]); assertTrue(original.shows(empty, null))
+        assertEquals(100, store.page(account, MediaKind.MANGA).entries.size)
+        store.page(account, MediaKind.MANGA, offset = 100, limit = 50)
+        assertSame(original, counts(account, filter))
+        val television = counts(account, SourceLibraryFilter(MediaKind.TV))
+        assertFalse(television.shows(first, null)); assertTrue(television.shows(first, first.id)); assertTrue(television.shows(empty, null))
+        assertSame(original, counts(account, filter))
+        val query = counts(account, filter.copy(query = "Book1"))
+        assertEquals(111L, query.matching[first.id]); assertEquals(1L, query.matching[second.id])
+        assertEquals(251L, query.totals[first.id])
+        try { (original.matching as MutableMap<String, Long>).clear(); fail("Caller poisoned cached counts") } catch (_: UnsupportedOperationException) { }
+        assertEquals(251L, counts(account, filter).matching[first.id])
+    }
+
+    @Test fun countsApplyTheSameAgeKindStatusQueryAndSavedHistoryRulesAsTheSourceLibrary() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val lists = SourceListStore(database)
+        val list = lists.create(account, "Mixed")
+        val manga = item(MediaKind.MANGA, id = "same", title = "Safe reading")
+        val movie = item(MediaKind.MOVIE, id = "same", title = "Safe film")
+        val adult = item(MediaKind.TV, adult = true, id = "adult")
+        val unknown = item(MediaKind.NOVEL, adult = null, id = "unknown")
+        val history = item(MediaKind.MANGA, id = "history")
+        val outside = item(MediaKind.MANGA, id = "outside")
+        database.transaction("profile") {
+            put(metadata(manga)); put(metadata(movie, status = "PAUSED")); put(metadata(adult)); put(metadata(unknown))
+            put(metadata(history, saved = false, history = true)); put(metadata(outside, saved = false))
+            listOf(manga, movie, adult, unknown, history, outside).forEach { put(membership(list.id, it.ref)) }
+        }
+        assertEquals(2L, counts(account).matching[list.id]); assertEquals(6L, counts(account).totals[list.id])
+        assertEquals(4L, counts(account, SourceLibraryFilter(hideAdult = false)).matching[list.id])
+        assertEquals(1L, counts(account, SourceLibraryFilter(MediaKind.MANGA, "safe", "CURRENT")).matching[list.id])
+        assertEquals(1L, counts(account, SourceLibraryFilter(MediaKind.MOVIE, "safe", "PAUSED")).matching[list.id])
+        assertEquals(1L, counts(account, SourceLibraryFilter(history = true)).matching[list.id])
+        val scoped = lists.create(account, "Scoped", kinds = sourceListKindsFor(MediaKind.MANGA))
+        assertTrue(counts(account, SourceLibraryFilter(MediaKind.MANGA)).shows(scoped, null))
+        assertFalse(counts(account, SourceLibraryFilter(MediaKind.MOVIE)).shows(scoped, scoped.id))
+        assertTrue(counts(account).shows(scoped, null))
+    }
+
+    @Test fun progressReceiptsAndTimestampsDoNotRecountButInputChangesAndDeletionInvalidate() = runBlocking<Unit> {
+        val binding = CloudBinding("account", "remote")
+        database.transaction("profile") { activateBinding(binding) }
+        val account = database.accountScope("profile"); val title = item(MediaKind.MANGA)
+        val row = metadata(title, history = true)
+        database.transaction("profile") { put(row) }
+        val lists = SourceListStore(database); val list = lists.create(account, "List", title.ref)
+        val original = counts(account)
+        ReadingProgressStore(database).save("profile", title.ref, "unit", 1, 10, false, account = account)
+        database.transaction("profile") {
+            put(LocalEntity(LocalCollection.LIBRARY, JsonObject(row.value + buildJsonObject { put("watchedAt", 99L); put("updatedAt", 99L); put("currentUnitId", "other") })))
+            claimOutbox().forEach { assertTrue(acknowledge(it.opId, 1L)) }; setCursor("cursor_0123456789")
+        }
+        assertSame(original, counts(account))
+        val before = database.libraryChanges.value
+        database.transaction("profile") { put(LocalEntity(LocalCollection.LIBRARY, JsonObject(row.value + ("isAdult" to JsonPrimitive(true))))) }
+        assertTrue(database.libraryChanges.value > before)
+        try { store.counts(account, SourceLibraryFilter(), before); fail("Stale count request succeeded") } catch (_: StaleLibraryCounts) { }
+        val changed = counts(account)
+        assertNotSame(original, changed); assertNull(changed.matching[list.id]); assertEquals(1L, changed.totals[list.id])
+        lists.delete(account, list.id)
+        assertTrue(counts(account).totals.isEmpty()); assertTrue(counts(account).matching.isEmpty())
+    }
+
+    @Test fun failedTransactionsDoNotPublishCountRevisionsOrInvalidateTheGoodSnapshot() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val title = item(MediaKind.MANGA)
+        val row = metadata(title)
+        database.transaction("profile") { put(row) }
+        val lists = SourceListStore(database); val list = lists.create(account, "List", title.ref)
+        val original = counts(account); val revision = database.libraryChanges.value
+        try {
+            database.transaction("profile") {
+                put(LocalEntity(LocalCollection.LIBRARY, JsonObject(row.value + ("title" to JsonPrimitive("Failed edit")))))
+                error("fixture")
+            }
+        } catch (_: IllegalStateException) { }
+        assertEquals(revision, database.libraryChanges.value); assertSame(original, counts(account))
+        assertEquals(1L, original.matching[list.id])
+    }
+
+    @Test fun countNamespacesRejectRetiredAccountsAndNeverReuseAnotherProfileOrBinding() = runBlocking<Unit> {
+        val guest = database.accountScope("profile"); val title = item(MediaKind.MANGA)
+        database.transaction("profile") { put(metadata(title)) }
+        val lists = SourceListStore(database); val list = lists.create(guest, "Guest", title.ref)
+        val original = counts(guest)
+        val parent = database.transaction("profile") { entity(LocalCollection.LIST, list.id)!! }
+        database.transaction("other-profile") { put(parent) }
+        val other = counts(database.accountScope("other-profile"))
+        assertTrue(other.matching.isEmpty()); assertTrue(other.totals.isEmpty())
+        assertNotSame(original, counts(guest))
+        val binding = CloudBinding("account", "remote")
+        database.transaction("profile") { activateBinding(binding); put(parent) }
+        try { counts(guest); fail("Retired guest read cached counts") } catch (_: StaleAccountScopeException) { }
+        assertTrue(counts(database.accountScope("profile")).matching.isEmpty())
+        database.transaction("profile") { signOut(binding) }
+        assertEquals(1L, counts(guest).matching[list.id])
+    }
+
+    @Test fun countRowsUseStableKeysetOrderAndIndexedQueriesWithoutTimestampOffsets() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val lists = SourceListStore(database)
+        val list = lists.create(account, "List")
+        val titles = (0..6).map { item(MediaKind.MANGA, id = "$it") }
+        database.transaction("profile") {
+            titles.reversed().forEachIndexed { index, title ->
+                put(metadata(title)); put(membership(list.id, title.ref, index))
+            }
+            val first = libraryCountRows(null, 3)
+            val next = libraryCountRows(first.last().key, 3)
+            val last = libraryCountRows(next.last().key, 3)
+            val expected = titles.map { "${it.ref.kind}:${it.ref.mediaKey}" }.sorted()
+            assertEquals(expected, (first + next + last).map { it.key })
+            val members = listCountMembershipRows(null, 3)
+            val remaining = listCountMembershipRows(members.last().key, 10)
+            assertEquals(expected.map { "${list.id}:$it" }, (members + remaining).map { it.key })
+            assertTrue(listCountMembershipRows(remaining.last().key).isEmpty())
+        }
+        for (table in listOf("library_items", "list_memberships")) {
+            database.readableDatabase.rawQuery("EXPLAIN QUERY PLAN SELECT entity_key FROM $table WHERE profile_id=? AND scope=? AND entity_key>? ORDER BY entity_key LIMIT 100",
+                arrayOf("profile", "guest", "key")).use { rows ->
+                val details = buildList { while (rows.moveToNext()) add(rows.getString(3)) }.joinToString(" ")
+                assertTrue(details, details.uppercase().contains("SEARCH"))
+                assertFalse(details, details.uppercase().contains("TEMP B-TREE"))
+            }
+        }
+    }
+
+    @Test fun cacheEvictsOldFiltersAndSavedHistoryPresenceChangesInvalidate() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val title = item(MediaKind.MANGA)
+        val row = metadata(title)
+        database.transaction("profile") { put(row) }
+        SourceListStore(database).create(account, "List", title.ref)
+        val original = counts(account)
+        repeat(4) { counts(account, SourceLibraryFilter(query = "query$it")) }
+        assertNotSame(original, counts(account))
+        val saved = counts(account)
+        database.transaction("profile") { put(metadata(title, saved = false, history = true)) }
+        assertNotSame(saved, counts(account)); assertTrue(counts(account).matching.isEmpty())
+        assertEquals(1L, counts(account, SourceLibraryFilter(history = true)).matching.values.single())
+    }
 
     @Test fun realProgressAddsExactSourceHistoryAcrossKindsWithoutCreatingBookmarks() = runBlocking<Unit> {
         database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }

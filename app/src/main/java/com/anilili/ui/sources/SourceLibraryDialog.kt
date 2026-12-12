@@ -74,7 +74,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     }
     lists?.let { selection ->
         key(selection.account, selection.media) {
-            SourceListsDialog(selection.account, listId, selection.media, kind = kind, onChoose = { chosen ->
+            SourceListsDialog(selection.account, listId, selection.media, filter = SourceLibraryFilter(kind, query, status, hideAdult, history), onChoose = { chosen ->
                 if (selection.media == null) { listId = chosen; groupId = null }
                 lists = null
             }, onDismiss = { lists = null })
