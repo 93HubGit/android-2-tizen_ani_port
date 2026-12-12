@@ -73,6 +73,33 @@ class SourceGroupStoreTest {
         assertEquals(first, store.members(account, group.id, limit = 1).single())
     }
 
+    @Test fun coverResolutionKeepsExactSelectionOrderAgeAndAccountWithoutWriting() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val adult = ref("adult"); val unknown = ref("unknown"); val safe = ref("safe")
+        database.transaction("profile") {
+            put(LocalEntity(LocalCollection.LIBRARY, JsonObject(library(adult).value + ("isAdult" to JsonPrimitive(true)))))
+            put(LocalEntity(LocalCollection.LIBRARY, JsonObject(library(unknown).value + ("isAdult" to JsonNull))))
+            put(library(safe))
+        }
+        val group = store.create(account, "Series")
+        listOf(adult, unknown, safe).forEach { store.add(account, group.id, it) }
+        val revision = database.changes.value
+        assertEquals(safe, store.coverMember(account, group.id, true))
+        assertEquals(adult, store.coverMember(account, group.id, false))
+        assertEquals(revision, database.changes.value)
+        store.cover(account, group.id, unknown)
+        assertNull(store.coverMember(account, group.id, true))
+        assertEquals(unknown, store.coverMember(account, group.id, false))
+        store.cover(account, group.id, safe); store.moveMember(account, group.id, safe, 0)
+        assertEquals(safe, store.coverMember(account, group.id, true))
+        store.cover(account, group.id, adult)
+        assertNull(store.coverMember(account, group.id, true))
+        store.remove(account, group.id, adult)
+        assertEquals(safe, store.coverMember(account, group.id, true))
+        database.transaction("profile") { activateBinding(CloudBinding("other-account", "remote")) }
+        try { store.coverMember(account, group.id, false); fail("Old account resolved artwork") } catch (_: StaleAccountScopeException) { }
+    }
+
     @Test fun createRenameOrderAndRemoveRoundTripWithoutLosingMemberships() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         val first = ref("first"); val second = ref("second"); val third = ref("third")

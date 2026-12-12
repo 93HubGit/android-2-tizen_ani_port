@@ -32,6 +32,7 @@ private class LibraryLoad(val request: LibraryRequest, val account: AccountScope
 private class LibrarySelection(val source: InstalledExtensionSource, val saved: SavedSourceItem, val account: AccountScope, val resume: Boolean)
 private class OfflineSelection(val account: AccountScope, val record: ReadingDownload? = null)
 private class GroupSelection(val account: AccountScope, val media: com.anilili.data.model.MediaRef?)
+private class LibraryActions(val account: AccountScope, val row: SourceLibraryEntry, val group: SourceGroup?)
 
 @Composable
 internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit) {
@@ -53,7 +54,9 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     var selected by remember(profile) { mutableStateOf<LibrarySelection?>(null) }
     var offline by remember(profile) { mutableStateOf<OfflineSelection?>(null) }
     var groups by remember(profile) { mutableStateOf<GroupSelection?>(null) }
+    var actions by remember(profile) { mutableStateOf<LibraryActions?>(null) }
     var statusPicker by remember { mutableStateOf(false) }
+    LaunchedEffect(revision, hideAdult) { actions = null }
     groups?.let { selection ->
         key(selection.account, selection.media) {
             SourceGroupsDialog(selection.account, groupId, selection.media, onChoose = { chosen ->
@@ -97,12 +100,11 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     }
     val current = load?.takeIf { it.request == request }
     val entries = current?.page?.entries.orEmpty().filter { !hideAdult || it.isAdult == false }
-    fun groupWrite(operation: suspend (AccountScope) -> Unit) {
-        val account = current?.account ?: return
+    fun groupWrite(account: AccountScope, operation: suspend () -> Unit) {
         if (opening) return
         opening = true; message = null
         scope.launch {
-            try { AppGraph.requireReadingAccount(account); operation(account); AppGraph.requireReadingAccount(account) }
+            try { AppGraph.requireReadingAccount(account); operation(); AppGraph.requireReadingAccount(account); actions = null }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = "The group change could not be saved. Check your profile and storage, then retry." }
             finally { opening = false }
@@ -140,7 +142,9 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         MidnightQuietAction("Series groups", { current?.account?.let { groups = GroupSelection(it, null) } }, enabled = current?.account != null && !opening)
         if (groupId != null) {
             MidnightQuietAction("All source titles", { groupId = null }, enabled = !opening)
-            current?.group?.let { group -> MidnightQuietAction("Use automatic group cover", { groupWrite { AppGraph.sourceGroups.cover(it, group.id, null) } }, enabled = !opening) }
+            current?.group?.let { group -> current?.account?.let { account ->
+                MidnightQuietAction("Use automatic group cover", { groupWrite(account) { AppGraph.sourceGroups.cover(account, group.id, null) } }, enabled = !opening)
+            } }
         }
         MidnightQuietAction("Reading downloads", { current?.account?.let { offline = OfflineSelection(it) } }, enabled = current?.account != null && !opening)
         if (groupId == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,22 +163,16 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         if (current == null || opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         (message ?: current?.error)?.let { Text(it); MidnightQuietAction("Retry", { retry++; message = null }, enabled = !opening) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            current?.group?.let { group -> current?.account?.let { account ->
+                item(key = "group-cover:${group.id}") { SourceGroupCover(account, group) }
+            } }
             if (current?.page != null && entries.isEmpty()) item { Text("No source titles match these filters.") }
             items(entries, key = { "${it.ref.kind}:${it.ref.mediaKey}" }) { row ->
                 val cover = current?.group?.coverAssetId == sourceGroupCoverId(row.ref)
                 MidnightSettingRow(row.title, description = "${row.ref.kind.name.lowercase()} · ${sourceLibraryStatusLabel(row.ref.kind, row.status)}" + if (cover) " · Group cover" else "",
                     enabled = !opening, onClick = { open(row, false) })
                 if (row.unitId != null && row.watchedAt != null) MidnightQuietAction("Continue ${row.title}", { open(row, true) }, enabled = !opening)
-                MidnightQuietAction("Group ${row.title}", { current?.account?.let { groups = GroupSelection(it, row.ref) } }, enabled = !opening)
-                val group = current?.group
-                val index = row.groupIndex
-                if (group != null && index != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MidnightQuietAction("Move earlier", { groupWrite { AppGraph.sourceGroups.moveMember(it, group.id, row.ref, index - 1) } }, enabled = !opening && index > 0)
-                        MidnightQuietAction("Move later", { groupWrite { AppGraph.sourceGroups.moveMember(it, group.id, row.ref, index + 1) } }, enabled = !opening)
-                    }
-                    MidnightQuietAction("Use as group cover", { groupWrite { AppGraph.sourceGroups.cover(it, group.id, row.ref) } }, enabled = !opening && !cover)
-                }
+                MidnightQuietAction("Options for ${row.title}", { current?.account?.let { actions = LibraryActions(it, row, current?.group) } }, enabled = !opening)
             }
             if (cursors.size > 1) item { MidnightQuietAction("Previous page", { cursors = cursors.dropLast(1) }, enabled = !opening) }
             current?.page?.nextOffset?.let { next -> item { MidnightQuietAction("Next page", { cursors = cursors + next }, enabled = !opening) } }
@@ -184,6 +182,19 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         MidnightChoiceRow("All statuses", status == null, { status = null; statusPicker = false })
         SOURCE_LIBRARY_STATUSES.forEach { option ->
             MidnightChoiceRow(sourceLibraryStatusLabel(kind, option), status == option, { status = option; statusPicker = false })
+        }
+    }
+    actions?.takeIf { !hideAdult || it.row.isAdult == false }?.let { action ->
+        val group = action.group
+        val index = action.row.groupIndex
+        MidnightDialogHost(onDismiss = { if (!opening) actions = null }, canDismiss = !opening, header = { Text(action.row.title) }) {
+            MidnightQuietAction("Choose series group", { groups = GroupSelection(action.account, action.row.ref); actions = null }, enabled = !opening)
+            if (group != null && index != null) {
+                MidnightQuietAction("Move earlier", { groupWrite(action.account) { AppGraph.sourceGroups.moveMember(action.account, group.id, action.row.ref, index - 1) } }, enabled = !opening && index > 0)
+                MidnightQuietAction("Move later", { groupWrite(action.account) { AppGraph.sourceGroups.moveMember(action.account, group.id, action.row.ref, index + 1) } }, enabled = !opening)
+                MidnightQuietAction("Use as group cover", { groupWrite(action.account) { AppGraph.sourceGroups.cover(action.account, group.id, action.row.ref) } }, enabled = !opening)
+            }
+            message?.let { Text(it) }
         }
     }
 }

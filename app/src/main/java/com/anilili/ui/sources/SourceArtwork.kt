@@ -16,16 +16,18 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.SourcePageImage
+import com.anilili.data.storage.AccountScope
 import kotlinx.coroutines.*
 
 /** The browser owns route/visibility invalidation; only guarded local bytes reach Coil. */
 @Composable
-internal fun SourceArtwork(image: SourcePageImage, modifier: Modifier) {
+internal fun SourceArtwork(image: SourcePageImage, modifier: Modifier, account: AccountScope? = null) {
     val context = LocalContext.current
-    val drawable by produceState<Drawable?>(null, image) {
+    val drawable by produceState<Drawable?>(null, image, account) {
         value = null
         try {
             val decoded = withContext(Dispatchers.IO) {
+                account?.let { AppGraph.requireReadingAccount(it) }
                 AppGraph.sourceImages.load(image).use { staged ->
                     val request = ImageRequest.Builder(context).data(staged.file).size(256, 384).allowHardware(false)
                         .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
@@ -33,6 +35,7 @@ internal fun SourceArtwork(image: SourcePageImage, modifier: Modifier) {
                 }
             }
             AppGraph.sourceSessions.requireCurrent(requireNotNull(image.authority))
+            account?.let { AppGraph.requireReadingAccount(it) }
             currentCoroutineContext().ensureActive()
             value = decoded
         } catch (cancelled: CancellationException) { throw cancelled }
