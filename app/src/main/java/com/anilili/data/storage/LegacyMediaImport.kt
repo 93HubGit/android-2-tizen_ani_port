@@ -68,18 +68,21 @@ internal suspend fun MediaDatabase.importLegacyProfile(profileId: String, snapsh
         projection.entities.forEach { entity ->
             val previous = this.entity(entity.collection, entity.key)
             require(!upgrading || entity.collection == LocalCollection.ANIME_LOCAL || previous != null) { "Legacy migrated data was removed" }
+            val keepOrder = upgrading && previous != null && entity.collection in setOf(LocalCollection.LIST, LocalCollection.LIST_MEMBER) &&
+                previous.value - setOf("position", "updatedAt") == entity.value - setOf("position", "updatedAt")
+            val target = if (keepOrder) requireNotNull(previous) else entity
             val enrichClock = upgrading && entity.collection == LocalCollection.PROGRESS &&
                 previous != null && previous == projection.previousProgress[entity.key]
-            require(previous == null || previous == entity || enrichClock) { "Legacy migration conflicts with existing data" }
-            if (previous == null || previous != entity && enrichClock) {
-                put(entity)
+            require(previous == null || previous == target || enrichClock) { "Legacy migration conflicts with existing data" }
+            if (previous == null || previous != target && enrichClock) {
+                put(target)
                 if (previous == null) {
                     val count = expectedCounts.getValue(entity.collection)
                     require(count < Int.MAX_VALUE)
                     expectedCounts[entity.collection] = count + 1
                 }
             }
-            check(this.entity(entity.collection, entity.key) == entity) { "Legacy migration readback differs" }
+            check(this.entity(entity.collection, entity.key) == target) { "Legacy migration readback differs" }
         }
         if (!upgrading) completeMigration(LEGACY_MIGRATION, sourceHash, expectedCounts)
         completeMigration(LEGACY_RICH_MIGRATION, sourceHash, expectedCounts)
@@ -112,7 +115,7 @@ private fun legacyProjection(profileId: String, snapshot: LegacyMediaSnapshot): 
             put("title", title); put("poster", poster?.let(::JsonPrimitive) ?: JsonNull)
         } + extra)
     }
-    fun unit(id: Int, number: Double, resume: EpisodeResume?, completed: Boolean, inferredCompleted: Boolean, updatedAt: Long) {
+    fun unit(id: Int, number: Double, resume: EpisodeResume?, completed: Boolean, previousCompleted: Boolean, updatedAt: Long) {
         val ordinal = legacyOrdinal(number)
         val entity = LocalEntity(LocalCollection.PROGRESS, buildJsonObject {
             put("ref", storageJson.encodeToJsonElement(legacyAndroidAnimeRef(id)))
@@ -124,8 +127,8 @@ private fun legacyProjection(profileId: String, snapshot: LegacyMediaSnapshot): 
         require(previous == null || previous == entity) { "Conflicting legacy episode keys" }
         progress[entity.key] = entity
         previousProgress[entity.key] = LocalEntity(LocalCollection.PROGRESS, JsonObject(entity.value - setOf("positionMs", "durationMs") + buildJsonObject {
-            put("completed", inferredCompleted)
-            if (!inferredCompleted && resume != null) { put("positionMs", resume.positionMs); put("durationMs", resume.durationMs) }
+            put("completed", previousCompleted)
+            if (!previousCompleted && resume != null) { put("positionMs", resume.positionMs); put("durationMs", resume.durationMs) }
         }))
     }
     val saved = snapshot.rows<WatchlistEntry>("watchlist")

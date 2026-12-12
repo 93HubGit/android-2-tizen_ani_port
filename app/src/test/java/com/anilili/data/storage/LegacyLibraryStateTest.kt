@@ -166,6 +166,27 @@ class LegacyLibraryStateTest {
         assertFalse(database.importLegacyProfile("profile", source()))
     }
 
+    @Test fun richUpgradePreservesExistingListAndMemberOrderWithTheirTimestamps() = runBlocking<Unit> {
+        schemaNine()
+        database.transaction("profile") {
+            for (list in entities(LocalCollection.LIST)) put(LocalEntity(list.collection, JsonObject(list.value + buildJsonObject {
+                put("position", if (list.value["name"] == JsonPrimitive("Later")) 1 else 0); put("updatedAt", 100)
+            })))
+            val parent = entities(LocalCollection.LIST).single { it.value["name"] == JsonPrimitive("Later") }
+            for (member in entities(LocalCollection.LIST_MEMBER).filter { it.parentId == parent.key }) {
+                put(LocalEntity(member.collection, JsonObject(member.value + buildJsonObject {
+                    put("position", 1 - member.value.getValue("position").jsonPrimitive.int); put("updatedAt", 100)
+                })))
+            }
+        }
+        val ordered = database.transaction("profile") { entities(LocalCollection.LIST) + entities(LocalCollection.LIST_MEMBER) }
+        assertTrue(database.importLegacyProfile("profile", source()))
+        database.transaction("profile") {
+            assertEquals(ordered.toSet(), (entities(LocalCollection.LIST) + entities(LocalCollection.LIST_MEMBER)).toSet())
+            assertEquals(listOf(lists.last(), lists.first().copy(entries = lists.first().entries.reversed())), legacyLibraryState().customLists)
+        }
+    }
+
     @Test fun richUpgradeCannotOverwriteLaterProgressAndRollsBackEarlierEnrichment() = runBlocking<Unit> {
         schemaNine()
         database.transaction("profile", MutationOrigin.MIGRATION) {
