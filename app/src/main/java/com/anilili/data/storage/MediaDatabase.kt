@@ -544,13 +544,21 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             changed = true
         }
 
+        fun collectionCounts(): Map<LocalCollection, Int> = LocalCollection.entries.associateWith { type ->
+            db.rawQuery("SELECT COUNT(*) FROM ${type.table} WHERE profile_id=? AND scope=?", arrayOf(profile, scopeFor(type))).use {
+                it.moveToFirst()
+                it.getLong(0).also { count -> require(count in 0..Int.MAX_VALUE.toLong()) }.toInt()
+            }
+        }
+
         fun completeMigration(name: String, sourceSha256: String, expectedCounts: Map<LocalCollection, Int>) {
             check(origin == MutationOrigin.MIGRATION)
             validateLocalId(name)
             require(Regex("[0-9a-f]{64}").matches(sourceSha256))
+            val counts = collectionCounts()
             require(LocalCollection.entries.all { type ->
                 val expected = expectedCounts.getOrDefault(type, 0)
-                expected >= 0 && db.rawQuery("SELECT COUNT(*) FROM ${type.table} WHERE profile_id=? AND scope=?", arrayOf(profile, scopeFor(type))).use { it.moveToFirst(); it.getInt(0) == expected }
+                expected >= 0 && counts.getValue(type) == expected
             }) { "Migration counts differ" }
             db.insertOrThrow("migration_state", null, ContentValues().apply {
                 put("profile_id", profile); put("name", name); put("source_sha256", sourceSha256); put("completed_at", System.currentTimeMillis())

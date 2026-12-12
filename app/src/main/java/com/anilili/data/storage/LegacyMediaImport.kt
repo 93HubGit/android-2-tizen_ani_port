@@ -42,6 +42,7 @@ internal suspend fun MediaDatabase.importLegacyProfile(profileId: String, snapsh
     transaction(profileId, MutationOrigin.MIGRATION) {
         if (migrationComplete(LEGACY_MIGRATION)) return@transaction false
         val projection = legacyProjection(profileId, snapshot)
+        val expectedCounts = collectionCounts().toMutableMap()
         snapshot.sections.forEach { (name, raw) -> retainLegacySection(name, raw) }
         retainLegacySection("portable_settings", snapshot.portableSettings.toString())
         retainLegacySection("library_controls", buildJsonObject {
@@ -50,7 +51,14 @@ internal suspend fun MediaDatabase.importLegacyProfile(profileId: String, snapsh
         }.toString())
         retainLegacySection("custom_list_ids", projection.listIds.toString())
         projection.entities.forEach { entity ->
-            put(entity)
+            val previous = this.entity(entity.collection, entity.key)
+            require(previous == null || previous == entity) { "Legacy migration conflicts with existing data" }
+            if (previous == null) {
+                put(entity)
+                val count = expectedCounts.getValue(entity.collection)
+                require(count < Int.MAX_VALUE)
+                expectedCounts[entity.collection] = count + 1
+            }
             check(this.entity(entity.collection, entity.key) == entity) { "Legacy migration readback differs" }
         }
         val source = buildJsonObject {
@@ -60,7 +68,7 @@ internal suspend fun MediaDatabase.importLegacyProfile(profileId: String, snapsh
             put("libraryViewNames", snapshot.libraryViewNames?.let(::JsonPrimitive) ?: JsonNull)
             put("hiddenCustomListKeys", snapshot.hiddenCustomListKeys?.let(::JsonPrimitive) ?: JsonNull)
         }
-        completeMigration(LEGACY_MIGRATION, sha256(source.toString()), projection.entities.groupingBy { it.collection }.eachCount())
+        completeMigration(LEGACY_MIGRATION, sha256(source.toString()), expectedCounts)
         true
     }
 
