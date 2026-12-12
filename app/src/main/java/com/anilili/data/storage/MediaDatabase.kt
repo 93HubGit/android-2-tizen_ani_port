@@ -55,7 +55,7 @@ internal class LibraryMembershipRow(val key: String, val parentId: String, val t
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 9,
+    context, name, null, 10,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -84,7 +84,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..8 && newVersion == 9) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..9 && newVersion == 10) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
@@ -96,7 +96,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
         if (oldVersion < 7) createCollection(db, LocalCollection.SOURCE_BINDING)
         val ordered = (if (oldVersion < 8) listOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER) else emptyList()) +
-            listOf(LocalCollection.LIST, LocalCollection.LIST_MEMBER)
+            (if (oldVersion < 9) listOf(LocalCollection.LIST, LocalCollection.LIST_MEMBER) else emptyList())
         for (collection in ordered) {
             val columns = db.rawQuery("PRAGMA table_info(${collection.table})", null).use { rows ->
                 buildSet { while (rows.moveToNext()) add(rows.getString(rows.getColumnIndexOrThrow("name"))) }
@@ -122,11 +122,12 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             createCollectionOrderIndex(db, collection)
         }
+        createCollection(db, LocalCollection.ANIME_LOCAL)
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
         val parent = when (collection) {
-            LocalCollection.LIST_MEMBER -> "custom_lists"
+            LocalCollection.LIST_MEMBER, LocalCollection.ANIME_LOCAL -> "custom_lists"
             LocalCollection.GROUP_MEMBER -> "groups"
             else -> null
         }
@@ -262,6 +263,14 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         fun entity(collection: LocalCollection, key: String): LocalEntity? = db.query(collection.table,
             arrayOf("payload"), "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, scopeFor(collection), key), null, null, null).use {
             if (it.moveToFirst()) LocalEntity(collection, storageJson.parseToJsonElement(it.getString(0)).jsonObject) else null
+        }
+
+        fun animeLocalRows(after: String?, limit: Int = 1000): List<LocalEntity> {
+            require(limit in 1..1000 && (after == null || after.length in 1..512))
+            return db.query("anime_local", arrayOf("payload"), "profile_id=? AND scope=?" + (if (after == null) "" else " AND entity_key>?"),
+                listOfNotNull(profile, scope, after).toTypedArray(), null, null, "entity_key", limit.toString()).use { rows ->
+                buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+            }
         }
 
         fun orderedGroups(parentId: String? = null, limit: Int = 100, offset: Int = 0): List<LocalEntity> =
@@ -532,7 +541,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             changed = true
         }
 
-        fun migrationComplete(name: String): Boolean = db.query("migration_state", arrayOf("name"), "profile_id=? AND name=?", arrayOf(profile, name), null, null, null).use { it.moveToFirst() }
+        fun migrationComplete(name: String): Boolean = migrationSourceSha256(name) != null
+
+        fun migrationSourceSha256(name: String): String? = db.query("migration_state", arrayOf("source_sha256"),
+            "profile_id=? AND name=?", arrayOf(profile, name), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
 
         fun legacySection(name: String): String? = db.query("legacy_sections", arrayOf("payload"), "profile_id=? AND scope=? AND section=?", arrayOf(profile, scope, name), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
 

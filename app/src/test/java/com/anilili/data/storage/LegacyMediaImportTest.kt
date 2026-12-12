@@ -131,7 +131,8 @@ class LegacyMediaImportTest {
             val library = entities(LocalCollection.LIBRARY).single()
             assertEquals(JsonPrimitive("1000000001"), library.value["legacyWatchedBefore"])
             val progress = entities(LocalCollection.PROGRESS).associateBy { it.value.getValue("unitId").jsonPrimitive.content }
-            assertTrue(progress.getValue("legacy-episode:1").value.getValue("completed").jsonPrimitive.boolean)
+            assertFalse("inference became verified completion", progress.getValue("legacy-episode:1").value.getValue("completed").jsonPrimitive.boolean)
+            assertTrue(legacyLibraryState().history.single().isEpisodeWatched(1.0))
             assertFalse(progress.getValue("legacy-episode:2").value.getValue("completed").jsonPrimitive.boolean)
             assertEquals(JsonPrimitive(50L), progress.getValue("legacy-episode:2").value["positionMs"])
             assertFalse(progress.getValue("legacy-episode:7").value.getValue("completed").jsonPrimitive.boolean)

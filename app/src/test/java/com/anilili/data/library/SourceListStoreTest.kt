@@ -244,6 +244,7 @@ class SourceListStoreTest {
             put("parentId", parent.key); put("ref", storageJson.encodeToJsonElement(ref)); put("position", position); put("addedAt", 1L)
         }) }
         val db = database.writableDatabase
+        db.execSQL("DROP TABLE anime_local")
         db.execSQL("DROP TABLE list_memberships"); db.execSQL("DROP TABLE custom_lists")
         for ((table, foreign) in listOf("custom_lists" to "", "list_memberships" to ", FOREIGN KEY(profile_id,scope,parent_id) REFERENCES custom_lists(profile_id,scope,entity_key) ON DELETE CASCADE")) {
             db.execSQL("CREATE TABLE $table (profile_id TEXT NOT NULL,scope TEXT NOT NULL,entity_key TEXT NOT NULL,kind TEXT,media_key TEXT,parent_id TEXT,payload TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(profile_id,scope,entity_key)$foreign)")
@@ -253,7 +254,7 @@ class SourceListStoreTest {
             arrayOf<Any?>("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), if (row.key == other.key) 2L else 1L))
         db.version = 8
         database.close(); database = MediaDatabase(context, "source-lists.db"); store = SourceListStore(database)
-        assertEquals(9, database.readableDatabase.version)
+        assertEquals(10, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals(2L, store.count(account, parent.key)); assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") {
