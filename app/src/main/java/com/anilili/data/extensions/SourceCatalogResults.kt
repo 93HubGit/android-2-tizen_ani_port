@@ -69,7 +69,7 @@ private suspend fun JsonObject.artwork(key: String, headers: String = "coverHead
     }))).single().let { SourcePageImage(it.url, it.headers, authority) }
 }
 
-private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement): SourceMediaItem {
+private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement, expected: MediaRef? = null): SourceMediaItem {
     val row = value as? JsonObject ?: error("Invalid source item")
     val locator = row.locator()
     val id = row.sourceText("id", 8192)?.takeIf { it.isNotBlank() } ?: locator
@@ -86,7 +86,9 @@ private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement): 
         else -> error("Unsupported source item kind")
     }
     val format = row.sourceText("format", 32) ?: type?.takeIf { it in setOf("manhwa", "manhua", "webtoon") }?.uppercase()
-    val ref = origin.ref(id, kind, format)
+    val decodedRef = origin.ref(id, kind, format)
+    // Detail payloads may omit the catalogue's classification; never transfer it to another title.
+    val ref = if (decodedRef.format == null && expected?.target == decodedRef.target) decodedRef.copy(format = expected?.format) else decodedRef
     val genres = row["genres"]?.takeUnless { it == JsonNull }?.extensionArray(64)?.map { it.extensionString(256) }.orEmpty()
     val score = row["score"]?.takeUnless { it == JsonNull }?.let {
         val number = it as? JsonPrimitive ?: error("Invalid source score")
@@ -124,7 +126,7 @@ internal suspend fun decodeSourceMediaPage(origin: SourceCatalogOrigin, value: J
 
 internal suspend fun decodeSourceMediaDetail(origin: SourceCatalogOrigin, value: JsonElement, expected: MediaRef? = null): SourceMediaDetail = decodeCatalog {
     val row = value as? JsonObject ?: error("Invalid source detail")
-    val item = mediaItem(origin, row)
+    val item = mediaItem(origin, row, expected)
     expected?.let { require(item.ref.target == it.target) }
     val units = row["chapters"]?.takeUnless { it == JsonNull } ?: row["episodes"]?.takeUnless { it == JsonNull }
     SourceMediaDetail(item, row.sourceText("description", 128 * 1024), row.sourceText("author", 4096), row.sourceText("artist", 4096),
