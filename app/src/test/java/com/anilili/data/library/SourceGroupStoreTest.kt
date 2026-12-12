@@ -162,7 +162,7 @@ class SourceGroupStoreTest {
             db.execSQL("CREATE INDEX ${table}_media ON $table(profile_id,scope,kind,media_key)")
         }
         for (row in listOf(parent) + members) db.execSQL("INSERT INTO ${row.collection.table}(profile_id,scope,entity_key,kind,media_key,parent_id,payload,updated_at) VALUES(?,?,?,?,?,?,?,?)",
-            arrayOf("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), 1L))
+            arrayOf<Any?>("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), 1L))
         db.version = 7
         database.close(); database = MediaDatabase(context, "source-groups.db"); store = SourceGroupStore(database)
         assertEquals(8, database.readableDatabase.version)

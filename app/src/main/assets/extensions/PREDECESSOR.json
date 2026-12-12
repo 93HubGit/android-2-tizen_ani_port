@@ -908,7 +908,7 @@
       "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
       "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "893b256ca8aa4b40a70041b233d689c9c778fbc0daa6e0386d59fdfaec131e0a"
+      "adaptedSha256": "ff7fd8503c0d05257160d1b732864957cdeb8fdc5dcc02eac2e97b1e81bf4f74"
     }
   ],
   "adaptations": [
