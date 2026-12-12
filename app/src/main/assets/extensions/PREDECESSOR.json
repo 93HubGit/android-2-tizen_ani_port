@@ -924,7 +924,7 @@
       "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
       "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "e7c602935a062599e6910a3470cf51253693c61a740fbc4180fba2dd4ccc3008"
+      "adaptedSha256": "5dbf47ba0f779a524e835df1e3b05e9ab2016a4c1a0fd7b9c1b9de5958f7e437"
     }
   ],
   "groupSheetPorts": [
@@ -972,7 +972,7 @@
       "upstreamBlob": "dc1bd7559b3589687ad51560f0f02235a97c8172",
       "originalSha256": "8f0dbc24db407a253e2525d299c1acca9468bdfa6b2bc6df5925dee7dc7cd7be",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceListsDialog.kt",
-      "adaptedSha256": "c6b7b36787b64bb59181a8499ca3f61685674873ed57fd137d13dbe8239780cd"
+      "adaptedSha256": "460c7bf2166572545f0646df57c77ec94fea3e8a7f87ff07261e83e25c2973d8"
     }
   ],
   "categoryModePorts": [
@@ -988,10 +988,34 @@
       "upstreamBlob": "a2531c4bc1fc2a70d98231d17d9663a8b4f5bcfe",
       "originalSha256": "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "e7c602935a062599e6910a3470cf51253693c61a740fbc4180fba2dd4ccc3008"
+      "adaptedSha256": "5dbf47ba0f779a524e835df1e3b05e9ab2016a4c1a0fd7b9c1b9de5958f7e437"
+    }
+  ],
+  "libraryCountPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvbGlicmFyeV9maWx0ZXIuZGFydA==",
+      "upstreamBlob": "bff237860a40f373bdd4ce2275032e77fcb4d7ad",
+      "originalSha256": "ca19612995e623ca1890b27e4931c824c418b39674389a1c672f2cf219d093d6",
+      "target": "app/src/main/java/com/anilili/data/library/SourceLibraryStore.kt",
+      "adaptedSha256": "d29e54865cabbb78dcb974152717058f1ac42b57e138dda8f4b3b4f01ea57b1d"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvbXlfbGlzdF9zY3JlZW4uZGFydA==",
+      "upstreamBlob": "a2531c4bc1fc2a70d98231d17d9663a8b4f5bcfe",
+      "originalSha256": "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceListsDialog.kt",
+      "adaptedSha256": "460c7bf2166572545f0646df57c77ec94fea3e8a7f87ff07261e83e25c2973d8"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9ob21lL2xpYnJhcnlfY2F0ZWdvcnlfY291bnRzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "7ca7a4c260d1112a839d4cc14d56f6bbefefef77",
+      "originalSha256": "ad2dcb87dd7ccefd98eb55ab03f60d62b8b3863706e1c3c3c94ab779c7901487",
+      "target": "app/src/test/java/com/anilili/data/library/SourceLibraryStoreTest.kt",
+      "adaptedSha256": "796a30ffd01b69761e83c6b9d342d0f50e0e9953ec7be437ffaf6fd4fe788e8c"
     }
   ],
   "adaptations": [
+    "Adapt library_filter64-105's profile/revision/input-filter count reuse and immutable per-mode results, its count fixtures, and my_list_screen1582-1591's legacy visibility rules to the native source library. Count the whole saved/history universe using the same kind/query/status/age predicates as paging; retain global assignment totals separately. Native keyset chunks release transactions between pages and revalidate account/revision; bounded input/maps/cache fail without publishing partial counts. Progress timestamps/outbox receipts do not invalidate; relevant membership/library/mode/account changes do only after commit. The existing list picker uses exact filtered matching counts, preserves globally empty/selected legacy categories and keeps all assignment choices. This partial native adaptation does not complete tracker-library facade activation, root content navigation, collapsed groups or all-writer migration/backup/cloud.",
     "Adapt nullable category-mode creation/round-trip fixtures and my_list_screen1551-1569 selected-foreign-category clearing to existing canonical MediaKind families. New native lists inherit current context; old absent modes remain shared. Store strictly validated mode sets only in account/profile/list-bound device settings, preserving them across rename/reorder/restart without adding portable fields. Shared database parent deletion cleans the matching local mode in the same transaction for local, remote and migration writers. Native account-collision, malformed-input, failure rollback, cleanup and namespace tests strengthen the originals. This is a partial behavioral/fixture adaptation, not a whole My List screen port; filtered count/legacy-tab visibility, actual root mode navigation and owned backup remapping remain required.",
     "Adapt the pinned category picker's independent multi-checkbox membership and create-and-file behavior to existing Anilife name, checkbox, choice, confirmation and options components. Native source-library list filtering retains exact kind/query/status/age and original source/Continue routes; bookmark removal keeps labels/history. Create and file in one native transaction, preserving other lists/status/progress and rolling back an empty creation on failure. Keep bounded list paging, manual order, account/revision guards and compact lazy library controllers. No eager per-list cover/source/count requests or Flutter styling copy. Nullable device-local mode metadata, filtered My List counts, collapsed groups and all-writer migration/backup/cloud remain separate required capabilities.",
     "Adapt pinned category stable IDs/names/nonexclusive membership/counts/title-safe deletion and stale-order retention with their meaningful original fixtures to typed native SQLite/account/outbox transactions. Add schema9 indexed list/member ordering and actual schema8 migration, retain old payloads/outboxes and legacy display-order fallback, and keep the existing tracker custom-list facade unchanged. Native failure/account/incognito/index/restart tests strengthen the original cases. This partial storage/fixture adaptation does not complete source-list UI, nullable device-local media-mode metadata, backup/migration/facade activation or deployed v2 sync; do not copy old Hive/Supabase cloud-wins behavior.",

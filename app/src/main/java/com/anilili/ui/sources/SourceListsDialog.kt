@@ -2,15 +2,16 @@ package com.anilili.ui.sources
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.anilili.data.AppGraph
 import com.anilili.data.library.SourceList
+import com.anilili.data.library.SourceLibraryCounts
+import com.anilili.data.library.SourceLibraryFilter
 import com.anilili.data.library.sourceListKindsFor
-import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
 import com.anilili.data.storage.AccountScope
 import com.anilili.ui.components.CustomListNameDialog
@@ -18,12 +19,13 @@ import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private class ListPage(val revision: Long, val offset: Int, val lists: List<SourceList>, val membership: Set<String>)
+private class ListPage(val revision: Long, val offset: Int, val filter: SourceLibraryFilter, val lists: List<SourceList>, val membership: Set<String>,
+    val counts: SourceLibraryCounts? = null, val countError: Boolean = false)
 
 @Composable
-internal fun SourceListsDialog(account: AccountScope, selected: String?, media: MediaRef?, kind: MediaKind? = null,
+internal fun SourceListsDialog(account: AccountScope, selected: String?, media: MediaRef?, filter: SourceLibraryFilter = SourceLibraryFilter(),
     onChoose: (String?) -> Unit, onDismiss: () -> Unit) {
-    val revision by AppGraph.mediaDatabase.changes.collectAsState()
+    val revision by AppGraph.mediaDatabase.libraryChanges.collectAsState()
     var offset by remember(account) { mutableIntStateOf(0) }
     var saving by remember(account) { mutableStateOf(false) }
     var message by remember(account) { mutableStateOf<String?>(null) }
@@ -34,18 +36,23 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
     var options by remember(account) { mutableStateOf<Pair<SourceList, Int>?>(null) }
     LaunchedEffect(revision) { options = null }
     val scope = rememberCoroutineScope()
-    val load by produceState<ListPage?>(null, account, revision, offset, media, retry) {
+    val load by produceState<ListPage?>(null, account, revision, offset, media, filter, retry) {
         try {
             AppGraph.requireReadingAccount(account)
             val lists = AppGraph.sourceLists.page(account, offset, 101)
             val membership = media?.let { AppGraph.sourceLists.listsOf(account, it) }.orEmpty()
+            var countError = false
+            val counts = if (media != null) null else try { AppGraph.sourceLibrary.counts(account, filter, revision) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { countError = true; null }
             AppGraph.requireReadingAccount(account)
-            value = ListPage(revision, offset, lists, membership)
+            value = ListPage(revision, offset, filter, lists, membership, counts, countError)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { message = "Lists could not be loaded. Check your profile and available storage, then retry." }
     }
-    val current = load?.takeIf { it.revision == revision && it.offset == offset }
+    val current = load?.takeIf { it.revision == revision && it.offset == offset && it.filter == filter }
     val rows = current?.lists.orEmpty().take(100)
+    val visible = rows.withIndex().filter { (_, list) -> media != null || (current?.counts?.shows(list, selected) ?: list.supports(filter.kind)) }
     fun write(operation: suspend () -> Unit, done: () -> Unit = {}) {
         if (saving) return
         saving = true; message = null
@@ -62,12 +69,18 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
         MidnightQuietAction("New list", { renamed = null; naming = true; message = null }, enabled = !saving && current != null)
         if (current == null || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(it); MidnightQuietAction("Retry", { message = null; retry++ }, enabled = !saving) }
+        if (current?.countError == true) {
+            Text("Counts could not be loaded. You can still browse lists or narrow the library filters.")
+            MidnightQuietAction("Retry counts", { retry++ }, enabled = !saving)
+        }
         if (media == null) MidnightQuietAction("All source titles", { onChoose(null) }, enabled = !saving)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (current != null && rows.isEmpty()) item { Text("No lists on this page.") }
-            itemsIndexed(rows, key = { _, list -> list.id }) { index, list ->
+            if (current != null && visible.isEmpty()) item { Text("No lists match this view on this page.") }
+            items(visible, key = { it.value.id }) { (index, list) ->
                 val family = list.kinds?.joinToString(" / ") { it.name.lowercase().replaceFirstChar { initial -> initial.uppercase() } } ?: "Shared list"
-                if (media == null) MidnightChoiceRow(list.name, selected == list.id, { onChoose(list.id) }, subtitle = family, enabled = !saving)
+                val matches = current?.counts?.matching?.get(list.id) ?: 0L
+                val summary = if (current?.counts == null) family else "$family · $matches ${if (filter.history) "history" else "saved"} matches"
+                if (media == null) MidnightChoiceRow(list.name, selected == list.id, { onChoose(list.id) }, subtitle = summary, enabled = !saving)
                 else MidnightSelectionRow(list.name, list.id in current?.membership.orEmpty(),
                     { checked -> write({ AppGraph.sourceLists.setMember(account, list.id, media, checked) }) }, subtitle = family, enabled = !saving)
                 MidnightQuietAction("Options for ${list.name}", { options = list to (offset + index) }, enabled = !saving)
@@ -87,7 +100,7 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
     if (naming) CustomListNameDialog(if (renamed == null) "New source list" else "Rename source list", if (renamed == null) "Create" else "Save",
         onSave = { name ->
             val target = renamed
-            write({ if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(kind ?: media?.kind))
+            write({ if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(filter.kind ?: media?.kind))
                 else AppGraph.sourceLists.rename(account, target.id, name) }, { naming = false })
             name
         }, onDismiss = { if (!saving) naming = false }, initial = renamed?.name.orEmpty(),

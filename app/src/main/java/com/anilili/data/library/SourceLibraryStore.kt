@@ -9,17 +9,37 @@ import com.anilili.data.privacy.IncognitoMode
 import com.anilili.data.storage.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.*
+import java.util.Collections
 
 internal val SOURCE_LIBRARY_STATUSES = listOf("CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING")
 internal data class SourceLibraryEntry(val ref: MediaRef, val title: String, val status: String?, val isAdult: Boolean?, val saved: Boolean,
     val unitId: String?, val watchedAt: Long?, val groupIndex: Int? = null)
 internal class SourceLibraryPage(val entries: List<SourceLibraryEntry>, val nextOffset: Int?)
 internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem, val unitId: String?)
+internal data class SourceLibraryFilter(val kind: MediaKind? = null, val query: String = "", val status: String? = null,
+    val hideAdult: Boolean = true, val history: Boolean = false) {
+    init { require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES)) }
+}
+internal class StaleLibraryCounts : IllegalStateException("The library changed while counting")
+internal class SourceLibraryCounts(val revision: Long, val filter: SourceLibraryFilter,
+    matching: Map<String, Long>, totals: Map<String, Long>) {
+    val matching: Map<String, Long> = Collections.unmodifiableMap(matching)
+    val totals: Map<String, Long> = Collections.unmodifiableMap(totals)
+    internal val estimatedBytes = totals.keys.sumOf { 256L + 4L * it.length }
+    fun shows(list: SourceList, selected: String?) = list.supports(filter.kind) &&
+        (filter.kind == null || list.kinds != null || list.id == selected || matching.getOrDefault(list.id, 0L) > 0 || totals.getOrDefault(list.id, 0L) == 0L)
+}
 
 /** Portable library metadata and device-only source authority commit together, including offline guest edits. */
 internal class SourceLibraryStore(context: Context, private val database: MediaDatabase) {
     private val context = context.applicationContext
+    private var countAccount: AccountScope? = null
+    private var countRevision = -1L
+    private val countCache = linkedMapOf<SourceLibraryFilter, SourceLibraryCounts>()
     private fun key(ref: MediaRef) = "${ref.kind}:${ref.mediaKey}"
     private fun cipher(account: AccountScope, ref: MediaRef): SecureTokenStore {
         val identity = extensionCanonical(JsonArray(listOf(account.profileId, account.binding?.scope ?: "guest", key(ref)).map(::JsonPrimitive)))
@@ -31,6 +51,66 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             row.value["status"]?.jsonPrimitive?.contentOrNull, row.value["isAdult"]?.jsonPrimitive?.booleanOrNull,
             row.value["savedAt"]?.jsonPrimitive?.longOrNull != null,
             row.value["currentUnitId"]?.jsonPrimitive?.contentOrNull, row.value["watchedAt"]?.jsonPrimitive?.longOrNull)
+    }
+    private fun SourceLibraryEntry.matches(filter: SourceLibraryFilter) = (filter.kind == null || ref.kind == filter.kind) &&
+        (!filter.hideAdult || isAdult == false) && title.contains(filter.query.trim(), ignoreCase = true) && (filter.status == null || status == filter.status)
+    private fun SourceLibraryEntry.inLibrary(history: Boolean) = if (history) watchedAt != null else saved
+    private fun MediaDatabase.Transaction.requireCountRevision(account: AccountScope, revision: Long) {
+        requireAccountScope(account)
+        if (database.libraryChanges.value != revision) throw StaleLibraryCounts()
+    }
+
+    suspend fun counts(account: AccountScope, filter: SourceLibraryFilter, revision: Long): SourceLibraryCounts {
+        val query = filter.copy(query = filter.query.trim())
+        val cached = database.transaction(account.profileId) {
+            requireCountRevision(account, revision)
+            if (countAccount != account || countRevision != revision) {
+                countCache.clear(); countAccount = account; countRevision = revision
+            }
+            countCache[query]
+        }
+        if (cached != null) return cached
+        val eligible = hashSetOf<com.anilili.data.model.MediaTarget>()
+        var bytes = 0L; var after: String? = null
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val rows = database.transaction(account.profileId) { requireCountRevision(account, revision); libraryCountRows(after) }
+            if (rows.isEmpty()) break
+            for (row in rows) entry(row)?.takeIf { it.matches(query) && it.inLibrary(query.history) }?.let { item ->
+                if (eligible.add(item.ref.target)) bytes += 128L + 2L * (item.ref.mediaKey.length + item.ref.kind.name.length)
+            }
+            // shortcut: 8 MiB of count input keys; larger libraries retain paged list access without a partial count.
+            check(bytes <= 8L * 1024 * 1024) { "The library is too large to count in this window" }
+            after = rows.last().key
+            yield()
+        }
+        val matching = hashMapOf<String, Long>(); val totals = hashMapOf<String, Long>()
+        after = null
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val rows = database.transaction(account.profileId) { requireCountRevision(account, revision); listCountMembershipRows(after) }
+            if (rows.isEmpty()) break
+            for (row in rows) {
+                totals[row.parentId] = totals.getOrDefault(row.parentId, 0L) + 1
+                if (row.target in eligible) matching[row.parentId] = matching.getOrDefault(row.parentId, 0L) + 1
+            }
+            check(totals.size <= 20_000) { "This window has too many lists to count" }
+            after = rows.last().key
+            yield()
+        }
+        val result = SourceLibraryCounts(revision, query, matching, totals)
+        return database.transaction(account.profileId) {
+            requireCountRevision(account, revision)
+            if (countAccount != account || countRevision != revision) {
+                countCache.clear(); countAccount = account; countRevision = revision
+            }
+            countCache[query]?.let { return@transaction it }
+            countCache[query] = result
+            // shortcut: four filters within 1/32 of the heap, capped at8 MiB; larger results recalculate on demand.
+            val cacheBytes = minOf(8L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 32)
+            while (countCache.size > 4 || countCache.values.sumOf { it.estimatedBytes } > cacheBytes) countCache.remove(countCache.keys.first())
+            result
+        }
     }
 
     private fun binding(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem): LocalEntity {
@@ -91,7 +171,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         if (listId != null) { validateLocalId(listId); checkNotNull(entity(LocalCollection.LIST, listId)) }
         val hasParent = groupId != null || listId != null
         require(limit in 1..1000 && offset in 0..Int.MAX_VALUE - limit)
-        require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES))
+        val filter = SourceLibraryFilter(kind, query, status, hideAdult, history)
         val result = mutableListOf<SourceLibraryEntry>()
         var cursor = offset
         var more = true
@@ -109,8 +189,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             result += rows.mapIndexedNotNull { index, row ->
                 val metadata = if (!hasParent) row else row.ref?.let { entity(LocalCollection.LIBRARY, key(it)) }
                 metadata?.let(::entry)?.let { if (groupId == null) it else it.copy(groupIndex = start + index) }
-            }.filter { (kind == null || it.ref.kind == kind) && (hasParent || if (history) it.watchedAt != null else it.saved) && (!hideAdult || it.isAdult == false) &&
-                it.title.contains(query.trim(), ignoreCase = true) && (status == null || it.status == status) }
+            }.filter { it.matches(filter) && (hasParent || it.inLibrary(history)) }
         }
         SourceLibraryPage(result, cursor.takeIf { more && it <= Int.MAX_VALUE - limit })
     }
