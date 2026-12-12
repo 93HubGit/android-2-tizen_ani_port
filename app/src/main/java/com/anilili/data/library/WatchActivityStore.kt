@@ -21,7 +21,7 @@ import java.time.LocalDate
  */
 object WatchActivityStore {
     private const val KEY = "watch_activity_days"
-    private const val KEEP_DAYS = 400L
+    internal const val KEEP_DAYS = 400L
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(Long.serializer(), Int.serializer())
