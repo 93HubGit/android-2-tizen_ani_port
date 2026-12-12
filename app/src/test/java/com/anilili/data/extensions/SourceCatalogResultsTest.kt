@@ -48,6 +48,24 @@ class SourceCatalogResultsTest {
         assertNotEquals(first.ref.target, comic.ref.target)
     }
 
+    @Test fun sameTitleDetailsRetainAnOmittedReadingClassificationAndRespectExplicitCorrections() = runBlocking<Unit> {
+        val origin = origin()
+        for (type in listOf("manhwa", "webtoon")) {
+            val catalog = decodeSourceMediaPage(origin, JsonArray(listOf(item(kind = type)))).items.single()
+            val chapter = buildJsonObject { put("id", "chapter-1"); put("url", "https://books.example/chapter/1") }
+            val detail = decodeSourceMediaDetail(origin, JsonObject(item() + ("chapters" to JsonArray(listOf(chapter)))), catalog.ref)
+            assertEquals(catalog.ref, detail.item.ref)
+            assertEquals(type.uppercase(), detail.item.ref.format)
+            assertEquals(catalog.ref, detail.units!!.single().media)
+            val corrected = decodeSourceMediaDetail(origin, JsonObject(item() + ("format" to JsonPrimitive("MANHUA"))), catalog.ref)
+            assertEquals("MANHUA", corrected.item.ref.format)
+            assertEquals(catalog.ref.target, corrected.item.ref.target)
+            assertNull(decodeSourceMediaDetail(origin, item()).item.ref.format)
+            try { decodeSourceMediaDetail(origin, item("different"), catalog.ref); fail("Classification was transferred to another title") }
+            catch (_: InvalidSourceCatalogResult) { }
+        }
+    }
+
     @Test fun pagingMetadataNullValuesAndArtworkHeadersSurviveWithoutClientFilterGuessing() = runBlocking<Unit> {
         val raw = JsonObject(item(kind = "manhwa") + mapOf("status" to JsonPrimitive("unknown"), "score" to JsonPrimitive(0),
             "cover" to JsonPrimitive("https://images.example/cover.jpg"),
