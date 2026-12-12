@@ -89,7 +89,13 @@ internal fun SourceGroupsDialog(account: AccountScope, selected: String?, media:
         if (renamed == null) "Create" else "Save", onSave = { name ->
             if (!saving) {
                 val target = renamed
-                write({ if (target == null) AppGraph.sourceGroups.create(account, name) else AppGraph.sourceGroups.rename(account, target.id, name) }, { naming = false })
+                write({
+                    if (target == null) {
+                        val made = AppGraph.sourceGroups.create(account, name, media)
+                        AppGraph.requireReadingAccount(account)
+                        if (media != null) onChoose(made.id)
+                    } else AppGraph.sourceGroups.rename(account, target.id, name)
+                }, { naming = false })
             }
             name
         }, onDismiss = { if (!saving) naming = false }, initial = renamed?.name.orEmpty(),

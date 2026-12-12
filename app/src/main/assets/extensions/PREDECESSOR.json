@@ -901,14 +901,14 @@
       "upstreamBlob": "c26089ecc3e71a9cd600c84a028a5c3a2869d874",
       "originalSha256": "b34093ce4a37727b16af9098d0337496b5512b805a333a7e02c852a1e83cabaf",
       "target": "app/src/main/java/com/anilili/data/library/SourceGroupStore.kt",
-      "adaptedSha256": "8b049ef49ca8d633cde60155b4815a4b153891603317ed3471e237e1ce39c847"
+      "adaptedSha256": "6b652b571ed9714f7ff10d93e4ef56795ebf6c25d36e5ca0a1ebf01bb5368ce2"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3Nlcmllc19ncm91cHNfdGVzdC5kYXJ0",
       "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
       "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "0dcf0ce3b50c3d91326a2ef73b4708c28f8dc6f03d6d7d89aad4084acbbc5fe8"
+      "adaptedSha256": "0d37d87b47ce92e8cd80a327da660c5991c81bcb38aa4281d00f52e9b82d812c"
     }
   ],
   "seriesViewPorts": [
@@ -927,7 +927,31 @@
       "adaptedSha256": "b53d365964e3420803e58d735201fb8e8c73ea0ef8ebccb46c1621089be668af"
     }
   ],
+  "groupSheetPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvc2VyaWVzX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "5b724186e939ae865f7714b324d2d272bd4b667e",
+      "originalSha256": "fab6ad012aaacf6ca592cfbe574de9aa601e94d608e306d4ed36f025858acb42",
+      "target": "app/src/main/java/com/anilili/data/library/SourceGroupStore.kt",
+      "adaptedSha256": "6b652b571ed9714f7ff10d93e4ef56795ebf6c25d36e5ca0a1ebf01bb5368ce2"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvc2VyaWVzX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "5b724186e939ae865f7714b324d2d272bd4b667e",
+      "originalSha256": "fab6ad012aaacf6ca592cfbe574de9aa601e94d608e306d4ed36f025858acb42",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceGroupsDialog.kt",
+      "adaptedSha256": "20651e57c3bfa13fa205cb43c6b86d22262cc1c244fd5a858720ff8922bd2e1e"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9ob21lL3Nlcmllc19zaGVldF90ZXN0LmRhcnQ=",
+      "upstreamBlob": "54362cf05b11d952aed0c8796dece632cd8e4ae4",
+      "originalSha256": "3d10356aae3aacc108ac3931da60b185f411291fddbb96e192ec207b216c782c",
+      "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
+      "adaptedSha256": "0d37d87b47ce92e8cd80a327da660c5991c81bcb38aa4281d00f52e9b82d812c"
+    }
+  ],
   "adaptations": [
+    "Adapt the pinned series picker51-55 and its create-and-assign fixture122-131 to the existing Anilife name dialog and typed group store. Creating from a title creates and exclusively assigns in one native transaction, clearing an old selected cover and retaining the old explicit empty group. Reuse the same membership validation as ordinary add; preserve title/progress and rollback the new group, old membership/cover and outbox on failure. Existing exclusive-selection/removal fixture behaviors are retained by the native picker/group tests. This is a partial behavioral/fixture adaptation, not copied Flutter styling or a new framework; standalone empty creation and rename remain unchanged.",
     "Adapt the pinned series screen's member-ordered Titles/Episodes browsing, lazy per-member unit requests and per-window result reuse to Anilife native library controls. Flatten unit rows into the existing lazy list; bound parallel source requests to two, retain four members/32 MiB of locator-free summaries and reload evicted results on demand. Fresh original-source detail/unit validation precedes exact selected-unit playback/reading; preserve account/configuration/age/lifecycle boundaries. Reserved or missing cover modes fall back to automatic member artwork, matching the actual predecessor picker; it has no custom-photo upload. This is a partial behavioral adaptation of series_screen.dart, not a whole-file UI port. Native tests add failure/cancellation/identity/cache-budget coverage; the source widget's existing grouping cases remain covered by group-store/control work.",
     "Adapt the pinned manual series-group membership/order/cover algorithms and their local fixtures to typed, account-scoped native SQLite transactions and the existing outbox. Keep exact identities, exclusive moves, single-member groups, title-safe deletion, selected-member cover fallback and explicit purge semantics. Add indexed native ordering, non-destructive schema migration and rollback/privacy/account tests; use the existing native source library for UI. Do not import Hive/Supabase endpoints or best-effort cloud-wins replacement; native v2 sync and complete residual library/migration parity remain required until independently evidenced.",
     "Extend the same verified chapter artifact and process queue to bounded plain UTF-8 novel text, retaining zero image counters and the exact existing text revision/offset. Reuse stored ZIP publication, integrity checks, source/account ownership and the existing native novel reader; schema1 image manifests without the optional text descriptor stay readable. Recover a completed publication before requiring private source locators, and remove duplicate staging only after the complete archive validates and DONE commits. Cleanup failure or retirement cannot downgrade a saved chapter, and profile changes during recovery do not turn old queued jobs into permanent source failures. Rich markup/inline resources and export remain separate required capabilities.",

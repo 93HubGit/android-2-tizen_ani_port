@@ -188,6 +188,39 @@ class SourceGroupStoreTest {
         database.transaction("profile") { assertEquals(library(title), entity(LocalCollection.LIBRARY, library(title).key)) }
     }
 
+    @Test fun creatingFromATitleAssignsItExclusivelyInOneCommitWithoutChangingTitleOrProgress() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val title = ref()
+        database.transaction("profile") { put(library(title)) }
+        ReadingProgressStore(database).save("profile", title, "unit", 2, 10, false, account = account)
+        val original = store.create(account, "Original", title)
+        store.cover(account, original.id, title)
+        val revision = database.changes.value
+        val made = store.create(account, "New series", title)
+        assertEquals(revision + 1, database.changes.value)
+        assertEquals(listOf(title), store.members(account, made.id))
+        assertEquals(setOf(made.id), store.groupsOf(account, title))
+        assertNotNull(store.get(account, original.id)); assertTrue(store.members(account, original.id).isEmpty())
+        assertEquals("auto", store.get(account, original.id)!!.coverMode)
+        assertEquals(2, ReadingProgressStore(database).get("profile", title, "unit")!!.position)
+        database.transaction("profile") { assertEquals(library(title), entity(LocalCollection.LIBRARY, library(title).key)) }
+    }
+
+    @Test fun failedCreateAndAssignKeepsTheOriginalGroupCoverAndOutboxWithoutAnEmptyNewGroup() = runBlocking<Unit> {
+        database.transaction("profile") { activateBinding(CloudBinding("account", "remote")); put(library(ref())) }
+        val account = database.accountScope("profile")
+        val original = store.create(account, "Original", ref()); store.cover(account, original.id, ref())
+        val before = database.transaction("profile") { outbox() }; val revision = database.changes.value
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_new_membership BEFORE INSERT ON group_memberships BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        try { store.create(account, "Failed", ref()); fail("Partial creation committed") } catch (_: android.database.sqlite.SQLiteException) { }
+        database.writableDatabase.execSQL("DROP TRIGGER reject_new_membership")
+        try { store.create(account, "Missing title", ref("missing")); fail("Missing title created a group") } catch (_: IllegalStateException) { }
+        assertEquals(revision, database.changes.value)
+        assertEquals(listOf(original.id), store.page(account).map { it.id })
+        assertEquals(listOf(ref()), store.members(account, original.id))
+        assertEquals(sourceGroupCoverId(ref()), store.get(account, original.id)!!.coverAssetId)
+        database.transaction("profile") { assertEquals(before, outbox()) }
+    }
+
     @Test fun purgeDropsOnlyAnEmptiedGroupAndNeverDeletesTitleData() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         val first = ref("first"); val second = ref("second")
