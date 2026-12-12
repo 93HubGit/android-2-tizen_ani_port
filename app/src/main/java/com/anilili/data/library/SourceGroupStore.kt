@@ -58,6 +58,25 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
         requireAccountScope(account)
         groupsContaining(ref).mapTo(linkedSetOf()) { requireNotNull(it.parentId) }
     }
+    suspend fun coverMember(account: AccountScope, id: String, hideAdult: Boolean): MediaRef? = database.transaction(account.profileId) {
+        requireAccountScope(account)
+        val group = group(requireGroup(id))
+        if (group.coverMode !in setOf("auto", "entry")) return@transaction null
+        var offset = 0
+        while (offset < 20_000) {
+            val rows = orderedGroups(id, 100, offset)
+            for (row in rows) {
+                val ref = requireNotNull(row.ref)
+                if (group.coverMode == "entry" && sourceGroupCoverId(ref) != group.coverAssetId) continue
+                val metadata = entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}") ?: continue
+                if (!hideAdult || metadata.value["isAdult"]?.jsonPrimitive?.booleanOrNull == false) return@transaction ref
+                if (group.coverMode == "entry") return@transaction null
+            }
+            if (rows.size < 100) return@transaction null
+            offset += rows.size
+        }
+        null
+    }
 
     suspend fun create(account: AccountScope, rawName: String): SourceGroup = database.transaction(account.profileId) {
         requireAccountScope(account)
