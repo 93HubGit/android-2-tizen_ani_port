@@ -1329,6 +1329,8 @@ object SettingsStore {
 
     private val _libraryViewNames = MutableStateFlow<String?>(null)
     val libraryViewNames = _libraryViewNames.asStateFlow()
+    private val _contentSelection = MutableStateFlow(ContentSelection())
+    internal val contentSelection = _contentSelection.asStateFlow()
     private val _hiddenLibraryCustomListKeys = MutableStateFlow("")
     val hiddenLibraryCustomListKeys = _hiddenLibraryCustomListKeys.asStateFlow()
 
@@ -1785,6 +1787,8 @@ object SettingsStore {
         inherited -= APP_LAYOUT_MIGRATION_VERSION
         inherited -= LIBRARY_VIEW_NAMES
         inherited -= HIDDEN_LIBRARY_CUSTOM_LIST_KEYS
+        inherited -= CONTENT_MODE
+        inherited -= CONTENT_STREAMING_KIND
         migrateLayoutPreferences(inherited)
         to.parentFile?.mkdirs()
         val staged = File(to.parentFile, "${to.name}.new-profile")
@@ -1806,6 +1810,16 @@ object SettingsStore {
         if ((prefs[APP_LAYOUT_MIGRATION_VERSION] ?: 0) >= 1) return
         prefs[APP_LAYOUT_MODE] = AppLayoutMode.LEGACY.storedValue
         prefs[APP_LAYOUT_MIGRATION_VERSION] = 1
+    }
+
+    internal suspend fun setContentSelection(value: ContentSelection, expectedProfileId: String) {
+        awaitLoaded()
+        store.edit { prefs ->
+            check(expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Content profile changed" }
+            prefs[CONTENT_MODE] = value.mode.storedValue
+            if (value.streamingKind == null) prefs -= CONTENT_STREAMING_KIND
+            else prefs[CONTENT_STREAMING_KIND] = value.streamingKind.name
+        }
     }
 
     fun setLibraryViewNames(value: String) {
@@ -2291,6 +2305,7 @@ object SettingsStore {
             AppLayoutMode.fromStored(prefs[APP_LAYOUT_MODE])
         } else AppLayoutMode.LEGACY
         _libraryViewNames.value = prefs[LIBRARY_VIEW_NAMES]
+        _contentSelection.value = ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND])
         _hiddenLibraryCustomListKeys.value = prefs[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty()
         _leanbackLauncherSeen.value = prefs[LEANBACK_LAUNCHER_SEEN] ?: false
         // Both of the above feed AppGraph.isTv, which was seeded from the device's signals alone on
@@ -2473,6 +2488,8 @@ object SettingsStore {
     private val APP_LAYOUT_MODE = stringPreferencesKey("app_layout_mode")
     private val APP_LAYOUT_MIGRATION_VERSION = intPreferencesKey("app_layout_migration_version")
     private val LIBRARY_VIEW_NAMES = stringPreferencesKey("library_view_names")
+    private val CONTENT_MODE = stringPreferencesKey("content_mode")
+    private val CONTENT_STREAMING_KIND = stringPreferencesKey("content_streaming_kind")
     private val HIDDEN_LIBRARY_CUSTOM_LIST_KEYS = stringPreferencesKey("hidden_library_custom_list_keys")
     private val LEANBACK_LAUNCHER_SEEN = booleanPreferencesKey("leanback_launcher_seen")
     private val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
@@ -2598,6 +2615,8 @@ object SettingsStore {
 
     private val BACKUP_STRING_KEYS = listOf(
         APP_LAYOUT_MODE,
+        CONTENT_MODE,
+        CONTENT_STREAMING_KIND,
         LIBRARY_VIEW_NAMES,
         HIDDEN_LIBRARY_CUSTOM_LIST_KEYS,
         DIAGNOSTIC_DETAIL,

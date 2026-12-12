@@ -3,10 +3,13 @@ package com.anilili.data.settings
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import java.io.File
 import com.anilili.data.auth.SecureTokenStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Assume.assumeFalse
@@ -27,6 +30,39 @@ class SourceSettingsStoreTest {
         val workers = ReflectionHelpers.getStaticField<CoroutineScope>(SettingsStore::class.java, "scope")
         withTimeout(5000) { workers.coroutineContext[Job]!!.children.toList().forEach { it.cancelAndJoin() } }
         ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "loaded").value = false
+    }
+
+    @Test fun contentModeIsDurableBackedUpAndRejectsRetiredProfilesAndFailedWrites() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        assertEquals(ContentSelection(), SettingsStore.contentSelection.value)
+        val selection = ContentSelection(ContentMode.MOVIE_TV, com.anilili.data.model.MediaKind.TV)
+        val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        SettingsStore.setContentSelection(selection, profile)
+        val backup = SettingsStore.backupSettings()
+        assertEquals(JsonPrimitive("movie_tv"), backup["content_mode"])
+        assertEquals(JsonPrimitive("TV"), backup["content_streaming_kind"])
+        assertTrue(runCatching { SettingsStore.setContentSelection(ContentSelection(ContentMode.NOVEL), "retired-$profile") }.isFailure)
+        assertEquals(backup, SettingsStore.backupSettings())
+        SettingsStore.restoreSettings(JsonObject(emptyMap()))
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection() } }
+        SettingsStore.restoreSettings(backup)
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == selection } }
+        SettingsStore.setContentSelection(ContentSelection(ContentMode.MANHWA), profile)
+        val reading = SettingsStore.backupSettings()
+        assertEquals(JsonPrimitive("manhwa"), reading["content_mode"])
+        assertNull(reading["content_streaming_kind"])
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection(ContentMode.MANHWA) } }
+        val originalStore = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        val failing = object : DataStore<Preferences> by originalStore {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw java.io.IOException("fixture")
+        }
+        ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", failing)
+        try {
+            assertTrue(runCatching { SettingsStore.setContentSelection(ContentSelection(ContentMode.NOVEL), profile) }.isFailure)
+            assertEquals(ContentSelection(ContentMode.MANHWA), SettingsStore.contentSelection.value)
+        } finally { ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", originalStore) }
+        assertEquals(reading, SettingsStore.backupSettings())
     }
     @Test fun concurrentEditorsAndStaleProfilesCannotOverwriteEncryptedConfiguration() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
