@@ -42,6 +42,14 @@ class SourceGroupStoreTest {
             ports.map { it.getValue("originalSha256").jsonPrimitive.content })
         ports.forEach { port -> assertEquals(port.getValue("adaptedSha256").jsonPrimitive.content,
             com.anilili.data.extensions.extensionSha256(java.io.File("../" + port.getValue("target").jsonPrimitive.content).readBytes())) }
+        val series = Json.parseToJsonElement(java.io.File("src/main/assets/extensions/PREDECESSOR.json").readText())
+            .jsonObject.getValue("seriesViewPorts").jsonArray.map { it.jsonObject }
+        assertEquals(2, series.size)
+        series.forEach { port ->
+            assertEquals("361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120", port.getValue("originalSha256").jsonPrimitive.content)
+            assertEquals(port.getValue("adaptedSha256").jsonPrimitive.content,
+                com.anilili.data.extensions.extensionSha256(java.io.File("../" + port.getValue("target").jsonPrimitive.content).readBytes()))
+        }
     }
 
     @Test fun memberPagingUsesTheOrderedIndexWithoutSortingTheWholeLibrary() {
@@ -73,6 +81,27 @@ class SourceGroupStoreTest {
         assertEquals(first, store.members(account, group.id, limit = 1).single())
     }
 
+    @Test fun fullGroupRejectsAMoveWithoutRemovingTheOriginalMembership() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val full = store.create(account, "Full"); val original = store.create(account, "Original")
+        val moving = ref("moving")
+        database.transaction("profile") {
+            put(library(moving))
+            repeat(20_000) { index ->
+                val member = legacyAndroidAnimeRef(index + 1)
+                put(LocalEntity(LocalCollection.GROUP_MEMBER, buildJsonObject {
+                    put("parentId", full.id); put("ref", storageJson.encodeToJsonElement(member)); put("position", index); put("addedAt", 1L)
+                }))
+            }
+        }
+        store.add(account, original.id, moving)
+        val revision = database.changes.value
+        try { store.add(account, full.id, moving); fail("Overfull group accepted a member") }
+        catch (error: IllegalStateException) { assertEquals("This group has too many members to edit", error.message) }
+        assertEquals(revision, database.changes.value)
+        assertEquals(listOf(moving), store.members(account, original.id))
+    }
+
     @Test fun coverResolutionKeepsExactSelectionOrderAgeAndAccountWithoutWriting() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         val adult = ref("adult"); val unknown = ref("unknown"); val safe = ref("safe")
@@ -92,6 +121,13 @@ class SourceGroupStoreTest {
         assertEquals(unknown, store.coverMember(account, group.id, false))
         store.cover(account, group.id, safe); store.moveMember(account, group.id, safe, 0)
         assertEquals(safe, store.coverMember(account, group.id, true))
+        for (mode in listOf("custom", "unknown", "entry")) {
+            database.transaction("profile") {
+                val row = entity(LocalCollection.GROUP, group.id)!!
+                put(LocalEntity(LocalCollection.GROUP, JsonObject(row.value + buildJsonObject { put("coverMode", mode); put("coverAssetId", "missing") })))
+            }
+            assertEquals(safe, store.coverMember(account, group.id, true))
+        }
         store.cover(account, group.id, adult)
         assertNull(store.coverMember(account, group.id, true))
         store.remove(account, group.id, adult)

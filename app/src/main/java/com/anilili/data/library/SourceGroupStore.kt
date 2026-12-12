@@ -61,21 +61,22 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
     suspend fun coverMember(account: AccountScope, id: String, hideAdult: Boolean): MediaRef? = database.transaction(account.profileId) {
         requireAccountScope(account)
         val group = group(requireGroup(id))
-        if (group.coverMode !in setOf("auto", "entry")) return@transaction null
         var offset = 0
+        var fallback: MediaRef? = null
         while (offset < 20_000) {
             val rows = orderedGroups(id, 100, offset)
             for (row in rows) {
                 val ref = requireNotNull(row.ref)
-                if (group.coverMode == "entry" && sourceGroupCoverId(ref) != group.coverAssetId) continue
                 val metadata = entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}") ?: continue
-                if (!hideAdult || metadata.value["isAdult"]?.jsonPrimitive?.booleanOrNull == false) return@transaction ref
-                if (group.coverMode == "entry") return@transaction null
+                val allowed = !hideAdult || metadata.value["isAdult"]?.jsonPrimitive?.booleanOrNull == false
+                if (allowed && fallback == null) fallback = ref
+                if (group.coverMode != "entry" && allowed) return@transaction ref
+                if (group.coverMode == "entry" && sourceGroupCoverId(ref) == group.coverAssetId) return@transaction ref.takeIf { allowed }
             }
-            if (rows.size < 100) return@transaction null
+            if (rows.size < 100) return@transaction fallback
             offset += rows.size
         }
-        null
+        fallback
     }
 
     suspend fun create(account: AccountScope, rawName: String): SourceGroup = database.transaction(account.profileId) {
@@ -115,6 +116,7 @@ internal class SourceGroupStore(private val database: MediaDatabase) {
         previous.filter { it.parentId != id }.forEach { removeMember(it) }
         if (previous.none { it.parentId == id }) {
             val rows = allRows(id)
+            check(rows.size < 20_000) { "This group has too many members to edit" }
             val now = System.currentTimeMillis()
             put(LocalEntity(LocalCollection.GROUP_MEMBER, buildJsonObject {
                 put("parentId", id); put("ref", storageJson.encodeToJsonElement(ref))

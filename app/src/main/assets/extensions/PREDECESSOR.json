@@ -901,18 +901,35 @@
       "upstreamBlob": "c26089ecc3e71a9cd600c84a028a5c3a2869d874",
       "originalSha256": "b34093ce4a37727b16af9098d0337496b5512b805a333a7e02c852a1e83cabaf",
       "target": "app/src/main/java/com/anilili/data/library/SourceGroupStore.kt",
-      "adaptedSha256": "d845e9f3181265e1863428def861dcebd7e9244cc5ce0b0fb01e0b4103df4c6d"
+      "adaptedSha256": "8b049ef49ca8d633cde60155b4815a4b153891603317ed3471e237e1ce39c847"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3Nlcmllc19ncm91cHNfdGVzdC5kYXJ0",
       "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
       "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "832a193835c2f2970184113a8e2d6b2b8619317d11318e6470c7bf65fd4dbd5b"
+      "adaptedSha256": "0dcf0ce3b50c3d91326a2ef73b4708c28f8dc6f03d6d7d89aad4084acbbc5fe8"
+    }
+  ],
+  "seriesViewPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvc2VyaWVzX3NjcmVlbi5kYXJ0",
+      "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
+      "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceGroupUnits.kt",
+      "adaptedSha256": "cd54e27a8d615714faaf0b109b093383ae2d115c5d7282a8f319bc9629c8d19b"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvc2VyaWVzX3NjcmVlbi5kYXJ0",
+      "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
+      "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
+      "adaptedSha256": "b53d365964e3420803e58d735201fb8e8c73ea0ef8ebccb46c1621089be668af"
     }
   ],
   "adaptations": [
-    "Adapt the pinned manual series-group membership/order/cover algorithms and their local fixtures to typed, account-scoped native SQLite transactions and the existing outbox. Keep exact identities, exclusive moves, single-member groups, title-safe deletion, selected-member cover fallback and explicit purge semantics. Add indexed native ordering, non-destructive schema migration and rollback/privacy/account tests; use the existing native source library for UI. Do not import Hive/Supabase endpoints or best-effort cloud-wins replacement; native v2 sync, custom owned image covers and actual UI integration remain required until independently evidenced.",
+    "Adapt the pinned series screen's member-ordered Titles/Episodes browsing, lazy per-member unit requests and per-window result reuse to Anilife native library controls. Flatten unit rows into the existing lazy list; bound parallel source requests to two, retain four members/32 MiB of locator-free summaries and reload evicted results on demand. Fresh original-source detail/unit validation precedes exact selected-unit playback/reading; preserve account/configuration/age/lifecycle boundaries. Reserved or missing cover modes fall back to automatic member artwork, matching the actual predecessor picker; it has no custom-photo upload. This is a partial behavioral adaptation of series_screen.dart, not a whole-file UI port. Native tests add failure/cancellation/identity/cache-budget coverage; the source widget's existing grouping cases remain covered by group-store/control work.",
+    "Adapt the pinned manual series-group membership/order/cover algorithms and their local fixtures to typed, account-scoped native SQLite transactions and the existing outbox. Keep exact identities, exclusive moves, single-member groups, title-safe deletion, selected-member cover fallback and explicit purge semantics. Add indexed native ordering, non-destructive schema migration and rollback/privacy/account tests; use the existing native source library for UI. Do not import Hive/Supabase endpoints or best-effort cloud-wins replacement; native v2 sync and complete residual library/migration parity remain required until independently evidenced.",
     "Extend the same verified chapter artifact and process queue to bounded plain UTF-8 novel text, retaining zero image counters and the exact existing text revision/offset. Reuse stored ZIP publication, integrity checks, source/account ownership and the existing native novel reader; schema1 image manifests without the optional text descriptor stay readable. Recover a completed publication before requiring private source locators, and remove duplicate staging only after the complete archive validates and DONE commits. Cleanup failure or retirement cannot downgrade a saved chapter, and profile changes during recovery do not turn old queued jobs into permanent source failures. Rich markup/inline resources and export remain separate required capabilities.",
     "Connect individual and selected image chapter downloads, scanlator filters, searchable exact range endpoints, inclusive ranges and available-next selection to native Anilife controls. Stable bound download IDs skip aliases and already active/completed rows without merging fractional releases or editions. Global reading downloads use account-scoped indexed metadata pages, actual owned-file availability, the existing native tiled reader and guarded transactional progress; an offline open never invokes the source. Opaque configuration/group evidence gates sibling navigation, while older rows reopen individually. Bound archive handles and retire them before chapter-only deletion; preserve the video screen's saved state and all reading progress. Rich novel resources, destination export and complete offline parity still have their own acceptance work.",
     "Adapt the process-owned single-chapter downloader and enqueue regressions to native transactional metadata, an encrypted per-job locator file, indexed FIFO selection, one batch enqueue, interrupted-only recovery and explicit retry. The graph reuses verified background source invocation and shared staged images with two or four page workers, storage headroom and one archive pack. Profile/account/source-setting changes and playback/foreground source work retire stale jobs. Cancellation joins workers before chapter-only cleanup and preserves completed records unless deletion is explicit. Image queue wiring is a dependency of the download/offline UI; novel resources, destination export and the complete feature remain separate acceptance work.",
