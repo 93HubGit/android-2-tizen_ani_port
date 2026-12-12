@@ -46,6 +46,7 @@ import com.anilili.data.pairing.PAIRING_SERVICE_MAL
 import com.anilili.ui.adaptive.focusFill
 import com.anilili.ui.adaptive.rememberFocusFill
 import com.anilili.ui.profile.LoginWebView
+import java.net.URI
 
 /**
  * "Link a TV" on the phone: pick the account, pick the television, compare six digits, sign in.
@@ -323,5 +324,6 @@ internal fun parseManualAddress(value: String): DiscoveredTv? {
     val host = trimmed.substring(0, separator).trim()
     val port = trimmed.substring(separator + 1).trim().toIntOrNull() ?: return null
     if (host.isEmpty() || port !in 1..65535) return null
+    if (runCatching { URI("pairing", null, host, port, null, null, null).host }.getOrNull() == null) return null
     return DiscoveredTv(name = host, host = host, port = port)
 }
