@@ -655,7 +655,7 @@
       "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
       "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
-      "adaptedSha256": "8fbb82cce0c8557d8ead28b4467d5d492ad63494acffdb73c89c69527cd22155"
+      "adaptedSha256": "4b13d8d508eeb615690c9b2c2fb160fd24fcdcda81fb9c8c74ac6cd3ecfbd5ba"
     }
   ],
   "archivePorts": [
@@ -694,7 +694,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "eca0a3ee3814398741074f7cd4b8d8f58e406f4f6c0bab2567c8a145afe1e4ef"
+      "adaptedSha256": "a730657b041c13880d8e8b7098c6e885e430d1d05fb5c79bc690f9f82ad96779"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -860,7 +860,7 @@
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "219bafd9398cf578bc755407cc4e156b128c93ff2bf651111fe787a674f249f3"
+      "adaptedSha256": "6eb9ad127cb8089fe18a289dd0e754d8f6323526b8164a349074956279b699a1"
     }
   ],
   "chapterNavigationPorts": [
@@ -895,7 +895,24 @@
       "adaptedSha256": "1b7d022eea13a78efb2fcfa5a70de73ec0aaa852974f9b4cbe78b29876a1277b"
     }
   ],
+  "groupPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svc2VyaWVzX2dyb3Vwcy5kYXJ0",
+      "upstreamBlob": "c26089ecc3e71a9cd600c84a028a5c3a2869d874",
+      "originalSha256": "b34093ce4a37727b16af9098d0337496b5512b805a333a7e02c852a1e83cabaf",
+      "target": "app/src/main/java/com/anilili/data/library/SourceGroupStore.kt",
+      "adaptedSha256": "7961e682a67257c51bf65710d341375309e38a15766fdfe55e0aa85bbd3b6c11"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3Nlcmllc19ncm91cHNfdGVzdC5kYXJ0",
+      "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
+      "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
+      "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
+      "adaptedSha256": "ff7fd8503c0d05257160d1b732864957cdeb8fdc5dcc02eac2e97b1e81bf4f74"
+    }
+  ],
   "adaptations": [
+    "Adapt the pinned manual series-group membership/order/cover algorithms and their local fixtures to typed, account-scoped native SQLite transactions and the existing outbox. Keep exact identities, exclusive moves, single-member groups, title-safe deletion, selected-member cover fallback and explicit purge semantics. Add indexed native ordering, non-destructive schema migration and rollback/privacy/account tests; use the existing native source library for UI. Do not import Hive/Supabase endpoints or best-effort cloud-wins replacement; native v2 sync, custom owned image covers and actual UI integration remain required until independently evidenced.",
     "Extend the same verified chapter artifact and process queue to bounded plain UTF-8 novel text, retaining zero image counters and the exact existing text revision/offset. Reuse stored ZIP publication, integrity checks, source/account ownership and the existing native novel reader; schema1 image manifests without the optional text descriptor stay readable. Recover a completed publication before requiring private source locators, and remove duplicate staging only after the complete archive validates and DONE commits. Cleanup failure or retirement cannot downgrade a saved chapter, and profile changes during recovery do not turn old queued jobs into permanent source failures. Rich markup/inline resources and export remain separate required capabilities.",
     "Connect individual and selected image chapter downloads, scanlator filters, searchable exact range endpoints, inclusive ranges and available-next selection to native Anilife controls. Stable bound download IDs skip aliases and already active/completed rows without merging fractional releases or editions. Global reading downloads use account-scoped indexed metadata pages, actual owned-file availability, the existing native tiled reader and guarded transactional progress; an offline open never invokes the source. Opaque configuration/group evidence gates sibling navigation, while older rows reopen individually. Bound archive handles and retire them before chapter-only deletion; preserve the video screen's saved state and all reading progress. Rich novel resources, destination export and complete offline parity still have their own acceptance work.",
     "Adapt the process-owned single-chapter downloader and enqueue regressions to native transactional metadata, an encrypted per-job locator file, indexed FIFO selection, one batch enqueue, interrupted-only recovery and explicit retry. The graph reuses verified background source invocation and shared staged images with two or four page workers, storage headroom and one archive pack. Profile/account/source-setting changes and playback/foreground source work retire stale jobs. Cancellation joins workers before chapter-only cleanup and preserves completed records unless deletion is explicit. Image queue wiring is a dependency of the download/offline UI; novel resources, destination export and the complete feature remain separate acceptance work.",
