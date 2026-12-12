@@ -88,8 +88,7 @@ class SourceGroupStoreTest {
         database.transaction("profile") {
             put(library(moving))
             repeat(20_000) { index ->
-                val alias = MediaAlias("anilist:anime", JsonPrimitive(index + 1), true, IdentityProvenance("fixture"))
-                val member = MediaRef(MediaKind.ANIME, canonicalMediaKey(MediaKind.ANIME, alias.namespace, alias.id), listOf(alias))
+                val member = legacyAndroidAnimeRef(index + 1)
                 put(LocalEntity(LocalCollection.GROUP_MEMBER, buildJsonObject {
                     put("parentId", full.id); put("ref", storageJson.encodeToJsonElement(member)); put("position", index); put("addedAt", 1L)
                 }))
