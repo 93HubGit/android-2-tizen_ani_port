@@ -924,7 +924,7 @@
       "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
       "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "b53d365964e3420803e58d735201fb8e8c73ea0ef8ebccb46c1621089be668af"
+      "adaptedSha256": "a561da139f101902a392fc55f2e4a45810cc3165013ae189318d1aad5cc02009"
     }
   ],
   "groupSheetPorts": [
@@ -956,17 +956,27 @@
       "upstreamBlob": "2142424c5cc5a67c1c0f17d17e6eeb42faf6c91c",
       "originalSha256": "f16484aa3f5f11f2b897ac94866d59b821b8ed9c2c1cbb618ae62a978daf1454",
       "target": "app/src/main/java/com/anilili/data/library/SourceListStore.kt",
-      "adaptedSha256": "4fbdb3662611c618b40f676a1f9db7701811dd3d77a4de9d870d296db75cdbca"
+      "adaptedSha256": "e6b803f1af6f53a128b9cd8ac2dbf411d48c145a880ddecd55b7dae78e00bc7b"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL2NhdGVnb3J5X3N0b3JlX3Rlc3QuZGFydA==",
       "upstreamBlob": "0b70f710fdfba40b34aa048263675a423e013190",
       "originalSha256": "a040e2909bbd4ff6e37229a1a893f3dd0bc28cf19362c43925efe1f97758a19b",
       "target": "app/src/test/java/com/anilili/data/library/SourceListStoreTest.kt",
-      "adaptedSha256": "ad1a2fa552854939c4a982e95ed990cf34dcabb2b20c8c8bc8482091860da7f4"
+      "adaptedSha256": "5fd58088b31d827d8bf989267ece7a875aace7607a4a36ccaab07146c0c7256b"
+    }
+  ],
+  "categoryPickerPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvdWkvY2F0ZWdvcnlfcGlja2VyX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "dc1bd7559b3589687ad51560f0f02235a97c8172",
+      "originalSha256": "8f0dbc24db407a253e2525d299c1acca9468bdfa6b2bc6df5925dee7dc7cd7be",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceListsDialog.kt",
+      "adaptedSha256": "2a0fb7e2d411d937a3251261f6de15f43417b0783256e8a4b752e9acd33f6187"
     }
   ],
   "adaptations": [
+    "Adapt the pinned category picker's independent multi-checkbox membership and create-and-file behavior to existing Anilife name, checkbox, choice, confirmation and options components. Native source-library list filtering retains exact kind/query/status/age and original source/Continue routes; bookmark removal keeps labels/history. Create and file in one native transaction, preserving other lists/status/progress and rolling back an empty creation on failure. Keep bounded list paging, manual order, account/revision guards and compact lazy library controllers. No eager per-list cover/source/count requests or Flutter styling copy. Nullable device-local mode metadata, filtered My List counts, collapsed groups and all-writer migration/backup/cloud remain separate required capabilities.",
     "Adapt pinned category stable IDs/names/nonexclusive membership/counts/title-safe deletion and stale-order retention with their meaningful original fixtures to typed native SQLite/account/outbox transactions. Add schema9 indexed list/member ordering and actual schema8 migration, retain old payloads/outboxes and legacy display-order fallback, and keep the existing tracker custom-list facade unchanged. Native failure/account/incognito/index/restart tests strengthen the original cases. This partial storage/fixture adaptation does not complete source-list UI, nullable device-local media-mode metadata, backup/migration/facade activation or deployed v2 sync; do not copy old Hive/Supabase cloud-wins behavior.",
     "Adapt the pinned series picker51-55 and its create-and-assign fixture122-131 to the existing Anilife name dialog and typed group store. Creating from a title creates and exclusively assigns in one native transaction, clearing an old selected cover and retaining the old explicit empty group. Reuse the same membership validation as ordinary add; preserve title/progress and rollback the new group, old membership/cover and outbox on failure. Existing exclusive-selection/removal fixture behaviors are retained by the native picker/group tests. This is a partial behavioral/fixture adaptation, not copied Flutter styling or a new framework; standalone empty creation and rename remain unchanged.",
     "Adapt the pinned series screen's member-ordered Titles/Episodes browsing, lazy per-member unit requests and per-window result reuse to Anilife native library controls. Flatten unit rows into the existing lazy list; bound parallel source requests to two, retain four members/32 MiB of locator-free summaries and reload evicted results on demand. Fresh original-source detail/unit validation precedes exact selected-unit playback/reading; preserve account/configuration/age/lifecycle boundaries. Reserved or missing cover modes fall back to automatic member artwork, matching the actual predecessor picker; it has no custom-photo upload. This is a partial behavioral adaptation of series_screen.dart, not a whole-file UI port. Native tests add failure/cancellation/identity/cache-budget coverage; the source widget's existing grouping cases remain covered by group-store/control work.",
