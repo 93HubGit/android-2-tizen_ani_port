@@ -51,6 +51,28 @@ class SourceGroupStoreTest {
         assertFalse(details.toString(), details.any { it.contains("TEMP B-TREE") })
     }
 
+    @Test fun oversizedOrderEditsFailBeforeChangingAnyMembership() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val group = store.create(account, "Large")
+        val provenance = IdentityProvenance("x".repeat(128))
+        val aliases = List(32) { MediaAlias("anilist:manga", JsonPrimitive(it + 1), false, provenance) }
+        var first: MediaRef? = null
+        database.transaction("profile") {
+            repeat(1200) { index ->
+                val source = MediaSourceRef("x".repeat(512), "r".repeat(512), "p".repeat(512), index.toString().padEnd(512, 'i'), provenance)
+                val ref = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), aliases, sourceRef = source)
+                if (index == 0) first = ref
+                put(LocalEntity(LocalCollection.GROUP_MEMBER, buildJsonObject {
+                    put("parentId", group.id); put("ref", storageJson.encodeToJsonElement(ref)); put("position", index); put("addedAt", 1L)
+                }))
+            }
+        }
+        val revision = database.changes.value
+        try { store.moveMember(account, group.id, first!!, 2); fail("Unbounded order edit accepted") } catch (_: IllegalStateException) { }
+        assertEquals(revision, database.changes.value)
+        assertEquals(first, store.members(account, group.id, limit = 1).single())
+    }
+
     @Test fun createRenameOrderAndRemoveRoundTripWithoutLosingMemberships() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         val first = ref("first"); val second = ref("second"); val third = ref("third")
@@ -137,6 +159,10 @@ class SourceGroupStoreTest {
         val group = store.create(account, "Local")
         store.add(account, group.id, ref())
         assertEquals(listOf(ref()), store.members(account, group.id))
+        store.ungroup(account, ref())
+        assertTrue(store.groupsOf(account, ref()).isEmpty())
+        assertNotNull(store.get(account, group.id))
+        store.add(account, group.id, ref())
         for (name in listOf("", "local", "bad\u0000name")) {
             try { store.create(account, name); fail("Invalid or duplicate group accepted") } catch (_: IllegalArgumentException) { }
         }

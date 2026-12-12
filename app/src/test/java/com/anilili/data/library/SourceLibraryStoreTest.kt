@@ -269,4 +269,27 @@ class SourceLibraryStoreTest {
         val last = store.page(account, offset = first.nextOffset!!, limit = 1, query = "missing")
         assertTrue(last.entries.isEmpty()); assertNull(last.nextOffset)
     }
+
+    @Test fun groupedPagesKeepManualOrderGlobalSearchAndActualMemberIndices() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val first = item(id = "first", title = "First")
+        val hidden = item(adult = true, id = "hidden", title = "Hidden")
+        val last = item(MediaKind.MANGA, id = "last", title = "CAFÉ target")
+        for (title in listOf(first, hidden, last)) store.save(account, source, title, "CURRENT")
+        val groups = SourceGroupStore(database)
+        val group = groups.create(account, "Series")
+        for (title in listOf(first, hidden, last)) groups.add(account, group.id, title.ref)
+        val page = store.page(account, limit = 1, groupId = group.id)
+        assertEquals(first.ref, page.entries.single().ref); assertEquals(0, page.entries.single().groupIndex)
+        assertEquals(1, page.nextOffset)
+        val next = store.page(account, offset = page.nextOffset!!, limit = 1, groupId = group.id)
+        assertEquals(last.ref, next.entries.single().ref); assertEquals(2, next.entries.single().groupIndex)
+        val found = store.page(account, kind = MediaKind.MANGA, limit = 1, query = "café", groupId = group.id)
+        assertEquals(last.ref, found.entries.single().ref); assertEquals(2, found.entries.single().groupIndex)
+        groups.moveMember(account, group.id, last.ref, 0)
+        assertEquals(last.ref, store.page(account, limit = 1, groupId = group.id).entries.single().ref)
+        store.remove(account, last.ref)
+        assertEquals(last.ref, store.page(account, limit = 1, groupId = group.id).entries.single().ref)
+        assertFalse(store.get(account, last.ref)!!.saved)
+    }
 }

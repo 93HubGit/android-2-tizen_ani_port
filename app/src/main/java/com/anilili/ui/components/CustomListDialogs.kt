@@ -60,6 +60,9 @@ internal fun CustomListNameDialog(
     onSave: (String) -> String?,
     onDismiss: () -> Unit,
     initial: String = "",
+    description: String? = null,
+    saving: Boolean = false,
+    saveError: String? = null,
 ) {
     val device = LocalAppDeviceProfile.current
     var value by remember { mutableStateOf(initial) }
@@ -67,6 +70,7 @@ internal fun CustomListNameDialog(
     val fieldFocus = rememberTvFocusTarget()
     val phoneFocus = remember { FocusRequester() }
     fun save() {
+        if (saving) return
         val name = normalizedListName(value)
         if (name == null) {
             error = "Give the list a name."
@@ -78,21 +82,24 @@ internal fun CustomListNameDialog(
         MidnightModalTitle(
             kicker = "My lists",
             title = title,
-            body = customListHome(AccountService.active),
+            body = description ?: customListHome(AccountService.active),
         )
         val fieldModifier = Modifier.fillMaxWidth().padding(top = 14.dp)
         if (device.isTv) {
             TvNativeTextField(
                 value = value,
                 onValueChange = {
-                    value = it.take(MAX_CUSTOM_LIST_NAME)
-                    error = null
+                    if (!saving) {
+                        value = it.take(MAX_CUSTOM_LIST_NAME)
+                        error = null
+                    }
                 },
                 hint = "List name",
                 modifier = fieldModifier,
                 imeAction = EditorInfo.IME_ACTION_DONE,
                 onImeAction = ::save,
                 tvFocusTarget = fieldFocus,
+                focusable = !saving,
                 autoOpenKeyboard = true,
                 autoOpenToken = title,
             )
@@ -106,6 +113,7 @@ internal fun CustomListNameDialog(
                 modifier = fieldModifier.focusRequester(phoneFocus),
                 placeholder = { Text("List name") },
                 singleLine = true,
+                enabled = !saving,
                 shape = RoundedCornerShape(9.dp),
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
@@ -114,14 +122,14 @@ internal fun CustomListNameDialog(
                 keyboardActions = KeyboardActions(onDone = { save() }),
             )
         }
-        error?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) }
+        (error ?: saveError)?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MidnightQuietAction(text = "Cancel", onClick = onDismiss, modifier = Modifier.padding(end = 6.dp))
-            MidnightFilledAction(text = confirmText, onClick = ::save)
+            MidnightQuietAction(text = "Cancel", onClick = onDismiss, modifier = Modifier.padding(end = 6.dp), enabled = !saving)
+            MidnightFilledAction(text = confirmText, onClick = ::save, enabled = !saving)
         }
     }
     LaunchedEffect(Unit) {
