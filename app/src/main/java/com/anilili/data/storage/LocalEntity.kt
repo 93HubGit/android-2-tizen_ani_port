@@ -24,6 +24,7 @@ internal enum class LocalCollection(val table: String, val fields: Set<String>, 
     GROUP_MEMBER("group_memberships", setOf("parentId", "ref", "position", "addedAt", "updatedAt")),
     PORTABLE_SETTING("portable_settings", setOf("key", "value")),
     LOCAL_SETTING("local_settings", setOf("key", "value"), false),
+    ANIME_LOCAL("anime_local", LEGACY_LOCAL_FIELDS, false),
 }
 
 /** Portable collections exclude credentials; encrypted source bindings remain device-local. */
@@ -41,6 +42,7 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         LocalCollection.LIST, LocalCollection.GROUP -> value.getValue("id").jsonPrimitive.content.also(::validateLocalId)
         LocalCollection.READING_DOWNLOAD -> value.getValue("id").jsonPrimitive.let { require(it.isString && READING_DOWNLOAD_HASH.matches(it.content)); it.content }
         LocalCollection.PORTABLE_SETTING, LocalCollection.LOCAL_SETTING -> value.getValue("key").jsonPrimitive.content
+        LocalCollection.ANIME_LOCAL -> legacyLocalKey(value)
     }
 
     init {

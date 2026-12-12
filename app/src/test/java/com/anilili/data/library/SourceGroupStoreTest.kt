@@ -279,6 +279,7 @@ class SourceGroupStoreTest {
         }) }
         val db = database.writableDatabase
         db.execSQL("DROP TABLE group_memberships"); db.execSQL("DROP TABLE groups")
+        db.execSQL("DROP TABLE anime_local")
         for ((table, foreign) in listOf("groups" to "", "group_memberships" to ", FOREIGN KEY(profile_id,scope,parent_id) REFERENCES groups(profile_id,scope,entity_key) ON DELETE CASCADE")) {
             db.execSQL("CREATE TABLE $table (profile_id TEXT NOT NULL,scope TEXT NOT NULL,entity_key TEXT NOT NULL,kind TEXT,media_key TEXT,parent_id TEXT,payload TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(profile_id,scope,entity_key)$foreign)")
             db.execSQL("CREATE INDEX ${table}_media ON $table(profile_id,scope,kind,media_key)")
@@ -287,7 +288,7 @@ class SourceGroupStoreTest {
             arrayOf<Any?>("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), 1L))
         db.version = 7
         database.close(); database = MediaDatabase(context, "source-groups.db"); store = SourceGroupStore(database)
-        assertEquals(9, database.readableDatabase.version)
+        assertEquals(10, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") { assertEquals(before, outbox()); assertEquals(2, entities(LocalCollection.LIBRARY).size) }
