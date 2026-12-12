@@ -96,7 +96,7 @@ fun PhonePairingScreen(
                     service = service,
                     onServiceChange = { service = it },
                     manualAddress = manualAddress,
-                    onAddressChange = { manualAddress = it },
+                    onAddressChange = { manualAddress = it.take(MAX_MANUAL_PAIRING_ADDRESS_LENGTH) },
                 )
 
                 is PhonePairingState.Connecting -> Centered {
@@ -312,9 +312,12 @@ private fun Body(text: String) {
 internal fun manualAddressError(value: String): String? =
     if (value.isNotBlank() && parseManualAddress(value) == null) "Enter the TV address and port, for example 192.168.1.50:47001." else null
 
+private const val MAX_MANUAL_PAIRING_ADDRESS_LENGTH = 320
+
 /** `host:port`, as printed on the television. Rejects anything that is not both. */
 internal fun parseManualAddress(value: String): DiscoveredTv? {
     val trimmed = value.trim()
+    if (trimmed.length > MAX_MANUAL_PAIRING_ADDRESS_LENGTH) return null
     val separator = trimmed.lastIndexOf(':')
     if (separator <= 0 || separator == trimmed.length - 1) return null
     val host = trimmed.substring(0, separator).trim()

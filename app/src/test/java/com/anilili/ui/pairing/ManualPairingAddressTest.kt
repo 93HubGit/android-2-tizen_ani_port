@@ -19,6 +19,7 @@ class ManualPairingAddressTest {
         val expected = "Enter the TV address and port, for example 192.168.1.50:47001."
         assertEquals(expected, manualAddressError("private-input"))
         assertEquals(expected, manualAddressError("192.168.1.50:70000"))
+        assertEquals(expected, manualAddressError("x".repeat(321) + ":47001"))
     }
 
     @Test
@@ -45,5 +46,6 @@ class ManualPairingAddressTest {
         assertNull(parseManualAddress("192.168.1.50:not-a-port"))
         assertNull(parseManualAddress("192.168.1.50:0"))
         assertNull(parseManualAddress("192.168.1.50:70000"))
+        assertNull(parseManualAddress("x".repeat(321) + ":47001"))
     }
 }
