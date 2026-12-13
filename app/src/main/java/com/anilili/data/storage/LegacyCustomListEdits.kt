@@ -14,7 +14,7 @@ private fun MediaDatabase.Transaction.legacyList(state: LegacyLibraryState, name
     return editableListRows().single { listKey(it.value.getValue("name").jsonPrimitive.content) == listKey(name) }
 }
 
-private fun MediaDatabase.Transaction.writeListOps(previous: CustomListOps, next: CustomListOps) {
+internal fun MediaDatabase.Transaction.writeListOps(previous: CustomListOps, next: CustomListOps) {
     val rows = legacyCustomListOpRows(next)
     val keys = rows.map { it.key }.toSet()
     legacyCustomListOpRows(previous).filter { it.key !in keys }.forEach { remove(it.collection, it.key) }
