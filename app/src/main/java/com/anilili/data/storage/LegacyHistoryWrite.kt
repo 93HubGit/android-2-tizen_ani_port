@@ -71,14 +71,14 @@ private fun historyAnnotation(entry: HistoryEntry, updatedAt: Long) = legacyLoca
     put("position", 0); put("updatedAt", updatedAt)
 }
 
-private fun MediaDatabase.Transaction.orderLegacyHistory(rows: List<HistoryEntry>) {
+internal fun MediaDatabase.Transaction.orderLegacyHistory(rows: List<HistoryEntry>) {
     for ((position, row) in rows.withIndex()) {
         val metadata = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "history:${row.anilistId}"))
         put(LocalEntity(metadata.collection, JsonObject(metadata.value + ("position" to JsonPrimitive(position)))))
     }
 }
 
-private fun MediaDatabase.Transaction.writeLegacyHistoryRow(entry: HistoryEntry, previousHistory: HistoryEntry?,
+internal fun MediaDatabase.Transaction.writeLegacyHistoryRow(entry: HistoryEntry, previousHistory: HistoryEntry?,
     updatedAt: Long, preserveClocks: Boolean = false, restoring: Boolean = false) {
     val ref = legacyAndroidAnimeRef(entry.anilistId)
     val key = "${ref.kind}:${ref.mediaKey}"
@@ -94,7 +94,7 @@ private fun MediaDatabase.Transaction.writeLegacyHistoryRow(entry: HistoryEntry,
     put(LocalEntity(LocalCollection.LIBRARY, JsonObject(previous - "legacyWatchedBefore" + buildJsonObject {
         put("ref", previous["ref"] ?: storageJson.encodeToJsonElement(ref))
         put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-        put("currentUnitId", "legacy-episode:$ordinal"); put("updatedAt", if (restoring) maxOf(libraryTime, updatedAt) else updatedAt)
+        put("currentUnitId", "legacy-episode:$ordinal"); put("updatedAt", if (restoring || preserveClocks) maxOf(libraryTime, updatedAt) else updatedAt)
         if (keepInference) previous["legacyWatchedBefore"]?.let { put("legacyWatchedBefore", it) }
         else entry.inferredWatchedBefore?.let { put("legacyWatchedBefore", legacyOrdinal(it)) }
     })))
@@ -117,7 +117,8 @@ private fun MediaDatabase.Transaction.writeLegacyHistoryRow(entry: HistoryEntry,
         if (restoring && old["updatedAt"]?.jsonPrimitive?.longOrNull?.let { it >= updatedAt } == true) continue
         put(LocalEntity(LocalCollection.PROGRESS, JsonObject(old + buildJsonObject {
             put("ref", old["ref"] ?: previous["ref"] ?: storageJson.encodeToJsonElement(ref))
-            put("unitId", unitId); put("displayOrdinal", unitOrdinal); put("completed", number in entry.watchedEpisodes); put("updatedAt", updatedAt)
+            put("unitId", unitId); put("displayOrdinal", unitOrdinal); put("completed", number in entry.watchedEpisodes)
+            put("updatedAt", if (preserveClocks) maxOf(old["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0, updatedAt) else updatedAt)
             resumes[unitOrdinal]?.second?.let { clock ->
                 put("positionMs", if (preserveClocks) old["positionMs"] ?: JsonPrimitive(clock.positionMs) else JsonPrimitive(clock.positionMs))
                 put("durationMs", if (preserveClocks) old["durationMs"] ?: JsonPrimitive(clock.durationMs) else JsonPrimitive(clock.durationMs))
