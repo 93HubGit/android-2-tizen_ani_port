@@ -470,7 +470,7 @@ class SourceLibraryStoreTest {
         database.writableDatabase.execSQL("DROP TABLE anime_local")
         database.writableDatabase.version = 6
         database.close(); database = MediaDatabase(context, "source-library.db"); store = SourceLibraryStore(context, database)
-        assertEquals(10, database.readableDatabase.version)
+        assertEquals(11, database.readableDatabase.version)
         assertEquals(1234L, VideoProgressStore(database).get(account, ref, "unit")!!.positionMs)
         database.transaction("profile") {
             assertEquals(row, entity(LocalCollection.LIBRARY, row.key))

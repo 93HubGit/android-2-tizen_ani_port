@@ -148,7 +148,7 @@ class LegacyLibraryStateTest {
             version = 9
         }
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
-        assertEquals(10, database.readableDatabase.version)
+        assertEquals(11, database.readableDatabase.version)
     }
 
     @Test fun schemaNineCompletionRequiresVerifiedRichUpgradeAndPreservesOriginalDigest() = runBlocking<Unit> {
