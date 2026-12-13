@@ -632,36 +632,20 @@ object LibraryStore {
      * ([isFinishedSeriesLeftover]): nothing is left to continue, and no rewatch looks like that.
      */
     private fun seedHistoryFromRemote(entries: List<MediaListEntry>, movedOffWatching: Set<Int> = emptySet()) {
-        val preferDub = SettingsStore.preferDub.value
-        val completedLength = entries
-            .filter { it.status == "COMPLETED" }
-            .mapNotNull { entry -> entry.media?.let { it.id to it.episodes } }
-            .toMap()
-        val (finishedElsewhere, stored) = _history.value
-            .filterNot { it.fromRemote }
-            .partition { row ->
-                row.anilistId in movedOffWatching ||
-                    (row.anilistId in completedLength &&
-                        isFinishedSeriesLeftover(row, "COMPLETED", completedLength[row.anilistId]))
-            }
-        if (finishedElsewhere.isNotEmpty()) {
+        val result = reconcileRemoteHistory(_history.value, dismissedRemoteHistory.values, entries, SettingsStore.preferDub.value, movedOffWatching)
+        if (result.finishedElsewhere.isNotEmpty()) {
             DiagnosticsLog.event(
                 "Continue Watching finished or moved off Watching on the account " +
-                    "ids=${finishedElsewhere.joinToString(",") { it.anilistId.toString() }}",
+                    "ids=${result.finishedElsewhere.joinToString(",")}",
             )
             // Not dismissed: a dismissal is for a row the viewer removed, and stamping one here
             // would keep a rewatch begun on the account from ever coming back.
-            finishedElsewhere.forEach { row -> scope.launch { WatchNextManager.remove(appContext, row.anilistId) } }
+            result.finishedElsewhere.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
         }
-        val watching = entries
-            .filter { it.status == "CURRENT" || it.status == "REPEATING" }
-            .mapNotNull { entry -> entry.media?.let { it.id to entry } }
-            .toMap()
-        remoteProgress = watching.mapValues { (_, entry) -> entry.progress }
+        remoteProgress = result.remoteProgress
         // A row the viewer removed here stays removed until another device moves the account past
         // the point it was removed at; then the dismissal is stale and the row comes back.
-        val retained = retainedDismissals(dismissedRemoteHistory.values, remoteProgress)
-            .associateBy(DismissedRemoteRow::anilistId)
+        val retained = result.dismissals.associateBy(DismissedRemoteRow::anilistId)
         if (retained != dismissedRemoteHistory) {
             val lapsed = dismissedRemoteHistory.keys - retained.keys
             if (lapsed.isNotEmpty()) {
@@ -672,51 +656,11 @@ object LibraryStore {
         }
         // A row this device wrote still has to hear about episodes finished on another one. Only
         // its episode count moves; the provider, category and title it chose here are its own.
-        val local = stored.map { row ->
-            val remote = watching[row.anilistId] ?: return@map row
-            historyAfterRemoteProgress(
-                local = row,
-                remoteProgress = remote.progress,
-                remoteUpdatedAt = remote.updatedAt * 1_000L,
-                totalEpisodes = remote.media?.episodes,
-                airedEpisodes = remote.media?.airedEpisodes,
-            )?.also {
-                DiagnosticsLog.event(
-                    "Continue Watching reconciled id=${row.anilistId} from=${row.episodeLabel} " +
-                        "to=${it.episodeLabel} remoteProgress=${remote.progress}",
-                )
-            } ?: row
+        result.reconciled.forEach { (row, updated) ->
+            DiagnosticsLog.event("Continue Watching reconciled id=${row.anilistId} from=${row.episodeLabel} " +
+                "to=${updated.episodeLabel} remoteProgress=${remoteProgress[row.anilistId]}")
         }
-        val localIds = local.mapTo(mutableSetOf()) { it.anilistId }
-        val seeded = entries.mapNotNull { entry ->
-            if (entry.status != "CURRENT" && entry.status != "REPEATING") return@mapNotNull null
-            val media = entry.media ?: return@mapNotNull null
-            if (media.id in dismissedRemoteHistory) return@mapNotNull null
-            if (media.id in localIds) return@mapNotNull null
-            // Caught up on an airing series, the row rests on the latest aired episode. It used to
-            // be skipped until the next one aired, so a show followed week by week somewhere else
-            // was missing from Continue Watching for most of its run.
-            val episode = remoteRowEpisode(entry.progress, media.episodes, media.airedEpisodes)
-                ?: return@mapNotNull null
-            HistoryEntry(
-                anilistId = media.id,
-                title = media.title.preferred,
-                cover = media.coverImage.best,
-                episodeNumber = episode.toDouble(),
-                provider = AUTO_PROVIDER,
-                category = if (preferDub) "dub" else "sub",
-                // Continue Watching is ordered by updatedAt, so a seeded row left at 0 sank below
-                // every locally played title and, past MAX_HISTORY, fell off the list entirely —
-                // a fresh install signed into an existing account looked like it had synced
-                // nothing. The list service's own timestamp is exactly the "last watched" this
-                // ordering wants; it is in seconds.
-                updatedAt = entry.updatedAt * 1_000L,
-                fromRemote = true,
-                // AniList and MAL only store a count, not which episodes were played, so the
-                // count is the best statement available: everything up to it counts as watched.
-            ).withWatchedThrough(entry.progress)
-        }
-        val updated = mergedHistory(local, seeded, MAX_HISTORY)
+        val updated = result.history
         if (updated == _history.value) return
         _history.value = updated
         // No WatchNextManager publish for seeded rows: the launcher's Continue Watching channel
