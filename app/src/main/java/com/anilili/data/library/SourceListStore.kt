@@ -17,6 +17,19 @@ internal fun sourceListKindsFor(kind: MediaKind?): Set<MediaKind>? = when (kind)
     MediaKind.NOVEL -> setOf(MediaKind.NOVEL)
 }
 
+internal fun MediaDatabase.Transaction.editableListRows(parent: String? = null): List<LocalEntity> {
+    val result = mutableListOf<LocalEntity>(); var bytes = 0L
+    // shortcut: manual order edits load at most20,000 rows/8 MiB; larger collections need sparse ranks.
+    while (true) {
+        val page = orderedLists(parent, minOf(1000, 20_001 - result.size), result.size)
+        check(result.size + page.size <= 20_000) { "This list is too large to edit" }
+        bytes += page.sumOf { it.value.toString().toByteArray(Charsets.UTF_8).size.toLong() }
+        check(bytes <= 8L * 1024 * 1024) { "This list is too large to edit" }
+        result += page
+        if (page.isEmpty()) return result
+    }
+}
+
 /** Typed local categories stay independent of tracker lists and title/progress ownership. */
 internal class SourceListStore(private val database: MediaDatabase) {
     private fun list(row: LocalEntity, kinds: Set<MediaKind>? = null) = SourceList(row.key, row.value.getValue("name").jsonPrimitive.content,
@@ -42,16 +55,7 @@ internal class SourceListStore(private val database: MediaDatabase) {
         return checkNotNull(entity(LocalCollection.LIST, id)) { "This list is no longer available" }
     }
     private fun MediaDatabase.Transaction.allRows(parent: String? = null): List<LocalEntity> {
-        val result = mutableListOf<LocalEntity>(); var bytes = 0L
-        // shortcut: manual order edits load at most20,000 rows/8 MiB; larger collections need sparse ranks.
-        while (true) {
-            val page = orderedLists(parent, minOf(1000, 20_001 - result.size), result.size)
-            check(result.size + page.size <= 20_000) { "This list is too large to edit" }
-            bytes += page.sumOf { it.value.toString().toByteArray(Charsets.UTF_8).size.toLong() }
-            check(bytes <= 8L * 1024 * 1024) { "This list is too large to edit" }
-            result += page
-            if (page.isEmpty()) return result
-        }
+        return editableListRows(parent)
     }
     private fun MediaDatabase.Transaction.update(row: LocalEntity, patch: JsonObject) {
         val next = JsonObject(row.value + patch)

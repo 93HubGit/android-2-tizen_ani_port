@@ -23,6 +23,17 @@ internal fun legacyAncillaryRows(snapshot: LegacyMediaSnapshot): List<LocalEntit
         }
     }
     val ops = snapshot.sections["custom_list_ops"]?.let { legacyJson.decodeFromString<CustomListOps>(it) } ?: CustomListOps()
+    addAll(legacyCustomListOpRows(ops))
+    snapshot.sections["watch_activity_days"]?.let { raw ->
+        for ((key, count) in legacyJson.parseToJsonElement(raw).jsonObject) {
+            val day = requireNotNull(key.toLongOrNull())
+            add(legacyLocalRow("activity") { put("day", day); put("count", count) })
+        }
+    }
+    require(map { it.key }.distinct().size == size) { "Duplicate local anime records" }
+}
+
+internal fun legacyCustomListOpRows(ops: CustomListOps): List<LocalEntity> = buildList {
     for ((role, names) in listOf("list-create" to ops.creates, "list-delete" to ops.deletes)) {
         names.forEachIndexed { index, name -> add(legacyLocalRow(role) { put("name", name); put("position", index) }) }
     }
@@ -30,12 +41,6 @@ internal fun legacyAncillaryRows(snapshot: LegacyMediaSnapshot): List<LocalEntit
         var position = 0
         for ((name, ids) in lists) for (id in ids) {
             add(legacyLocalRow(role, id) { put("name", name); put("position", position++) })
-        }
-    }
-    snapshot.sections["watch_activity_days"]?.let { raw ->
-        for ((key, count) in legacyJson.parseToJsonElement(raw).jsonObject) {
-            val day = requireNotNull(key.toLongOrNull())
-            add(legacyLocalRow("activity") { put("day", day); put("count", count) })
         }
     }
     require(map { it.key }.distinct().size == size) { "Duplicate local anime records" }
