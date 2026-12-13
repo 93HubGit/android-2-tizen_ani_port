@@ -186,6 +186,7 @@ object LibraryStore {
      * A [seriesCompleted] episode also marks the title watched when nobody is signed in, which is
      * what the account's progress sync does for a viewer who is ([LocalWatchedStore.markFinished]).
      * [totalEpisodes] is the series' length, recorded so the account gets the full count later.
+     * Returns whether this change is a new or final completion eligible for tracker delivery.
      */
     fun markEpisodeWatched(
         anilistId: Int,
@@ -194,10 +195,10 @@ object LibraryStore {
         nextEpisodeTitle: String?,
         seriesCompleted: Boolean,
         totalEpisodes: Int? = null,
-    ) {
-        if (com.anilili.data.privacy.IncognitoMode.on) return
-        val existing = historyFor(anilistId) ?: return
-        if (existing.episodeNumber != watchedEpisode) return
+    ): Boolean {
+        if (com.anilili.data.privacy.IncognitoMode.on) return false
+        val existing = historyFor(anilistId) ?: return false
+        if (existing.episodeNumber != watchedEpisode) return false
         if (seriesCompleted) LocalWatchedStore.markFinished(anilistId, existing.title, existing.cover, totalEpisodes)
         val updated = historyAfterEpisodeWatched(
             existing = existing,
@@ -206,7 +207,7 @@ object LibraryStore {
             nextEpisodeTitle = nextEpisodeTitle,
             seriesCompleted = seriesCompleted,
         )
-        if (updated == existing) return
+        if (updated == existing) return false
         // A caught-up row can advance when a next episode becomes available even though this one
         // was already watched. The activity log also checks the old watched set before counting.
         WatchActivityStore.recordEpisode(existing, watchedEpisode)
@@ -223,6 +224,7 @@ object LibraryStore {
             )
             upsertHistory(updated)
         }
+        return seriesCompleted || !existing.isEpisodeWatched(watchedEpisode)
     }
 
     /**

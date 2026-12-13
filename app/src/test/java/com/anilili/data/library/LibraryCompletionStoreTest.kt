@@ -29,7 +29,7 @@ class LibraryCompletionStoreTest {
             .putString("watch_activity_days", "{\"20784\":2}").putString("dismissed_remote_history", "[]").commit())
         LibraryStore.init(context)
         val before = prefs.all.toMap()
-        LibraryStore.markEpisodeWatched(42, 2.0, null, null, seriesCompleted = true, totalEpisodes = 2)
+        assertFalse(LibraryStore.markEpisodeWatched(42, 2.0, null, null, seriesCompleted = true, totalEpisodes = 2))
         assertEquals(before, prefs.all)
         assertEquals(listOf(current), LibraryStore.history.value)
         assertEquals(listOf(saved), LibraryStore.watchlist.value)

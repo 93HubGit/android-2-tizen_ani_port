@@ -130,7 +130,7 @@ internal object ExternalPlaybackReturns {
         }
         if (!outcome.watched) return
         val total = session.totalEpisodes
-        LibraryStore.markEpisodeWatched(
+        val eligible = LibraryStore.markEpisodeWatched(
             anilistId = session.anilistId,
             watchedEpisode = session.episodeNumber,
             nextEpisode = session.nextEpisode,
@@ -139,7 +139,7 @@ internal object ExternalPlaybackReturns {
             totalEpisodes = total,
         )
         val episode = session.episodeNumber.toInt()
-        if (episode >= 1 && session.episodeNumber % 1.0 == 0.0 && LibraryStore.canSyncProgress(session.anilistId)) {
+        if (eligible && episode >= 1 && session.episodeNumber % 1.0 == 0.0 && LibraryStore.canSyncProgress(session.anilistId)) {
             LibraryStore.enqueueProgressSync(session.anilistId, episode, total, automatic = true)
         }
     }
