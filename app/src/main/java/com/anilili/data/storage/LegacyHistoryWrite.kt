@@ -7,7 +7,7 @@ import kotlinx.serialization.json.*
 
 /** Explicit replacement for playback start/manual edits; ticks use checkpointLegacyEpisode. */
 internal fun MediaDatabase.Transaction.upsertLegacyHistory(
-    account: AccountScope, entry: HistoryEntry, automatic: Boolean, privateSession: Boolean,
+    account: AccountScope, entry: HistoryEntry, automatic: Boolean, privateSession: Boolean, preserveClocks: Boolean = false,
 ): Boolean {
     requireLocalMutation(); requireAccountScope(account)
     if (automatic && (privateSession || IncognitoMode.on)) return false
@@ -43,7 +43,10 @@ internal fun MediaDatabase.Transaction.upsertLegacyHistory(
         put(LocalEntity(LocalCollection.PROGRESS, JsonObject(old + buildJsonObject {
             put("ref", old["ref"] ?: previous["ref"] ?: storageJson.encodeToJsonElement(ref))
             put("unitId", unitId); put("displayOrdinal", unitOrdinal); put("completed", number in entry.watchedEpisodes); put("updatedAt", now)
-            resumes[unitOrdinal]?.second?.let { clock -> put("positionMs", clock.positionMs); put("durationMs", clock.durationMs) }
+            resumes[unitOrdinal]?.second?.let { clock ->
+                put("positionMs", if (preserveClocks) old["positionMs"] ?: JsonPrimitive(clock.positionMs) else JsonPrimitive(clock.positionMs))
+                put("durationMs", if (preserveClocks) old["durationMs"] ?: JsonPrimitive(clock.durationMs) else JsonPrimitive(clock.durationMs))
+            }
         })))
         put(legacyLocalRow("unit", entry.anilistId) {
             put("unitId", unitId); put("watched", number in entry.watchedEpisodes); put("unwatched", number in entry.unwatchedEpisodes)
