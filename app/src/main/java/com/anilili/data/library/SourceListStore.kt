@@ -1,5 +1,6 @@
 package com.anilili.data.library
 
+import com.anilili.data.auth.AccountService
 import com.anilili.data.model.MediaRef
 import com.anilili.data.model.MediaKind
 import com.anilili.data.storage.*
@@ -61,6 +62,10 @@ internal class SourceListStore(private val database: MediaDatabase) {
         val next = JsonObject(row.value + patch)
         if (next != row.value) put(LocalEntity(row.collection, JsonObject(next + ("updatedAt" to JsonPrimitive(System.currentTimeMillis())))))
     }
+    private fun MediaDatabase.Transaction.linkedLegacyList(row: LocalEntity): CustomList? {
+        if (!migrationComplete(LEGACY_RICH_MIGRATION) || !hasLegacyListAlias(row.key)) return null
+        return legacyLibraryState().customLists.single { listKey(it.name) == listKey(list(row).name) }
+    }
     suspend fun page(account: AccountScope, offset: Int = 0, limit: Int = 100): List<SourceList> = database.transaction(account.profileId) {
         requireAccountScope(account); orderedLists(limit = limit, offset = offset).map { readList(it) }
     }
@@ -95,18 +100,35 @@ internal class SourceListStore(private val database: MediaDatabase) {
         requireAccountScope(account)
         val row = requireList(id); val name = name(rawName)
         require(allRows().none { it.key != id && listKey(list(it).name) == listKey(name) }) { "A list already has this name" }
-        update(row, buildJsonObject { put("name", name) })
+        val linked = linkedLegacyList(row)
+        if (linked != null) check(renameLegacyList(account, linked.name, name) != null) { "This list could not be renamed" }
+        else update(row, buildJsonObject { put("name", name) })
+        Unit
     }
     suspend fun delete(account: AccountScope, id: String) = database.transaction(account.profileId) {
-        requireAccountScope(account); validateLocalId(id); remove(LocalCollection.LIST, id)
+        requireAccountScope(account); validateLocalId(id)
+        val row = entity(LocalCollection.LIST, id) ?: return@transaction false
+        val linked = linkedLegacyList(row)
+        if (linked != null) deleteLegacyList(account, linked.name) else remove(LocalCollection.LIST, id)
     }
-    suspend fun setMember(account: AccountScope, id: String, ref: MediaRef, member: Boolean) = database.transaction(account.profileId) {
-        requireAccountScope(account); setMembership(id, ref, member)
+    suspend fun setMember(account: AccountScope, id: String, ref: MediaRef, member: Boolean,
+        keepEmptyMalList: Boolean = AccountService.active == AccountService.MAL) = database.transaction(account.profileId) {
+        requireAccountScope(account); setMembership(id, ref, member, keepEmptyMalList)
     }
-    private fun MediaDatabase.Transaction.setMembership(id: String, ref: MediaRef, member: Boolean) {
-        requireList(id)
+    private fun MediaDatabase.Transaction.setMembership(id: String, ref: MediaRef, member: Boolean, keepEmptyMalList: Boolean = false) {
+        val parent = requireList(id)
         val key = "$id:${ref.kind}:${ref.mediaKey}"
         val previous = entity(LocalCollection.LIST_MEMBER, key)
+        val animeId = ref.anilistAnimeIdOrNull()
+        val linked = if (animeId != null) linkedLegacyList(parent) else null
+        if (linked != null) {
+            if ((previous != null) == member) return
+            val metadata = checkNotNull(entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")) { "Save or open this title before adding it to a list" }
+            val entry = linked.entries.firstOrNull { it.anilistId == animeId } ?: WatchlistEntry(requireNotNull(animeId),
+                metadata.value.getValue("title").jsonPrimitive.content, metadata.value["poster"]?.jsonPrimitive?.contentOrNull, metadata.ref?.format)
+            setLegacyListMember(accountScope(), linked.name, entry, member, keepEmptyMalList)
+            return
+        }
         if (!member) remove(LocalCollection.LIST_MEMBER, key)
         else if (previous == null) {
             checkNotNull(entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")) { "Save or open this title before adding it to a list" }
