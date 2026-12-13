@@ -51,17 +51,17 @@ class LegacyListProjectionTest {
         database.transaction("profile") {
             val projected = legacyLibraryState().customLists.single()
             assertEquals("Renamed", projected.name); assertEquals(20L, projected.createdAt)
-            assertEquals(listOf(-42, 99, -88), projected.entries.map { it.anilistId })
-            assertEquals(cards.last(), projected.entries.first())
-            assertEquals(listOf("Added 0", "Added 1"), projected.entries.drop(1).map { it.title })
+            assertEquals(listOf(99, -42, -88), projected.entries.map { it.anilistId })
+            assertEquals(cards.last(), projected.entries[1])
+            assertEquals(listOf("Added 0", "Added 1"), listOf(projected.entries.first().title, projected.entries.last().title))
             assertEquals(listOf(history), legacyLibraryState().history)
-            assertNotNull(entity(LocalCollection.ANIME_LOCAL, "member:$id:42")) // Stale annotation is not membership.
+            assertNull(entity(LocalCollection.ANIME_LOCAL, "member:$id:42")) // Both editor paths now remove the annotation.
         }
         assertEquals(revision, database.changes.value)
         assertEquals(5L, lists.count(account, id))
         assertTrue(lists.members(account, id).containsAll(listOf(manga, foreign)))
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
-        database.transaction("profile") { assertEquals(listOf(-42, 99, -88), legacyLibraryState().customLists.single().entries.map { it.anilistId }) }
+        database.transaction("profile") { assertEquals(listOf(99, -42, -88), legacyLibraryState().customLists.single().entries.map { it.anilistId }) }
         SourceListStore(database).delete(account, id)
         database.transaction("profile") {
             assertTrue(legacyLibraryState().customLists.isEmpty()); assertEquals(listOf(history), legacyLibraryState().history)

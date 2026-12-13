@@ -305,6 +305,13 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
         }
 
+        fun hasLegacyListAlias(parent: String): Boolean {
+            validateLocalId(parent)
+            return db.query("anime_local", arrayOf("entity_key"),
+                "profile_id=? AND scope=? AND parent_id=? AND entity_key LIKE 'list-alias:%'",
+                arrayOf(profile, scope, parent), null, null, null, "1").use { it.moveToFirst() }
+        }
+
         fun animeResumeRows(ref: MediaRef, offset: Int = 0, limit: Int = 1000): List<LocalEntity> {
             require(ref.kind == MediaKind.ANIME && offset >= 0 && limit in 1..1000)
             return db.query("anime_local", arrayOf("payload"),
