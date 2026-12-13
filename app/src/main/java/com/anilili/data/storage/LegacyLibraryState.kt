@@ -1,6 +1,7 @@
 package com.anilili.data.storage
 
 import com.anilili.data.library.*
+import com.anilili.data.model.legacyAndroidAnimeRef
 import kotlinx.serialization.json.*
 
 /** Facade view reconstructed from typed records, never from immutable recovery sections. */
@@ -43,7 +44,36 @@ internal fun MediaDatabase.Transaction.legacyLibraryState(): LegacyLibraryState 
         row.optional("format"), row["averageScore"]?.jsonPrimitive?.intOrNull, addedAt)
     fun operations(role: String) = rows(role).groupBy { it.text("name") }.mapValues { (_, members) -> members.map { it.id() } }
     val units = rows("unit").groupBy { it.id() }
-    val members = rows("member").groupBy { it.text("parentId") }
+    val members = rows("member").associateBy { "${it.text("parentId")}:${it.mediaKey()}" }
+    fun listMembers(id: String): List<WatchlistEntry> = buildList {
+        var offset = 0
+        while (true) {
+            val page = orderedLists(id, limit = 1000, offset = offset)
+            for (member in page) {
+                val addedAt = member.value.getValue("addedAt").jsonPrimitive.long
+                val annotation = members[member.key]
+                if (annotation != null) add(card(annotation, addedAt))
+                else {
+                    val ref = requireNotNull(member.ref)
+                    val source = ref.sourceRef
+                    val candidate = ref.anilistAnimeIdOrNull() ?: if (source?.engine == "anilife" && source.repositoryId == "builtin-v1") {
+                        when (source.providerId) {
+                            "onepace" -> (-1_000_000_000).takeIf { source.stableItemId == "onepace" }
+                            "hanime" -> source.stableItemId.toLongOrNull()?.takeIf { it in 1..2_147_483_648L }?.let { (-it).toInt() }
+                            else -> null
+                        }
+                    } else null
+                    // The Int facade cannot represent other kinds/origins; their canonical rows remain untouched.
+                    if (candidate == null || legacyAndroidAnimeRef(candidate).target != ref.target) continue
+                    val metadata = stored(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")
+                    add(WatchlistEntry(candidate, metadata.getValue("title").jsonPrimitive.content,
+                        metadata["poster"]?.jsonPrimitive?.contentOrNull, ref.format, addedAt = addedAt))
+                }
+            }
+            if (page.size < 1000) break
+            offset += page.size
+        }
+    }
     val aliases = rows("list-alias").distinctBy { it.text("parentId") }
     return LegacyLibraryState(
         watchlist = rows("saved").map { card(it, it.library().getValue("savedAt").jsonPrimitive.long) },
@@ -74,12 +104,7 @@ internal fun MediaDatabase.Transaction.legacyLibraryState(): LegacyLibraryState 
         }.map { alias ->
             val id = alias.text("parentId")
             val list = stored(LocalCollection.LIST, id)
-            CustomList(list.getValue("name").jsonPrimitive.content, members[id].orEmpty().sortedBy { row ->
-                stored(LocalCollection.LIST_MEMBER, "$id:${row.mediaKey()}").getValue("position").jsonPrimitive.long
-            }.map { row ->
-                val member = stored(LocalCollection.LIST_MEMBER, "$id:${row.mediaKey()}")
-                card(row, member.getValue("addedAt").jsonPrimitive.long)
-            }, list.getValue("createdAt").jsonPrimitive.long)
+            CustomList(list.getValue("name").jsonPrimitive.content, listMembers(id), list.getValue("createdAt").jsonPrimitive.long)
         },
         customListOps = CustomListOps(rows("list-create").map { it.text("name") }, rows("list-delete").map { it.text("name") },
             operations("list-add"), operations("list-remove")),
