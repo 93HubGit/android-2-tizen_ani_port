@@ -185,7 +185,7 @@ class ReadingDownloadStoreTest {
         assertEquals(account, database.accountScope("profile"))
         assertEquals(5, ReadingProgressStore(database).get("profile", ref(), "chapter")!!.position)
         store.putMany(account, listOf(record()))
-        assertEquals(1L, store.count(account)); assertEquals(10, database.writableDatabase.version)
+        assertEquals(1L, store.count(account)); assertEquals(11, database.writableDatabase.version)
     }
 
     @Test fun cleanupAttemptsAreAccountScopedAndNeverOverwriteDeletedOrReplacedRecords() = runBlocking<Unit> {
@@ -238,7 +238,7 @@ class ReadingDownloadStoreTest {
         database.readableDatabase.rawQuery("EXPLAIN QUERY PLAN SELECT payload FROM reading_downloads WHERE profile_id=? AND scope=? AND download_status='done' AND cleanup_pending=1 ORDER BY cleanup_attempted_at, created_at, entity_key LIMIT 100", arrayOf("profile", account.binding!!.scope)).use {
             assertTrue(it.moveToFirst()); assertTrue(it.getString(3).contains("reading_downloads_cleanup"))
         }
-        assertEquals(10, database.readableDatabase.version)
+        assertEquals(11, database.readableDatabase.version)
     }
 
     @Test fun malformedModesCountersPathsCredentialsAndRemoteWritesAreRejected() = runBlocking<Unit> {

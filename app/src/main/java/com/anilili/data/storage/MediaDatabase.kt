@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import com.anilili.data.model.MediaKind
+import com.anilili.data.model.MediaRef
 import com.anilili.data.model.MediaTarget
 import com.anilili.data.model.ReadingDownloadStatus
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import java.util.UUID
 
 internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
@@ -55,7 +57,7 @@ internal class LibraryMembershipRow(val key: String, val parentId: String, val t
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 10,
+    context, name, null, 11,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -84,7 +86,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..9 && newVersion == 10) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..10 && newVersion == 11) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
@@ -122,7 +124,19 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             createCollectionOrderIndex(db, collection)
         }
-        createCollection(db, LocalCollection.ANIME_LOCAL)
+        if (oldVersion < 10) createCollection(db, LocalCollection.ANIME_LOCAL)
+        else {
+            db.execSQL("ALTER TABLE anime_local ADD COLUMN resume_ordinal REAL")
+            db.query("anime_local", arrayOf("profile_id", "scope", "entity_key", "payload"), null, null, null, null, null).use { rows ->
+                while (rows.moveToNext()) {
+                    val row = LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(3)).jsonObject)
+                    check(row.key == rows.getString(2)) { "Local anime identity differs" }
+                    db.update("anime_local", ContentValues().apply { put("resume_ordinal", resumeOrdinal(row)) },
+                        "profile_id=? AND scope=? AND entity_key=?", arrayOf(rows.getString(0), rows.getString(1), rows.getString(2)))
+                }
+            }
+            createAnimeResumeIndex(db)
+        }
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
@@ -134,9 +148,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         val foreign = parent?.let { ", FOREIGN KEY(profile_id, scope, parent_id) REFERENCES $it(profile_id, scope, entity_key) ON DELETE CASCADE" }.orEmpty()
         val readingDownload = if (collection == LocalCollection.READING_DOWNLOAD) ", created_at INTEGER NOT NULL, download_status TEXT NOT NULL, is_adult INTEGER, cleanup_pending INTEGER NOT NULL DEFAULT 1, cleanup_attempted_at INTEGER NOT NULL DEFAULT 0" else ""
         val groupOrder = if (collection in ORDERED_COLLECTIONS) ", sort_position INTEGER NOT NULL DEFAULT 0" else ""
-        db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL$readingDownload$groupOrder, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
+        val resume = if (collection == LocalCollection.ANIME_LOCAL) ", resume_ordinal REAL" else ""
+        db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL$readingDownload$groupOrder$resume, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
         db.execSQL("CREATE INDEX ${collection.table}_media ON ${collection.table}(profile_id, scope, kind, media_key)")
         if (groupOrder.isNotEmpty()) createCollectionOrderIndex(db, collection)
+        if (collection == LocalCollection.ANIME_LOCAL) createAnimeResumeIndex(db)
         if (collection == LocalCollection.READING_DOWNLOAD) {
             db.execSQL("CREATE INDEX reading_downloads_date ON reading_downloads(profile_id, scope, created_at DESC, entity_key)")
             db.execSQL("CREATE INDEX reading_downloads_status ON reading_downloads(profile_id, scope, download_status, kind)")
@@ -148,6 +164,12 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         val parent = if (collection in setOf(LocalCollection.GROUP_MEMBER, LocalCollection.LIST_MEMBER)) "parent_id, " else ""
         val legacyOrder = if (collection == LocalCollection.LIST) ", updated_at DESC" else ""
         db.execSQL("CREATE INDEX IF NOT EXISTS ${collection.table}_order ON ${collection.table}(profile_id, scope, ${parent}sort_position$legacyOrder, entity_key)")
+    }
+
+    private fun resumeOrdinal(row: LocalEntity): Double? = row.value["resumeKey"]?.jsonPrimitive?.contentOrNull?.toDouble()
+
+    private fun createAnimeResumeIndex(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX anime_local_resume ON anime_local(profile_id, scope, kind, media_key, resume_ordinal DESC, entity_key)")
     }
 
     private fun createCleanupIndex(db: SQLiteDatabase) {
@@ -270,6 +292,15 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             require(limit in 1..1000 && (after == null || after.length in 1..512))
             return db.query("anime_local", arrayOf("payload"), "profile_id=? AND scope=?" + (if (after == null) "" else " AND entity_key>?"),
                 listOfNotNull(profile, scope, after).toTypedArray(), null, null, "entity_key", limit.toString()).use { rows ->
+                buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+            }
+        }
+
+        fun animeResumeRows(ref: MediaRef, offset: Int = 0, limit: Int = 1000): List<LocalEntity> {
+            require(ref.kind == MediaKind.ANIME && offset >= 0 && limit in 1..1000)
+            return db.query("anime_local", arrayOf("payload"),
+                "profile_id=? AND scope=? AND kind=? AND media_key=? AND resume_ordinal IS NOT NULL",
+                arrayOf(profile, scope, ref.kind.name, ref.mediaKey), null, null, "resume_ordinal DESC, entity_key", "$offset,$limit").use { rows ->
                 buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
             }
         }
@@ -419,6 +450,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 put("kind", entity.ref?.kind?.name); put("media_key", entity.ref?.mediaKey); put("parent_id", entity.parentId)
                 put("payload", entity.value.toString()); put("updated_at", System.currentTimeMillis())
                 if (entity.collection in ORDERED_COLLECTIONS) put("sort_position", entity.value["position"]?.jsonPrimitive?.longOrNull ?: 0)
+                if (entity.collection == LocalCollection.ANIME_LOCAL) put("resume_ordinal", resumeOrdinal(entity))
                 if (entity.collection == LocalCollection.READING_DOWNLOAD) {
                     put("created_at", entity.value.getValue("createdAt").jsonPrimitive.long)
                     put("download_status", entity.value.getValue("status").jsonPrimitive.content)

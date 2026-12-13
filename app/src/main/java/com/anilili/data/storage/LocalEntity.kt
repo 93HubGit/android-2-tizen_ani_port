@@ -142,7 +142,7 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
 internal val storageJson = Json { encodeDefaults = true }
 internal const val MAX_ENTITY_BYTES = 262144
 internal const val MAX_OPERATION_BYTES = 10240
-private const val MAX_JSON_INTEGER = 9_007_199_254_740_991L
+internal const val MAX_JSON_INTEGER = 9_007_199_254_740_991L
 private val LOCAL_ID = Regex("[A-Za-z0-9._-]{1,128}")
 internal fun validateLocalId(id: String) { require(LOCAL_ID.matches(id)) }
 internal fun listKindsSettingKey(profile: String, scope: String, id: String): String {

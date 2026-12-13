@@ -254,7 +254,7 @@ class SourceListStoreTest {
             arrayOf<Any?>("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), if (row.key == other.key) 2L else 1L))
         db.version = 8
         database.close(); database = MediaDatabase(context, "source-lists.db"); store = SourceListStore(database)
-        assertEquals(10, database.readableDatabase.version)
+        assertEquals(11, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals(2L, store.count(account, parent.key)); assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") {
