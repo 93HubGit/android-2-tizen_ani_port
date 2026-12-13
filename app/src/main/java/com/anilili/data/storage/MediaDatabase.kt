@@ -247,6 +247,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
 
         fun accountScope() = AccountScope(profile, binding)
+        internal fun requireLocalMutation() { check(origin == MutationOrigin.LOCAL) { "This action requires a local transaction" } }
         fun requireAccountScope(expected: AccountScope) {
             if (accountScope() != expected) throw StaleAccountScopeException()
         }
