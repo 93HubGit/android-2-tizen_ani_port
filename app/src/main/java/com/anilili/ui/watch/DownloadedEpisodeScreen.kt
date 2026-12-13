@@ -438,7 +438,7 @@ fun DownloadedEpisodeScreen(
                                 if (locallyWatchedEpisodes.add(number)) {
                                     val nextMeta = currentNext?.metadata
                                     val total = currentSeriesLength
-                                    LibraryStore.markEpisodeWatched(
+                                    val eligible = LibraryStore.markEpisodeWatched(
                                         anilistId = meta.anilistId,
                                         watchedEpisode = number,
                                         nextEpisode = nextMeta?.episodeNumber?.trim()?.toDoubleOrNull(),
@@ -446,7 +446,7 @@ fun DownloadedEpisodeScreen(
                                         seriesCompleted = total != null && number.toInt() >= total,
                                         totalEpisodes = total,
                                     )
-                                    syncWatchedEpisode(meta.anilistId, number, total)
+                                    if (eligible) syncWatchedEpisode(meta.anilistId, number, total)
                                 }
                             }
                             val now = System.currentTimeMillis()

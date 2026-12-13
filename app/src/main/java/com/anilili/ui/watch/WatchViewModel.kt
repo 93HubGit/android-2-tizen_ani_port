@@ -412,6 +412,7 @@ class WatchViewModel : ViewModel() {
     private var totalEpisodes: Int? = null
     private var seriesStatus: String? = null
     private val locallyWatchedEpisodes = mutableSetOf<Int>()
+    private val eligibleRemoteProgressEpisodes = mutableSetOf<Int>()
     private val scheduledRemoteProgressEpisodes = mutableSetOf<Int>()
 
     /** Episodes already speculatively resolved, so a preheat runs at most once each. */
@@ -584,6 +585,7 @@ class WatchViewModel : ViewModel() {
         popularity = null
         description = null
         locallyWatchedEpisodes.clear()
+        eligibleRemoteProgressEpisodes.clear()
         scheduledRemoteProgressEpisodes.clear()
         failedSources.clear()
         stalledSources.clear()
@@ -2061,6 +2063,7 @@ class WatchViewModel : ViewModel() {
         if (!LibraryStore.canSyncProgress(anilistId)) return
         if (!shouldSyncAniListProgress(episodeNumber, positionMs, durationMs)) return
         val episode = episodeNumber.toInt()
+        if (episode !in eligibleRemoteProgressEpisodes) return
         if (!scheduledRemoteProgressEpisodes.add(episode)) return
         runCatching {
             LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes, automatic = true)
@@ -2103,7 +2106,7 @@ class WatchViewModel : ViewModel() {
         // Continue Watching offers what Next would open, so with filler skipped it skips it too.
         val next = data.nextIndex(SettingsStore.autoSkipFiller.value)?.let(data.episodes::getOrNull)
         val seriesCompleted = totalEpisodes?.takeIf { it > 0 }?.let { episode >= it } == true
-        LibraryStore.markEpisodeWatched(
+        val eligible = LibraryStore.markEpisodeWatched(
             anilistId = anilistId,
             watchedEpisode = watchedNumber,
             nextEpisode = next?.number,
@@ -2111,6 +2114,7 @@ class WatchViewModel : ViewModel() {
             seriesCompleted = seriesCompleted,
             totalEpisodes = totalEpisodes,
         )
+        if (eligible) eligibleRemoteProgressEpisodes.add(episode)
     }
 
     /**
