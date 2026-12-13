@@ -296,6 +296,15 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
         }
 
+        fun animeUnitRows(ref: MediaRef, after: String? = null): List<LocalEntity> {
+            require(ref.kind == MediaKind.ANIME && (after == null || after.length in 1..512))
+            return db.query("anime_local", arrayOf("payload"),
+                "profile_id=? AND scope=? AND kind=? AND media_key=? AND entity_key LIKE 'unit:%' AND entity_key>?",
+                arrayOf(profile, scope, ref.kind.name, ref.mediaKey, after.orEmpty()), null, null, "entity_key", "1000").use { rows ->
+                buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+            }
+        }
+
         fun animeResumeRows(ref: MediaRef, offset: Int = 0, limit: Int = 1000): List<LocalEntity> {
             require(ref.kind == MediaKind.ANIME && offset >= 0 && limit in 1..1000)
             return db.query("anime_local", arrayOf("payload"),
