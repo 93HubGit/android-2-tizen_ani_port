@@ -34,7 +34,7 @@ object LibraryStore {
     private const val KEY_REMOTE_SCORES = "remote_scores"
     private const val KEY_DISMISSED_REMOTE_HISTORY = "dismissed_remote_history"
     private const val KEY_PENDING_SAVED_SYNC = "pending_saved_sync"
-    private const val MAX_HISTORY = 100
+    internal const val MAX_HISTORY = 100
     private const val REMOTE_REFRESH_INTERVAL_MS = 30_000L
 
     /**
