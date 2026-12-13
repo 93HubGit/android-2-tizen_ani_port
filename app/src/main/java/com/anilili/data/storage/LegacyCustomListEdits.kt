@@ -21,6 +21,31 @@ private fun MediaDatabase.Transaction.writeListOps(previous: CustomListOps, next
     rows.forEach { put(it) }
 }
 
+private fun MediaDatabase.Transaction.prependMembers(parent: LocalEntity, entries: List<WatchlistEntry>) {
+    if (entries.isEmpty()) return
+    require(entries.map { it.anilistId }.distinct().size == entries.size)
+    val members = editableListRows(parent.key)
+    check(members.size.toLong() + entries.size <= 20_000) { "This list is too large to edit" }
+    val now = System.currentTimeMillis()
+    members.forEachIndexed { index, row -> put(LocalEntity(row.collection, JsonObject(row.value + ("position" to JsonPrimitive(index + entries.size))))) }
+    entries.forEachIndexed { position, entry ->
+        val ref = legacyAndroidAnimeRef(entry.anilistId); val key = "${ref.kind}:${ref.mediaKey}"
+        check(entity(LocalCollection.LIST_MEMBER, "${parent.key}:$key") == null) { "Membership already exists" }
+        val library = entity(LocalCollection.LIBRARY, key)
+        if (library == null) put(LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(ref)); put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
+        }))
+        put(LocalEntity(LocalCollection.LIST_MEMBER, buildJsonObject {
+            put("parentId", parent.key); put("ref", library?.value?.getValue("ref") ?: storageJson.encodeToJsonElement(ref))
+            put("position", position); put("addedAt", entry.addedAt); put("updatedAt", now)
+        }))
+        put(legacyLocalRow("member", entry.anilistId, parent.key) {
+            put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
+            put("format", entry.format?.let(::JsonPrimitive) ?: JsonNull); put("averageScore", entry.averageScore?.let(::JsonPrimitive) ?: JsonNull)
+        })
+    }
+}
+
 internal fun MediaDatabase.Transaction.createLegacyList(account: AccountScope, rawName: String): String? {
     requireLocalMutation(); requireAccountScope(account)
     val state = legacyLibraryState()
@@ -67,23 +92,8 @@ internal fun MediaDatabase.Transaction.setLegacyListMember(account: AccountScope
     val ref = legacyAndroidAnimeRef(entry.anilistId); val key = "${parent.key}:${ref.kind}:${ref.mediaKey}"
     if ((entity(LocalCollection.LIST_MEMBER, key) != null) == member) return false
     val canonicalName = parent.value.getValue("name").jsonPrimitive.content
-    val now = System.currentTimeMillis()
     if (member) {
-        val members = editableListRows(parent.key); check(members.size < 20_000) { "This list is too large to edit" }
-        val libraryKey = "${ref.kind}:${ref.mediaKey}"
-        val library = entity(LocalCollection.LIBRARY, libraryKey)
-        if (library == null) put(LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
-            put("ref", storageJson.encodeToJsonElement(ref)); put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-        }))
-        members.forEachIndexed { index, row -> put(LocalEntity(row.collection, JsonObject(row.value + ("position" to JsonPrimitive(index + 1))))) }
-        put(LocalEntity(LocalCollection.LIST_MEMBER, buildJsonObject {
-            put("parentId", parent.key); put("ref", library?.value?.getValue("ref") ?: storageJson.encodeToJsonElement(ref))
-            put("position", 0); put("addedAt", now); put("updatedAt", now)
-        }))
-        put(legacyLocalRow("member", entry.anilistId, parent.key) {
-            put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-            put("format", entry.format?.let(::JsonPrimitive) ?: JsonNull); put("averageScore", entry.averageScore?.let(::JsonPrimitive) ?: JsonNull)
-        })
+        prependMembers(parent, listOf(entry.copy(addedAt = System.currentTimeMillis())))
     } else {
         remove(LocalCollection.LIST_MEMBER, key); remove(LocalCollection.ANIME_LOCAL, "member:${parent.key}:${entry.anilistId}")
     }
@@ -97,6 +107,52 @@ internal fun MediaDatabase.Transaction.setLegacyListMember(account: AccountScope
     }
     writeListOps(state.customListOps, ops)
     return true
+}
+
+/** V1 names resolve only to their existing linked lists, never an unrelated generic category. */
+internal fun MediaDatabase.Transaction.importLegacyLists(account: AccountScope, imported: List<CustomList>): Int {
+    requireLocalMutation(); requireAccountScope(account)
+    val state = legacyLibraryState()
+    val parents = editableListRows()
+    val byName = parents.associateByTo(linkedMapOf()) { listKey(it.value.getValue("name").jsonPrimitive.content) }
+    check(byName.size == parents.size) { "Duplicate local list names" }
+    val linkedNames = state.customLists.mapTo(mutableSetOf()) { listKey(it.name) }
+    var position = parents.lastOrNull()?.value?.get("position")?.jsonPrimitive?.longOrNull ?: 0L
+    // Legacy parents can retain alias-order gaps after other lists were deleted.
+    var after: String? = null
+    while (true) {
+        val page = animeLocalRows(after)
+        for (row in page) if (row.value["role"] == JsonPrimitive("list-alias")) {
+            position = maxOf(position, row.value.getValue("position").jsonPrimitive.long)
+        }
+        if (page.size < 1000) break
+        after = page.last().key
+    }
+    var ops = state.customListOps; var created = 0
+    val now = System.currentTimeMillis()
+    for (incoming in imported) {
+        val name = requireNotNull(legacyListName(incoming.name)) { "Invalid imported list name" }; val nameKey = listKey(name)
+        var parent = byName[nameKey]
+        check(parent == null || nameKey in linkedNames) { "Imported list conflicts with a local category" }
+        if (parent == null) {
+            check(byName.size < 20_000 && position < MAX_JSON_INTEGER) { "Local list order is full" }
+            val id = UUID.randomUUID().toString()
+            parent = LocalEntity(LocalCollection.LIST, buildJsonObject {
+                put("id", id); put("name", name); put("position", ++position)
+                put("createdAt", incoming.createdAt.takeIf { it > 0 } ?: now); put("updatedAt", now)
+            })
+            put(parent)
+            put(legacyLocalRow("list-alias", parentId = id) { put("name", name); put("position", byName.size) })
+            byName[nameKey] = parent; linkedNames += nameKey; created++
+            ops = ops.created(name)
+        }
+        val known = editableListRows(parent.key).map { requireNotNull(it.ref).target }.toSet()
+        val fresh = incoming.entries.distinctBy { it.anilistId }.filter { legacyAndroidAnimeRef(it.anilistId).target !in known }
+        prependMembers(parent, fresh)
+        fresh.filter { it.anilistId > 0 }.forEach { ops = ops.added(name, it.anilistId) }
+    }
+    if (ops != state.customListOps) writeListOps(state.customListOps, ops)
+    return created
 }
 
 internal fun MediaDatabase.Transaction.settleLegacyListOps(account: AccountScope, sent: CustomListOps, kept: CustomListOps): Boolean {
