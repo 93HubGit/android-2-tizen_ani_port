@@ -31,19 +31,32 @@ private fun MediaDatabase.Transaction.prependMembers(parent: LocalEntity, entrie
     entries.forEachIndexed { position, entry ->
         val ref = legacyAndroidAnimeRef(entry.anilistId); val key = "${ref.kind}:${ref.mediaKey}"
         check(entity(LocalCollection.LIST_MEMBER, "${parent.key}:$key") == null) { "Membership already exists" }
-        val library = entity(LocalCollection.LIBRARY, key)
-        if (library == null) put(LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
-            put("ref", storageJson.encodeToJsonElement(ref)); put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-        }))
-        put(LocalEntity(LocalCollection.LIST_MEMBER, buildJsonObject {
-            put("parentId", parent.key); put("ref", library?.value?.getValue("ref") ?: storageJson.encodeToJsonElement(ref))
-            put("position", position); put("addedAt", entry.addedAt); put("updatedAt", now)
-        }))
-        put(legacyLocalRow("member", entry.anilistId, parent.key) {
-            put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-            put("format", entry.format?.let(::JsonPrimitive) ?: JsonNull); put("averageScore", entry.averageScore?.let(::JsonPrimitive) ?: JsonNull)
-        })
+        writeLegacyListMember(parent.key, entry, position, now)
     }
+}
+
+internal fun legacyMemberAnnotation(parent: String, entry: WatchlistEntry) = legacyLocalRow("member", entry.anilistId, parent) {
+    put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
+    put("format", entry.format?.let(::JsonPrimitive) ?: JsonNull); put("averageScore", entry.averageScore?.let(::JsonPrimitive) ?: JsonNull)
+}
+
+internal fun MediaDatabase.Transaction.writeLegacyListMember(parent: String, entry: WatchlistEntry, position: Int, now: Long): Boolean {
+    val ref = legacyAndroidAnimeRef(entry.anilistId); val key = "${ref.kind}:${ref.mediaKey}"
+    val library = entity(LocalCollection.LIBRARY, key)
+    var changed = false
+    if (library == null) changed = put(LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+        put("ref", storageJson.encodeToJsonElement(ref)); put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
+    }))
+    val old = entity(LocalCollection.LIST_MEMBER, "$parent:$key")
+    val value = JsonObject(old?.value.orEmpty() + buildJsonObject {
+        put("parentId", parent); put("ref", old?.value?.getValue("ref") ?: library?.value?.getValue("ref") ?: storageJson.encodeToJsonElement(ref))
+        put("position", position); put("addedAt", entry.addedAt)
+    })
+    if (old?.value?.minus("updatedAt") != value - "updatedAt") {
+        if (put(LocalEntity(LocalCollection.LIST_MEMBER, JsonObject(value + ("updatedAt" to JsonPrimitive(now)))))) changed = true
+    }
+    if (put(legacyMemberAnnotation(parent, entry))) changed = true
+    return changed
 }
 
 internal fun MediaDatabase.Transaction.createLegacyList(account: AccountScope, rawName: String): String? {
