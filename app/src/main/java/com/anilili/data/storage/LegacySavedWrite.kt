@@ -1,8 +1,37 @@
 package com.anilili.data.storage
 
 import com.anilili.data.library.WatchlistEntry
+import com.anilili.data.library.mergeWatchlistEntries
 import com.anilili.data.model.legacyAndroidAnimeRef
 import kotlinx.serialization.json.*
+
+private fun MediaDatabase.Transaction.removeSaved(id: Int, now: Long) {
+    val ref = legacyAndroidAnimeRef(id)
+    val library = requireNotNull(entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}"))
+    remove(LocalCollection.ANIME_LOCAL, "saved:$id")
+    put(LocalEntity(library.collection, JsonObject(library.value - "savedAt" + ("updatedAt" to JsonPrimitive(now)))))
+}
+
+private fun MediaDatabase.Transaction.writeSaved(entry: WatchlistEntry, position: Int, now: Long) {
+    val ref = legacyAndroidAnimeRef(entry.anilistId)
+    val previous = entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")?.value.orEmpty()
+    val card = entity(LocalCollection.ANIME_LOCAL, "saved:${entry.anilistId}")?.value
+    val title = JsonPrimitive(entry.title)
+    val poster = entry.cover?.let(::JsonPrimitive) ?: JsonNull
+    val value = JsonObject(previous + buildJsonObject {
+        put("ref", previous["ref"] ?: storageJson.encodeToJsonElement(ref))
+        // Unchanged card text must not replace newer canonical metadata from another owner.
+        if (card?.get("title") != title || "title" !in previous) put("title", title)
+        if (card?.get("poster") != poster || "poster" !in previous) put("poster", poster)
+        put("savedAt", entry.addedAt)
+    })
+    if (value != previous) put(LocalEntity(LocalCollection.LIBRARY, JsonObject(value + ("updatedAt" to JsonPrimitive(now)))))
+    put(legacyLocalRow("saved", entry.anilistId) {
+        put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
+        put("format", entry.format?.let(::JsonPrimitive) ?: JsonNull); put("averageScore", entry.averageScore?.let(::JsonPrimitive) ?: JsonNull)
+        put("position", position)
+    })
+}
 
 /** Queue delivery before returning; external work follows the successful commit. */
 internal fun MediaDatabase.Transaction.changeLegacySaves(
@@ -17,26 +46,8 @@ internal fun MediaDatabase.Transaction.changeLegacySaves(
     val changed = added.map { it.anilistId }.toSet() + removed
     if (changed.isEmpty()) return emptySet()
     val now = System.currentTimeMillis()
-    for (id in removed) {
-        val ref = legacyAndroidAnimeRef(id)
-        val library = requireNotNull(entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}"))
-        remove(LocalCollection.ANIME_LOCAL, "saved:$id")
-        put(LocalEntity(library.collection, JsonObject(library.value - "savedAt" + ("updatedAt" to JsonPrimitive(now)))))
-    }
-    for (entry in added) {
-        val ref = legacyAndroidAnimeRef(entry.anilistId)
-        val previous = entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")?.value.orEmpty()
-        put(LocalEntity(LocalCollection.LIBRARY, JsonObject(previous + buildJsonObject {
-            put("ref", previous["ref"] ?: storageJson.encodeToJsonElement(ref))
-            put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-            put("savedAt", now); put("updatedAt", now)
-        })))
-        put(legacyLocalRow("saved", entry.anilistId) {
-            put("title", entry.title); put("poster", entry.cover?.let(::JsonPrimitive) ?: JsonNull)
-            put("format", entry.format?.let(::JsonPrimitive) ?: JsonNull); put("averageScore", entry.averageScore?.let(::JsonPrimitive) ?: JsonNull)
-            put("position", 0)
-        })
-    }
+    removed.forEach { removeSaved(it, now) }
+    added.forEachIndexed { position, entry -> writeSaved(entry.copy(addedAt = now), position, now) }
     val ordered = added + state.watchlist.filter { it.anilistId !in removed }
     for ((position, entry) in ordered.withIndex()) {
         val row = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "saved:${entry.anilistId}"))
@@ -52,6 +63,20 @@ internal fun MediaDatabase.Transaction.changeLegacySaves(
         }
     }
     return changed
+}
+
+/** Account refresh reuses merge policy and never queues a change back to that tracker. */
+internal fun MediaDatabase.Transaction.hydrateLegacySaves(account: AccountScope, entries: List<WatchlistEntry>,
+    knownRemoteIds: Set<Int>, previousRemoteIds: Set<Int>): Boolean {
+    requireLocalMutation(); requireAccountScope(account)
+    require(entries.all { it.anilistId > 0 } && knownRemoteIds.all { it > 0 } && previousRemoteIds.all { it > 0 })
+    val state = legacyLibraryState(); val now = System.currentTimeMillis()
+    val merged = mergeWatchlistEntries(state.watchlist, entries, knownRemoteIds, previousRemoteIds, addedAt = now)
+    if (merged == state.watchlist) return false
+    val retained = merged.map { it.anilistId }.toSet()
+    state.watchlist.filter { it.anilistId !in retained }.forEach { removeSaved(it.anilistId, now) }
+    merged.forEachIndexed { position, entry -> writeSaved(entry, position, now) }
+    return true
 }
 
 /** A late acknowledgment cannot settle the opposite current saved choice. */
