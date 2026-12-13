@@ -96,6 +96,22 @@ class LegacySavedWriteTest {
         database.transaction("profile") { assertEquals(listOf(42), legacyLibraryState().pendingSavedSync) }
     }
 
+    @Test fun deliveryPreflightPersistsExistingAndRemovedIdsWithoutChangingCanonicalData() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val before = database.transaction("profile") { entities(LocalCollection.LIBRARY) }
+        assertTrue(database.transaction("profile") { queueLegacySavedDelivery(account, listOf(77, 99, -1, 77)) })
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        database.transaction("profile") {
+            assertEquals(listOf(42, 77, 99), legacyLibraryState().pendingSavedSync)
+            assertEquals(before, entities(LocalCollection.LIBRARY)); assertTrue(outbox(true).isEmpty())
+        }
+        val unchanged = snapshot(); val revision = database.changes.value
+        assertFalse(database.transaction("profile") { queueLegacySavedDelivery(account, listOf(42, 77, 99, -1)) })
+        try { database.transaction("profile") { queueLegacySavedDelivery(account, listOf(88, 0)) }; fail("Zero tracker ID accepted") }
+        catch (_: IllegalArgumentException) { }
+        assertEquals(unchanged, snapshot()); assertEquals(revision, database.changes.value)
+    }
+
     @Test fun invalidBatchLateAccountsAndNonlocalOriginsCannotPublishChanges() = runBlocking<Unit> {
         val account = database.accountScope("profile"); val before = snapshot(); val revision = database.changes.value
         try { database.transaction("profile") { changeLegacySaves(account, listOf(addition), setOf(88), true) }; fail("Conflicting desired state accepted") }
@@ -112,11 +128,15 @@ class LegacySavedWriteTest {
         catch (_: StaleAccountScopeException) { }
         try { database.transaction("profile") { settleLegacySaves(account, mapOf(42 to true)) }; fail("Stale acknowledgment accepted") }
         catch (_: StaleAccountScopeException) { }
+        try { database.transaction("profile") { queueLegacySavedDelivery(account, listOf(77)) }; fail("Stale preflight accepted") }
+        catch (_: StaleAccountScopeException) { }
         val current = database.accountScope("profile")
         for (origin in listOf(MutationOrigin.REMOTE, MutationOrigin.MIGRATION)) {
             try { database.transaction("profile", origin, binding) { changeLegacySaves(current, listOf(addition), emptySet(), true) }; fail("Nonlocal write accepted") }
             catch (_: IllegalStateException) { }
             try { database.transaction("profile", origin, binding) { settleLegacySaves(current, mapOf(42 to true)) }; fail("Nonlocal acknowledgment accepted") }
+            catch (_: IllegalStateException) { }
+            try { database.transaction("profile", origin, binding) { queueLegacySavedDelivery(current, listOf(77)) }; fail("Nonlocal preflight accepted") }
             catch (_: IllegalStateException) { }
         }
         assertEquals(bound, snapshot()); assertEquals(boundRevision, database.changes.value)
@@ -137,6 +157,8 @@ class LegacySavedWriteTest {
             put(LocalEntity(row.collection, JsonObject(row.value + ("position" to JsonPrimitive(Int.MAX_VALUE)))))
         }
         val full = snapshot(); val fullRevision = database.changes.value
+        try { database.transaction("profile") { queueLegacySavedDelivery(account, listOf(88)) }; fail("Preflight queue overflow accepted") }
+        catch (_: IllegalStateException) { }
         try { database.transaction("profile") { changeLegacySaves(account, listOf(addition), setOf(42), true) }; fail("Queue overflow accepted") }
         catch (_: IllegalStateException) { }
         assertEquals(full, snapshot()); assertEquals(fullRevision, database.changes.value)

@@ -5,6 +5,27 @@ import com.anilili.data.library.mergeWatchlistEntries
 import com.anilili.data.model.legacyAndroidAnimeRef
 import kotlinx.serialization.json.*
 
+private fun MediaDatabase.Transaction.queueSavedIds(ids: Collection<Int>, pending: List<Int>): Boolean {
+    require(ids.none { it == 0 })
+    val queued = pending.toHashSet()
+    val fresh = ids.distinct().filter { it > 0 && it !in queued }
+    if (fresh.isEmpty()) return false
+    var position = pending.lastOrNull()?.let {
+        requireNotNull(entity(LocalCollection.ANIME_LOCAL, "pending:$it")).value.getValue("position").jsonPrimitive.int
+    } ?: -1
+    fresh.forEach { id ->
+        check(position < Int.MAX_VALUE) { "Local saved delivery order is full" }
+        put(legacyLocalRow("pending", id) { put("position", ++position) })
+    }
+    return true
+}
+
+/** Await before bulk/retry tracker requests; removals may have no remaining local title. */
+internal fun MediaDatabase.Transaction.queueLegacySavedDelivery(account: AccountScope, ids: Collection<Int>): Boolean {
+    requireLocalMutation(); requireAccountScope(account)
+    return queueSavedIds(ids, legacyLibraryState().pendingSavedSync)
+}
+
 private fun MediaDatabase.Transaction.removeSaved(id: Int, now: Long) {
     val ref = legacyAndroidAnimeRef(id)
     val library = requireNotNull(entity(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}"))
@@ -53,15 +74,7 @@ internal fun MediaDatabase.Transaction.changeLegacySaves(
         val row = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "saved:${entry.anilistId}"))
         put(LocalEntity(row.collection, JsonObject(row.value + ("position" to JsonPrimitive(position)))))
     }
-    if (queueDelivery) {
-        var position = state.pendingSavedSync.maxOfOrNull {
-            requireNotNull(entity(LocalCollection.ANIME_LOCAL, "pending:$it")).value.getValue("position").jsonPrimitive.int
-        } ?: -1
-        for (id in changed.filter { it > 0 && it !in state.pendingSavedSync }) {
-            check(position < Int.MAX_VALUE) { "Local saved delivery order is full" }
-            put(legacyLocalRow("pending", id) { put("position", ++position) })
-        }
-    }
+    if (queueDelivery) queueSavedIds(changed, state.pendingSavedSync)
     return changed
 }
 
