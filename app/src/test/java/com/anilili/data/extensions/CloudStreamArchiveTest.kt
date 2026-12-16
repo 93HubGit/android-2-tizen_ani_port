@@ -55,6 +55,18 @@ class CloudStreamArchiveTest {
         assertFalse(inspect(zip("""{"pluginClassName":"fixture.ExamplePlugin","version":7}""")).requiresResources)
     }
 
+    @Test fun stagedMetadataCanBeReviewedBeforeAnyCodeIsPublished() = runBlocking<Unit> {
+        val staged = store.stageUnreviewed { zip().inputStream() }
+        try {
+            val result = CloudStreamArchive.inspectStaged(store, staged)
+            assertEquals(pluginClass, result.pluginClassName); assertEquals(7, result.pluginVersion)
+            assertEquals(staged.artifact, result.artifact)
+            assertTrue(runCatching { store.verifiedFile(result.artifact) }.isFailure)
+        } finally { staged.close() }
+        assertTrue(runCatching { CloudStreamArchive.inspectStaged(store, staged) }.isFailure)
+        assertTrue(root.listFiles()!!.isEmpty())
+    }
+
     @Test fun manifestCannotSelectAnotherClassVersionOrAmbiguousResourceFlag() = runBlocking<Unit> {
         assertTrue(runCatching { inspect(zip(), "fixture.OtherPlugin") }.isFailure)
         assertTrue(runCatching { inspect(zip(), version = 8) }.isFailure)
@@ -90,5 +102,22 @@ class CloudStreamArchiveTest {
         assertTrue(runCatching { inspect(oversized) }.isFailure)
         val split = zip(); split[split.size - 22 + 4] = 1
         assertTrue(runCatching { inspect(split) }.isFailure)
+    }
+
+    @Test fun oversizedCodeEntryIsRejectedBeforeAClassLoaderCouldAllocateIt() = runBlocking<Unit> {
+        val bytes = zip(extra = "classes.dex")
+        var patched = false
+        for (at in 0..bytes.size - 46) {
+            if (bytes[at] == 0x50.toByte() && bytes[at + 1] == 0x4b.toByte()
+                && bytes[at + 2] == 1.toByte() && bytes[at + 3] == 2.toByte()) {
+                val nameSize = (bytes[at + 28].toInt() and 255) or ((bytes[at + 29].toInt() and 255) shl 8)
+                if (at + 46 + nameSize <= bytes.size && bytes.copyOfRange(at + 46, at + 46 + nameSize).toString(Charsets.UTF_8) == "classes.dex") {
+                    val size = MAX_NATIVE_EXTENSION_BYTES + 1
+                    for (i in 0..3) bytes[at + 24 + i] = (size ushr (i * 8)).toByte()
+                    patched = true
+                }
+            }
+        }
+        assertTrue(patched); assertTrue(runCatching { inspect(bytes) }.isFailure)
     }
 }

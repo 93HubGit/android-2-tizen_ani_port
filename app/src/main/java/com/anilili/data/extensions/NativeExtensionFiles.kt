@@ -51,7 +51,14 @@ internal class NativeExtensionFiles(
         override fun toString(): String = "StagedNativeExtension"
     }
 
-    suspend fun stage(artifact: NativeExtensionArtifact, open: suspend () -> InputStream): Staged {
+    suspend fun stage(artifact: NativeExtensionArtifact, open: suspend () -> InputStream): Staged =
+        stageInternal(artifact, artifact.bytes, open)
+
+    /** Identify unsigned/native repository bytes for review; the resulting digest is not trust. */
+    suspend fun stageUnreviewed(open: suspend () -> InputStream): Staged =
+        stageInternal(null, MAX_NATIVE_EXTENSION_BYTES, open)
+
+    private suspend fun stageInternal(expected: NativeExtensionArtifact?, limit: Long, open: suspend () -> InputStream): Staged {
         var prepared: Staged? = null
         try {
             return withContext(Dispatchers.IO) {
@@ -59,18 +66,20 @@ internal class NativeExtensionFiles(
                     directory()
                     val files = requireNotNull(root.listFiles())
                     require(files.size < MAX_NATIVE_FILES && files.all { owned(it) && it.isFile && it.length() in 0..MAX_NATIVE_EXTENSION_BYTES }) { "Native storage is unavailable" }
-                    require(files.sumOf { it.length() } <= MAX_NATIVE_STORAGE_BYTES - artifact.bytes) { "Native storage limit reached" }
+                    require(files.sumOf { it.length() } <= MAX_NATIVE_STORAGE_BYTES - limit) { "Native storage limit reached" }
                     val scratch = File.createTempFile("stage-", ".part", root)
                     try {
                         val operation = currentCoroutineContext()
-                        FileOutputStream(scratch).use { output ->
+                        val observed = FileOutputStream(scratch).use { output ->
                             // Android 14+ DCL requires read-only BEFORE writing through this open fd.
                             check(readOnly(scratch) && !scratch.canWrite()) { "Native code could not be made read-only" }
-                            open().use { input -> copyChecked(input, output, artifact, operation) }
-                            output.fd.sync()
+                            open().use { input -> copyBounded(input, output, limit, operation) }.also {
+                                require(expected == null || it == expected) { "Native code integrity failure" }
+                                output.fd.sync()
+                            }
                         }
                         operation.ensureActive()
-                        Staged(this@NativeExtensionFiles, scratch, artifact).also { prepared = it }
+                        Staged(this@NativeExtensionFiles, scratch, observed).also { prepared = it }
                     } catch (failure: Throwable) {
                         if (!scratch.delete() && scratch.exists()) failure.addSuppressed(IllegalStateException("Native staging cleanup failed"))
                         throw failure
@@ -115,6 +124,19 @@ internal class NativeExtensionFiles(
         }
     }
 
+    /** Metadata inspection only. Closing/publishing a stage cannot race this inspection. */
+    suspend fun <T> withVerifiedStaging(staged: Staged, inspect: (File) -> T): T = withContext(Dispatchers.IO) {
+        admission.withLock {
+            directory()
+            val operation = currentCoroutineContext()
+            synchronized(staged) {
+                check(staged.store === this@NativeExtensionFiles && !staged.completed) { "Native staging is not current" }
+                verify(staged.file, staged.artifact, operation)
+                inspect(staged.file).also { operation.ensureActive() }
+            }
+        }
+    }
+
     private fun directory() {
         check((root.isDirectory || root.mkdirs()) && root.canonicalFile == root) { "Native storage is unavailable" }
     }
@@ -124,25 +146,25 @@ internal class NativeExtensionFiles(
 
     private fun verify(file: File, artifact: NativeExtensionArtifact, operation: CoroutineContext) {
         require(owned(file) && file.isFile && file.length() == artifact.bytes && !file.canWrite()) { "Native code integrity failure" }
-        file.inputStream().use { copyChecked(it, null, artifact, operation) }
+        require(file.inputStream().use { copyBounded(it, null, artifact.bytes, operation) } == artifact) { "Native code integrity failure" }
     }
 
-    private fun copyChecked(input: InputStream, output: FileOutputStream?, artifact: NativeExtensionArtifact, operation: CoroutineContext) {
+    private fun copyBounded(input: InputStream, output: FileOutputStream?, limit: Long, operation: CoroutineContext): NativeExtensionArtifact {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         var total = 0L
         while (true) {
             operation.ensureActive()
-            // At most one byte beyond the declared size is read, including an unbounded response.
-            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), artifact.bytes - total + 1).toInt())
+            // At most one byte beyond the declared/global limit is read, even for endless input.
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
             if (count == -1) break
-            require(count > 0 && count <= artifact.bytes - total) { "Native code size mismatch" }
+            require(count > 0 && count <= limit - total) { "Native code size mismatch" }
             digest.update(buffer, 0, count)
             output?.write(buffer, 0, count)
             total += count
         }
         operation.ensureActive()
-        require(total == artifact.bytes && extensionSha256Hex(digest.digest()) == artifact.sha256) { "Native code integrity failure" }
+        return NativeExtensionArtifact(total, extensionSha256Hex(digest.digest()))
     }
 
     private fun extensionSha256Hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }

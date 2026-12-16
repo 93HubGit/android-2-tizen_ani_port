@@ -157,4 +157,15 @@ class NativeExtensionFilesTest {
         assertTrue(runCatching { store.stage(descriptor(original)) { opened = true; original.inputStream() } }.isFailure)
         assertFalse(opened); assertEquals(2, root.listFiles()!!.size)
     }
+
+    @Test fun unreviewedBytesAreIdentifiedWithoutPublishingOrGrantingTrust() = runBlocking<Unit> {
+        val bytes = ByteArray(2 * 1024 * 1024 + 7) { (it % 113).toByte() }
+        val staged = store.stageUnreviewed { bytes.inputStream() }
+        assertEquals(descriptor(bytes), staged.artifact)
+        assertTrue(runCatching { store.verifiedFile(staged.artifact) }.isFailure)
+        staged.close()
+        assertTrue(root.listFiles()!!.isEmpty())
+        assertTrue(runCatching { store.stageUnreviewed { byteArrayOf().inputStream() } }.isFailure)
+        assertTrue(root.listFiles()!!.isEmpty())
+    }
 }
