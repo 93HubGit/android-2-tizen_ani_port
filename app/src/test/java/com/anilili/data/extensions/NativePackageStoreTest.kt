@@ -111,6 +111,73 @@ class NativePackageStoreTest {
         assertNull(store.parent(code.packageKey))
     }
 
+    @Test fun installedRediscoveryReusesOnlyItsExactProfileGrantWithoutRepositoryAvailability() = runBlocking<Unit> {
+        val code = code(); val parent = install(code)
+        metadata.remove(repository)
+        preferences.openStaged(profile, code.packageKey).use { context ->
+            val review = store.reviewInstalled(context, parent)
+            assertNull(review.offer); assertEquals(code.snapshotSha256, review.code.snapshotSha256)
+            val consent = store.approveGranted(review)
+            store.commit(consent, NativeProfileDiscovery(profile, code, review.stamp.configurationRevision, sources(code, 2, "Configured")))
+        }
+        assertEquals(parent.lifecycle, store.parent(code.packageKey)!!.lifecycle)
+        assertEquals("Configured1", store.load(profile, sources(code).first().ownerKey).source.name)
+        profile = "other"
+        preferences.openStaged(profile, code.packageKey).use { context ->
+            assertTrue(runCatching { store.approveGranted(store.reviewInstalled(context, parent)) }.isFailure)
+            val reviewed = store.reviewInstalled(context, parent); val consent = store.approve(reviewed)
+            store.commit(consent, NativeProfileDiscovery(profile, code, reviewed.stamp.configurationRevision, sources(code, 2, "Other")))
+        }
+        assertEquals("Other1", store.load(profile, sources(code).first().ownerKey).source.name)
+        profile = "viewer"
+        assertEquals("Configured1", store.load(profile, sources(code).first().ownerKey).source.name)
+    }
+
+    @Test fun rollbackReviewsOnlyRetainedCodeAndInvalidatesOtherPendingParentReviews() = runBlocking<Unit> {
+        val old = code(7); install(old)
+        val newer = code(8); val parent = install(newer)
+        preferences.openStaged(profile, newer.packageKey).use { stagedCurrent ->
+            val stale = store.reviewInstalled(stagedCurrent, parent)
+            preferences.openStaged(profile, old.packageKey).use { stagedRollback ->
+                val reviewed = store.reviewInstalled(stagedRollback, parent, rollback = true)
+                assertEquals(old.snapshotSha256, reviewed.code.snapshotSha256)
+                val consent = store.approve(reviewed)
+                val restored = store.commit(consent, NativeProfileDiscovery(profile, old, reviewed.stamp.configurationRevision, sources(old)))
+                assertTrue(restored.lifecycle > parent.lifecycle); assertEquals(newer.snapshotSha256, restored.previousSha256)
+                assertEquals(7L, store.load(profile, sources(old).first().ownerKey).installation.versionCode)
+            }
+            assertTrue(runCatching { store.approve(stale) }.isFailure)
+        }
+    }
+
+    @Test fun existingGrantDoesNotAuthorizeRollbackNewCodeOrUninstalledReview() = runBlocking<Unit> {
+        val old = code(7); install(old)
+        val newer = code(8); val parent = install(newer)
+        preferences.openStaged(profile, old.packageKey).use { context ->
+            assertTrue(runCatching { store.approveGranted(store.reviewInstalled(context, parent, rollback = true)) }.isFailure)
+        }
+        profile = "other"
+        preferences.openStaged(profile, newer.packageKey).use { context ->
+            assertTrue(runCatching { store.approveGranted(store.reviewInstalled(context, parent)) }.isFailure)
+            val stale = store.reviewInstalled(context, parent)
+            store.uninstall(parent)
+            assertTrue(runCatching { store.approve(stale) }.isFailure)
+            assertTrue(runCatching { store.reviewInstalled(context, parent) }.isFailure)
+        }
+        assertFalse(store.parent(newer.packageKey)!!.active)
+    }
+
+    @Test fun missingRollbackAndExpiredLocalReviewCannotGrantAuthority() = runBlocking<Unit> {
+        val code = code(); val parent = install(code)
+        preferences.openStaged(profile, code.packageKey).use { context ->
+            assertTrue(runCatching { store.reviewInstalled(context, parent, rollback = true) }.isFailure)
+            val review = store.reviewInstalled(context, parent)
+            clock += 601
+            assertTrue(runCatching { store.approveGranted(review) }.isFailure)
+        }
+        assertEquals(parent.lifecycle, store.parent(code.packageKey)!!.lifecycle)
+    }
+
     @Test fun explicitApprovalAndCompleteCommitPersistOneParentAndAllProfileOwnedSources() = runBlocking<Unit> {
         val code = code(); val children = sources(code)
         val parent = install(code)

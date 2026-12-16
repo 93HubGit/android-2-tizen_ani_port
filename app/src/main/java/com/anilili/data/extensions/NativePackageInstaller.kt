@@ -6,18 +6,18 @@ import kotlinx.coroutines.*
 
 /** A review owns staged bytes/private settings, but grants no code execution until approve. */
 internal class NativeInstallReview internal constructor(internal val owner: NativePackageInstaller,
-    internal val candidate: NativeCloudStreamCandidate, internal val review: NativeCodeReview) : Closeable {
+    internal val candidate: NativeCloudStreamCandidate?, internal val review: NativeCodeReview) : Closeable {
     private val claimed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     val code get() = review.code
-    val name get() = candidate.offer.name
+    val name get() = candidate?.offer?.name ?: code.nativeId
     internal fun claim(expected: NativePackageInstaller) {
         check(owner === expected && !closed.get() && claimed.compareAndSet(false, true)) { "Native review was retired or consumed" }
     }
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         owner.discard(review)
-        try { candidate.close() } finally { review.context.close() }
+        try { candidate?.close() } finally { review.context.close() }
     }
     override fun toString() = "NativeInstallReview"
 }
@@ -77,8 +77,41 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         }
     }
 
+    suspend fun reviewInstalled(expected: NativeParentState, rollback: Boolean = false): NativeInstallReview {
+        var prepared: NativeInstallReview? = null
+        try { return admission.nativeWork(expected.packageKey) {
+            val profile = activeProfile()
+            packages.collectFiles(files); packages.recoverSettings(profile, expected.packageKey)
+            val context = preferences.openStaged(profile, expected.packageKey)
+            var codeReview: NativeCodeReview? = null
+            try {
+                val reviewed = packages.reviewInstalled(context, expected, rollback).also { codeReview = it }
+                val code = reviewed.code
+                val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
+                require(archive.requiresResources == code.requiresResources)
+                packages.requireReview(reviewed)
+                NativeInstallReview(this, null, reviewed).also { prepared = it }
+            } catch (failure: Throwable) {
+                codeReview?.let { packages.discard(it) }
+                try { context.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                throw failure
+            }
+        } } catch (failure: Throwable) {
+            try { prepared?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
     /** UI must display exact bytes/hash, source origin and app-permission warning before this action. */
-    suspend fun discoverApproved(review: NativeInstallReview): NativeDiscoveryReview {
+    suspend fun discoverApproved(review: NativeInstallReview): NativeDiscoveryReview = discover(review, false, false)
+
+    /** Settings rediscovery may reuse the original profile's persisted exact-code grant. */
+    suspend fun rediscoverInstalled(review: NativeInstallReview): NativeDiscoveryReview = discover(review, true, false)
+
+    /** Separate explicit repair action; normal install/update never replaces damaged immutable bytes. */
+    suspend fun repairAndDiscoverApproved(review: NativeInstallReview): NativeDiscoveryReview = discover(review, false, true)
+
+    private suspend fun discover(review: NativeInstallReview, existingGrant: Boolean, repair: Boolean): NativeDiscoveryReview {
         review.claim(this)
         var consent: NativeCodeConsent? = null
         var prepared: NativeDiscoveryReview? = null
@@ -86,9 +119,11 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         try { return admission.nativeWork(review.code.packageKey) {
             val context = review.review.context
             context.requireStamp(review.review.stamp); context.rebaseStagedBeforeExecution()
-            val approved = packages.approve(review.review).also { consent = it }
+            val approved = (if (existingGrant) packages.approveGranted(review.review) else packages.approve(review.review)).also { consent = it }
             packages.requireConsent(approved)
-            files.commit(review.candidate.staged)
+            val candidate = review.candidate
+            if (repair) files.repair(requireNotNull(candidate) { "Repair needs reviewed replacement bytes" }.staged)
+            else if (candidate != null) files.commit(candidate.staged)
             val code = review.code
             val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
             require(archive.requiresResources == code.requiresResources)

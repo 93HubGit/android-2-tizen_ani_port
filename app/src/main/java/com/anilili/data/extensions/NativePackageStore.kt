@@ -17,7 +17,7 @@ internal class NativeParentState(val packageKey: String, val repositoryUrl: Stri
     override fun toString() = "NativeParentState"
 }
 internal class NativeCodeReview internal constructor(internal val nonce: String, val context: NativeSourcePreferences.NativePreferenceContext,
-    val stamp: NativePreferenceStamp, val offer: NativeRepositoryOfferState, val code: NativePackageCode,
+    val stamp: NativePreferenceStamp, val offer: NativeRepositoryOfferState?, val code: NativePackageCode,
     internal val parentLifecycle: Long, internal val bindingRevision: Long, internal val expiresAt: Long) {
     override fun toString() = "NativeCodeReview"
 }
@@ -91,6 +91,29 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
             NativeCodeReview(UUID.randomUUID().toString(), context, stamp, offer, code,
                 parentRow(code.packageKey)?.lifecycle ?: 0, bindingRevision(stamp.profileId, code.packageKey), nextTime())
         }
+        return registerReview(review)
+    }
+
+    /** Review retained local code without requiring a repository offer or loading another profile. */
+    suspend fun reviewInstalled(context: NativeSourcePreferences.NativePreferenceContext, expected: NativeParentState,
+        rollback: Boolean = false): NativeCodeReview {
+        require(preferences.owns(context) && context.isStaged()); val stamp = context.stamp()
+        require(stamp.packageKey == expected.packageKey)
+        val review = database.registryTransaction {
+            context.requireStamp(stamp)
+            val parent = requireNotNull(parentRow(expected.packageKey))
+            check(parent.active && parent.lifecycle == expected.lifecycle) { "Installed native package changed" }
+            val code = if (rollback) readCode(parent.packageKey, requireNotNull(parent.previousSha256) { "No retained native rollback" })
+                else requireNotNull(parent.currentCode)
+            NativeCodeReview(UUID.randomUUID().toString(), context, stamp, null, code, parent.lifecycle,
+                bindingRevision(stamp.profileId, code.packageKey), nextTime())
+        }
+        return registerReview(review)
+    }
+
+    suspend fun requireReview(review: NativeCodeReview) = database.registryTransaction { currentReview(review) }
+
+    private fun registerReview(review: NativeCodeReview): NativeCodeReview {
         synchronized(reviews) {
             reviews.entries.filter { it.value.expiresAt <= now() }.forEach { reviews.remove(it.key, it.value) }
             require(reviews.size < 32) { "Native code review limit" }
@@ -100,12 +123,24 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     }
 
     /** Called by the explicit native-code approval action, never repository add or restoration. */
-    suspend fun approve(review: NativeCodeReview): NativeCodeConsent {
+    suspend fun approve(review: NativeCodeReview): NativeCodeConsent = approveInternal(review, false)
+
+    /** Reuse only this profile's persisted grant for the exact current installed code. */
+    suspend fun approveGranted(review: NativeCodeReview): NativeCodeConsent = approveInternal(review, true)
+
+    private suspend fun approveInternal(review: NativeCodeReview, existingGrant: Boolean): NativeCodeConsent {
         check(reviews.remove(review.nonce, review)) { "Native code review was already consumed" }
         val payload = reviewPayload(review); val bytes = extensionCanonical(payload); require(bytes.size <= 65536)
         val hash = extensionSha256(bytes)
         database.registryTransaction(write = true) {
             currentReview(review)
+            if (existingGrant) {
+                require(review.offer == null && parentRow(review.code.packageKey)?.currentCode?.snapshotSha256 == review.code.snapshotSha256)
+                query("extension_native_code_grants", arrayOf("code_sha256"), "profile_id=? AND package_key=? AND code_sha256=?",
+                    arrayOf(review.stamp.profileId, review.code.packageKey, review.code.snapshotSha256), null, null, null).use {
+                    require(it.moveToFirst()) { "Native executable code needs approval for this profile" }
+                }
+            }
             delete("extension_native_pending_approvals", "expires_at<=?", arrayOf(now().toString()))
             rawQuery("SELECT COUNT(*) FROM extension_native_pending_approvals", null).use { it.moveToFirst(); require(it.getInt(0) < 32) }
             insertOrThrow("extension_native_pending_approvals", null, ContentValues().apply {
@@ -263,7 +298,14 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         require(preferences.owns(review.context)); review.context.requireStamp(review.stamp)
         check(now() < review.expiresAt && (parentRow(review.code.packageKey)?.lifecycle ?: 0) == review.parentLifecycle
             && bindingRevision(review.stamp.profileId, review.code.packageKey) == review.bindingRevision) { "Native package review changed or expired" }
-        metadata.requireCurrent(this, review.offer)
+        if (review.offer != null) metadata.requireCurrent(this, review.offer)
+        else {
+            val parent = requireNotNull(parentRow(review.code.packageKey))
+            require(parent.active && (parent.currentCode?.snapshotSha256 == review.code.snapshotSha256 || parent.previousSha256 == review.code.snapshotSha256)) {
+                "Reviewed native code is no longer retained"
+            }
+            require(readCode(parent.packageKey, review.code.snapshotSha256).snapshotSha256 == review.code.snapshotSha256)
+        }
     }
 
     private fun SQLiteDatabase.parentRow(key: String): NativeParentState? =
@@ -327,8 +369,12 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     private fun reviewPayload(review: NativeCodeReview) = buildJsonObject {
         put("nonce", review.nonce); put("profile", review.stamp.profileId); put("configuration", review.stamp.configurationRevision)
         put("code", NativePackageCodec.code(review.code)); put("parentLifecycle", review.parentLifecycle); put("bindingRevision", review.bindingRevision); put("expiresAt", review.expiresAt)
-        put("repositoryLifecycle", review.offer.list.repository.lifecycle); put("catalogRevision", review.offer.list.repository.catalogRevision)
-        put("list", review.offer.list.url); put("listRevision", review.offer.list.revision); put("offer", review.offer.offer.offerKey); put("offerMetadata", review.offer.offer.metadataSha256)
+        val offer = review.offer
+        if (offer == null) put("origin", "installed") else {
+            put("origin", "repository")
+            put("repositoryLifecycle", offer.list.repository.lifecycle); put("catalogRevision", offer.list.repository.catalogRevision)
+            put("list", offer.list.url); put("listRevision", offer.list.revision); put("offer", offer.offer.offerKey); put("offerMetadata", offer.offer.metadataSha256)
+        }
     }
     private fun Cursor.text(key: String): String = getString(getColumnIndexOrThrow(key))
     private fun Cursor.optional(key: String): String? = getColumnIndexOrThrow(key).let { if (isNull(it)) null else getString(it).also { value -> require(EXTENSION_HASH.matches(value)) } }

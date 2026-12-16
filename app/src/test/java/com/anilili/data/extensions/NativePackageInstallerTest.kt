@@ -36,6 +36,7 @@ class NativePackageInstallerTest {
     private val packageKey get() = cloudStreamPackageKey(repo, "Fixture")
     private var profile = "viewer"
     private var loads = 0
+    private var downloads = 0
     private lateinit var database: MediaDatabase
     private lateinit var registry: ExtensionRepositoryRegistry
     private lateinit var preferences: NativeSourcePreferences
@@ -47,6 +48,7 @@ class NativePackageInstallerTest {
     private lateinit var offer: NativeRepositoryOfferState
     private lateinit var bytes: ByteArray
     private val calls = OkHttpClient.Builder().addInterceptor { chain ->
+        downloads++
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
             .body(bytes.toResponseBody()).build()
     }.build()
@@ -59,12 +61,7 @@ class NativePackageInstallerTest {
         repository = registry.addCloudStreamRepository(CloudStreamRepositoryFormat.manifest(repo,
             """{"name":"Fixture","pluginLists":["$list"]}""".toByteArray()), 0)
         refreshOffer()
-        bytes = ByteArrayOutputStream().also { output -> JarOutputStream(output).use { jar ->
-            for ((path, content) in nativeFixtureClasses(javaClass.classLoader!!, prefix)) {
-                jar.putNextEntry(JarEntry(path)); jar.write(content); jar.closeEntry()
-            }
-            jar.putNextEntry(JarEntry("manifest.json")); jar.write("""{"pluginClassName":"$prefix","version":7}""".toByteArray()); jar.closeEntry()
-        } }.toByteArray()
+        bytes = fixtureArchive(7)
         files = NativeExtensionFiles(context)
         loader = CloudStreamPluginLoader(files, context, classLoader = { file, parent ->
             loads++
@@ -79,9 +76,16 @@ class NativePackageInstallerTest {
             preferences, files, NativePackageClient(files, calls), loader) { profile }
         preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("sdk_write", true).commit() }
     }
-    private suspend fun refreshOffer() {
+    private fun fixtureArchive(version: Int): ByteArray =
+        ByteArrayOutputStream().also { output -> JarOutputStream(output).use { jar ->
+            for ((path, content) in nativeFixtureClasses(javaClass.classLoader!!, prefix)) {
+                jar.putNextEntry(JarEntry(path)); jar.write(content); jar.closeEntry()
+            }
+            jar.putNextEntry(JarEntry("manifest.json")); jar.write("""{"pluginClassName":"$prefix","version":$version}""".toByteArray()); jar.closeEntry()
+        } }.toByteArray()
+    private suspend fun refreshOffer(version: Int = 7) {
         val entries = CloudStreamRepositoryFormat.plugins(repository.manifest, list,
-            """[{"internalName":"Fixture","name":"Fixture","url":"https://download.example/fixture.cs3","version":7}]""".toByteArray())
+            """[{"internalName":"Fixture","name":"Fixture","url":"https://download.example/fixture.cs3","version":$version}]""".toByteArray())
         registry.cacheCloudStreamOffers(registry.cloudStreamList(repository, list), entries)
         offer = registry.reviewCloudStreamOffer(repository, entries.single().offerKey)
     }
@@ -182,6 +186,56 @@ class NativePackageInstallerTest {
         assertEquals(setOf("one", "two"), found.map { it.discriminator }.toSet())
         assertTrue(runCatching { discoverCloudStreamSources(code, listOf(two, two), false) }.isFailure)
         assertTrue(runCatching { draft.finish(choices + ("f".repeat(64) to "unused")) }.isFailure)
+    }
+
+    @Test fun installedSettingsRediscoveryUsesRetainedBytesAndProfileGrantWithoutDownloading() = runBlocking<Unit> {
+        val parent = installer.approve(installer.review(offer))
+        assertEquals(1, downloads); assertEquals(1, loads)
+        val local = installer.reviewInstalled(parent)
+        assertEquals(parent.currentCode!!.snapshotSha256, local.code.snapshotSha256)
+        assertEquals(1, downloads); assertEquals(1, loads)
+        val configured = installer.rediscoverInstalled(local)
+        val updated = installer.commit(configured)
+        assertEquals(parent.lifecycle, updated.lifecycle); assertEquals(1, downloads); assertEquals(2, loads)
+        profile = "other"
+        assertTrue(runCatching { installer.rediscoverInstalled(installer.reviewInstalled(updated)) }.isFailure)
+        assertEquals(2, loads); assertEquals(1, downloads)
+        val approved = installer.discoverApproved(installer.reviewInstalled(updated))
+        installer.commit(approved)
+        assertEquals(3, loads); assertEquals(1, downloads)
+        assertTrue(packages.load(profile, source(updated.currentCode!!, "First").ownerKey).parent.active)
+        profile = "viewer"
+        assertNotNull(sdkLogin())
+    }
+
+    @Test fun retainedRollbackUsesItsOwnExactArchiveAndDoesNotDownloadOrExecuteTheNewVersion() = runBlocking<Unit> {
+        val first = installer.approve(installer.review(offer))
+        bytes = fixtureArchive(8); refreshOffer(8)
+        val second = installer.approve(installer.review(offer))
+        assertEquals(first.currentCode!!.snapshotSha256, second.previousSha256)
+        assertEquals(2, downloads); assertEquals(2, loads)
+        val rollback = installer.reviewInstalled(second, rollback = true)
+        assertEquals(first.currentCode!!.artifact, rollback.code.artifact)
+        assertEquals(2, downloads); assertEquals(2, loads)
+        val restored = installer.commit(installer.discoverApproved(rollback))
+        assertEquals(first.currentCode!!.snapshotSha256, restored.currentCode!!.snapshotSha256)
+        assertEquals(second.currentCode!!.snapshotSha256, restored.previousSha256)
+        assertEquals(2, downloads); assertEquals(3, loads)
+        assertEquals(7L, packages.load(profile, source(restored.currentCode!!, "First").ownerKey).installation.versionCode)
+    }
+
+    @Test fun damagedInstalledBytesRequireSeparateReviewedRepairAndNormalUpdatesPreserveThem() = runBlocking<Unit> {
+        val parent = installer.approve(installer.review(offer))
+        val artifact = parent.currentCode!!.artifact
+        val installed = File(context.noBackupFilesDir, "native-extensions/${artifact.sha256}.native")
+        assertTrue(installed.setWritable(true)); installed.writeText("recovery fixture"); assertTrue(installed.setReadOnly())
+        assertTrue(runCatching { installer.reviewInstalled(parent) }.isFailure)
+        assertTrue(runCatching { installer.approve(installer.review(offer)) }.isFailure)
+        assertEquals("recovery fixture", installed.readText()); assertEquals(1, loads)
+        assertEquals(parent.lifecycle, packages.parent(packageKey)!!.lifecycle)
+        val repaired = installer.commit(installer.repairAndDiscoverApproved(installer.review(offer)))
+        assertEquals(parent.lifecycle, repaired.lifecycle); assertEquals(artifact, repaired.currentCode!!.artifact)
+        assertEquals(2, loads); assertEquals(installed, files.verifiedFile(artifact))
     }
 
     @Test fun changedListOrProfileCannotExecutePreviouslyReviewedBytes() = runBlocking<Unit> {
