@@ -24,9 +24,18 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         }, decode = ::decodeSourceMediaPage)
     }
 
-    suspend fun popular(owner: String, route: String, page: Int, category: String = "sub"): SourceMediaPage {
+    suspend fun homeSections(owner: String, route: String): List<SourceHomeSection> =
+        read(owner, route, SourceMethod.INFO, JsonArray(emptyList()), decode = ::decodeSourceHomeSections)
+
+    suspend fun popular(owner: String, route: String, page: Int, category: String = "sub", section: SourceHomeSection? = null): SourceMediaPage {
         require(page in 1..10_000 && category in setOf("sub", "dub"))
-        return read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject { put("page", page); put("category", category); put("dateRange", 7) }) }, decode = ::decodeSourceMediaPage)
+        section?.let { require(it.authority.installation.ownerKey == owner); sessions.requireCurrent(it.authority) }
+        val result = read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject {
+            put("page", page); put("category", category); put("dateRange", 7); section?.let { put("section", it.id) }
+        }) }, expectedProfile = section?.authority?.profileId, expectedConfiguration = section?.authority?.configurationSha256,
+            decode = ::decodeSourceMediaPage)
+        section?.let { sessions.requireCurrent(it.authority) }
+        return result
     }
 
     suspend fun detail(owner: String, route: String, item: SourceMediaItem, category: String = "sub"): SourceMediaDetail {

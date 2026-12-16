@@ -22,7 +22,7 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamCatalog.kt",
-      "adaptedSha256": "96717b850cb60922d98e7133e5c7c3e3f1f8e53f3f56689c83fe50db16b3cacd",
+      "adaptedSha256": "490b1bb638abef7848fb51b26152f75b5fd1a226d7cf275bcabcad8b2a1636e5",
       "adaptation": "Partial typed SDK conversion from reviewed search/detail/link/mappers lines744-1144. Retain original fields and sub/dub counts while using current paginated search first, explicit failure/cancellation, bounded native title/unit locator envelopes, anime-film kind, stable redirect identity and ordinary HLS/video headers/quality/subtitles. Do not copy name fallback, broad error swallowing, cross-category substitution, global cookie enrichment or unmanaged background link scope. Progressive sessions, full home/categories, cast/relations/verified tracker mapping, richer typed transport/large locators and actual product dispatch remain separate unfinished integration."
     },
     {
@@ -109,7 +109,7 @@
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "384c34192b47026e7ca4591a14fc606e9d4dced7f2d9baaa268b5447d5e9031a"
+      "adaptedSha256": "472c19f033dccb45292f3714bf3820fae5ecf730aaadc380b24fb4d064530e43"
     }
   ],
   "compatibilityPorts": [

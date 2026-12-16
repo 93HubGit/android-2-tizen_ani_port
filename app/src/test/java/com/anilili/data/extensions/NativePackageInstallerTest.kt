@@ -283,6 +283,18 @@ class NativePackageInstallerTest {
             assertTrue(runCatching { controller.installedSources("viewer") }.isFailure)
             profile = "viewer"
             val catalogue = SourceCatalogRepository(controller)
+            val sections = catalogue.homeSections(owner, "fixture-route")
+            assertEquals(listOf("Featured", "Featured"), sections.map { it.label })
+            assertEquals(2, sections.map { it.id }.distinct().size)
+            assertTrue(sections.all { EXTENSION_HASH.matches(it.id) })
+            assertEquals("Section 1 page 1", catalogue.popular(owner, "fixture-route", 1, section = sections.first()).items.single().title)
+            val nextCatalogue = catalogue.popular(owner, "fixture-route", 2, section = sections.last())
+            assertEquals("Section 2 page 2", nextCatalogue.items.single().title); assertEquals(false, nextCatalogue.hasMore)
+            assertTrue(runCatching { catalogue.popular(owner, "fixture-route", 1,
+                section = SourceHomeSection("0".repeat(64), "Forged", sections.first().authority)) }.isFailure)
+            profile = "other-viewer"
+            assertTrue(runCatching { catalogue.popular(owner, "fixture-route", 1, section = sections.first()) }.isFailure)
+            profile = "viewer"
             val item = catalogue.search(owner, "fixture-route", "catalogue-query", 1).items.single()
             assertEquals(MediaKind.ANIME, item.ref.kind); assertEquals("MOVIE", item.ref.format)
             val detail = catalogue.detail(owner, "fixture-route", item)
@@ -321,6 +333,7 @@ class NativePackageInstallerTest {
             assertTrue(runCatching { streaming.requireCurrent() }.isFailure)
             assertTrue(runCatching { controller.requireCurrent(video.authority) }.isFailure)
             assertTrue(runCatching { catalogue.search(owner, "fixture-route", "catalogue-query", 1) }.isFailure)
+            assertTrue(runCatching { catalogue.popular(owner, "fixture-route", 1, section = sections.first()) }.isFailure)
         } finally { playback?.close(); controller.close() }
     }
 

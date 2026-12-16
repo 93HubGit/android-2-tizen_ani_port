@@ -47,6 +47,7 @@ internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Bo
 
 internal data class SourceBrowseState(
     val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
+    val homeSections: List<SourceHomeSection> = emptyList(), val homeSection: SourceHomeSection? = null,
     val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
     val reader: SourceNovelReaderState? = null,
@@ -219,25 +220,37 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun current(number: Long, snapshot: Pair<String?, Long>) = visible.value && generation == number && stamp() == snapshot
 
     fun refresh() { load(1, _state.value.query.trim()) }
+    fun homeSection(id: String) {
+        if (_state.value.busy || _state.value.homeSections.none { it.id == id }) return
+        _state.update { it.copy(query = "") }
+        load(1, "", id)
+    }
     fun more() {
         val before = _state.value
         if (!before.busy && before.more) load(before.page + 1, before.submittedQuery)
     }
-    private fun load(page: Int, query: String) {
+    private fun load(page: Int, query: String, sectionId: String? = _state.value.homeSection?.id) {
         val number = if (page > 1 && resultStamp != stamp()) 1 else page
-        if (number == 1) {
-            captureVideoPosition()
-            flushProgress()
-            _state.value.video?.let { videoProgress.release(it) }
-            _state.value.imageReader?.close()
-            _state.value.reader?.images?.close()
-            _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
-                reader = null, imageReader = null, video = null, submittedQuery = query) }
-        }
+        if (number == 1) captureVideoPosition()
         launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.") { epoch, snapshot ->
+            if (number == 1) {
+                if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+                _state.value.video?.let { videoProgress.release(it) }
+                _state.value.imageReader?.close()
+                _state.value.reader?.images?.close()
+                _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
+                    reader = null, imageReader = null, video = null, submittedQuery = query) }
+            }
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
             val result = if (query.isNotEmpty()) catalogue.search(owner, route, query, number, category) else {
-                try { catalogue.popular(owner, route, number, category) }
+                val sections = if (number == 1) {
+                    try { catalogue.homeSections(owner, route) }
+                    catch (_: SourceMethodUnavailable) { emptyList() }
+                } else _state.value.homeSections
+                if (!current(epoch, snapshot)) return@launch
+                val section = sections.firstOrNull { it.id == sectionId } ?: sections.firstOrNull()
+                _state.update { it.copy(homeSections = sections, homeSection = section) }
+                try { catalogue.popular(owner, route, number, category, section) }
                 catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category) }
             }
             if (current(epoch, snapshot)) {

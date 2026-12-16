@@ -60,6 +60,17 @@ class TrustedNativeFixturePlugin : Plugin() {
     class First : MainAPI() {
         override var name = "Shared display name"
         override var mainUrl = "https://first.example.invalid"
+        override val hasMainPage = true
+        override val mainPage = listOf(MainPageData("Featured", "private-home-one", true), MainPageData("Featured", "private-home-two", false))
+        override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+            val section = when (request.data) {
+                "private-home-one" -> { check(request.horizontalImages); 1 }
+                "private-home-two" -> { check(!request.horizontalImages); 2 }
+                else -> error("Unexpected native home request")
+            }
+            return newHomePageResponse(request, listOf(newMovieSearchResponse("Section $section page $page",
+                "$mainUrl/section/$section/$page", TvType.AnimeMovie)), hasNext = page == 1)
+        }
         override suspend fun search(query: String): List<SearchResponse> {
             if (query == "catalogue-query") return listOf(newMovieSearchResponse("Native anime film", "https://first.example.invalid/film", TvType.AnimeMovie))
             check(query == "fixture-query")

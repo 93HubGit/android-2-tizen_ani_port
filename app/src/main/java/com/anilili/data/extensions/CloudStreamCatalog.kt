@@ -17,7 +17,12 @@ internal suspend fun cloudStreamCall(api: MainAPI, source: NativeSourceDescripti
     fun options(index: Int) = arguments.getOrNull(index)?.extensionObject() ?: JsonObject(emptyMap())
     fun category(index: Int) = options(index).sourceText("category", 3).orEmpty().ifEmpty { "sub" }.also { require(it in setOf("sub", "dub")) }
     return when (method) {
-        SourceMethod.INFO -> buildJsonObject { put("name", source.name); put("id", source.sourceId); put("lang", api.lang) }
+        SourceMethod.INFO -> buildJsonObject {
+            put("name", source.name); put("id", source.sourceId); put("lang", api.lang)
+            put("homeSections", JsonArray(cloudStreamHomeSections(api).map { (id, section) -> buildJsonObject {
+                put("id", id); put("label", section.name.ifBlank { "Catalogue" })
+            } }))
+        }
         SourceMethod.SEARCH -> {
             val query = text(0).also { require(it.length <= 512) }; val page = arguments[1].extensionInteger(1, 10000).toInt()
             val result = try { api.search(query, page) }
@@ -31,7 +36,10 @@ internal suspend fun cloudStreamCall(api: MainAPI, source: NativeSourceDescripti
         SourceMethod.POPULAR, SourceMethod.HOME, SourceMethod.HOME_PAGE -> {
             check(api.hasMainPage) { "Native source has no home catalogue" }
             val opts = options(0); val page = opts["page"]?.extensionInteger(1, 10000)?.toInt() ?: 1
-            val section = api.mainPage.firstOrNull() ?: error("Native source has no home section")
+            val sections = cloudStreamHomeSections(api)
+            val selected = opts.sourceText("section", 64)
+            val section = if (selected == null) sections.firstOrNull()?.second else sections.singleOrNull { it.first == selected }?.second
+            checkNotNull(section) { "Native source catalogue selection changed" }
             val response = api.getMainPage(page, MainPageRequest(section.name, section.data, section.horizontalImages))
                 ?: error("Native source home did not return a result")
             val items = response.items.flatMap { it.list }; cataloguePage(items, response.hasNext, source)
@@ -82,6 +90,20 @@ internal suspend fun cloudStreamCall(api: MainAPI, source: NativeSourceDescripti
             }
         }
         else -> throw SourceMethodUnavailable(method)
+    }
+}
+
+/** Do not send configured request URLs/data to the UI or accept arbitrary request data back. */
+private fun cloudStreamHomeSections(api: MainAPI): List<Pair<String, MainPageData>> {
+    if (!api.hasMainPage) return emptyList()
+    val sections = api.mainPage.toList()
+    require(sections.size <= 128) { "Native home section limit" }
+    return sections.mapIndexed { index, section ->
+        require(section.name.length <= 160 && section.name.none { it < ' ' } && section.data.length <= 8192)
+        val id = extensionSha256(extensionCanonical(buildJsonArray {
+            add(index); add(section.name); add(section.data); add(section.horizontalImages)
+        }))
+        id to section
     }
 }
 

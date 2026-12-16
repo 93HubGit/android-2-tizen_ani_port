@@ -28,6 +28,30 @@ class CloudStreamCatalogTest {
         add(locator); add(buildJsonObject { put("category", category) })
     }
 
+    @Test fun homeMetadataIsBoundedAndNeverExposesRequestDataOrAcceptsAReplacedSelector() = runBlocking<Unit> {
+        var declared = listOf(MainPageData("Featured", "private-home-token", true))
+        var requests = 0
+        val api = object : MainAPI() {
+            override val hasMainPage = true
+            override val mainPage get() = declared
+            override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+                requests++
+                assertEquals("private-home-token", request.data); assertTrue(request.horizontalImages)
+                return newHomePageResponse(request, emptyList(), false)
+            }
+        }
+        val info = cloudStreamCall(api, source, SourceMethod.INFO, JsonArray(emptyList()))
+        assertFalse(info.toString().contains("private-home-token"))
+        val selector = info.jsonObject.getValue("homeSections").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content
+        val arguments = buildJsonArray { add(buildJsonObject { put("section", selector); put("page", 3) }) }
+        cloudStreamCall(api, source, SourceMethod.POPULAR, arguments); assertEquals(1, requests)
+        declared = listOf(MainPageData("Featured", "changed-private-token", true))
+        assertTrue(runCatching { cloudStreamCall(api, source, SourceMethod.POPULAR, arguments) }.isFailure)
+        assertEquals(1, requests)
+        declared = List(129) { MainPageData("Section $it", "request-$it") }
+        assertTrue(runCatching { cloudStreamCall(api, source, SourceMethod.INFO, JsonArray(emptyList())) }.isFailure)
+    }
+
     @Test fun progressiveSdkSnapshotsAreEarlyBoundedAndFrozenAfterCancellation() = runBlocking<Unit> {
         var late: ((ExtractorLink) -> Unit)? = null
         var drained = false
