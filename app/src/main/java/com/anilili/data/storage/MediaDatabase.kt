@@ -151,7 +151,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             createAnimeResumeIndex(db)
         }
-        createTrackerWorkReviewTable(db)
+        if (oldVersion < 12) createTrackerWorkReviewTable(db)
         if (oldVersion < 13) createNativeRepositoryMetadataTables(db)
     }
 

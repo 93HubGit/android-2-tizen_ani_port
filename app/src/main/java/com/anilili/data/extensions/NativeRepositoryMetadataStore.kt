@@ -125,7 +125,7 @@ internal class NativeRepositoryMetadataStore(private val database: MediaDatabase
         return database.registryTransaction {
             val repository = root(url)?.takeIf { it.active } ?: return@registryTransaction emptyList()
             query("extension_native_offers", null, "base_url=?", arrayOf(url), null, null,
-                "display_name COLLATE NOCASE,package_key,offer_key", "$limit OFFSET $offset").use { rows ->
+                "display_name COLLATE NOCASE,package_key,offer_key", "$offset,$limit").use { rows ->
                 buildList {
                     while (rows.moveToNext()) {
                         add(readOffer(repository, rows))

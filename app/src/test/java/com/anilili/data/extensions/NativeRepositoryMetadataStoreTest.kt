@@ -166,6 +166,9 @@ class NativeRepositoryMetadataStoreTest {
         })
         database.transaction("viewer") { activateBinding(CloudBinding("account", "remote")); put(row) }
         val pending = database.transaction("viewer") { outbox() }
+        val signed = registry.add(ExtensionRepositoryTrust.Official)
+        val receipt = TrackerWorkReceipt(java.util.UUID.randomUUID().toString(), null, null, null, buildJsonObject { put("valid", true) })
+        val retained = database.retainTrackerWork(receipt, TrackerWorkReason.UNKNOWN_ORIGIN)
         database.writableDatabase.apply {
             execSQL("DROP TABLE extension_native_offers"); execSQL("DROP TABLE extension_native_lists"); execSQL("DROP TABLE extension_native_repositories")
             version = 12
@@ -173,6 +176,7 @@ class NativeRepositoryMetadataStoreTest {
         reopen()
         assertEquals(MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         database.transaction("viewer") { assertEquals(row, entity(row.collection, row.key)); assertEquals(pending, outbox()) }
+        assertEquals(signed, registry.repositories().single()); assertEquals(retained, database.trackerWorkReceipt(receipt.workId))
         assertTrue(registry.cloudStreamRepositories().isEmpty()); assertTrue(registry.installedSources().isEmpty())
         val repo = add(); registry.cacheCloudStreamOffers(registry.cloudStreamList(repo, list), offers(repo))
         database.transaction("viewer") { assertEquals(row, entity(row.collection, row.key)); assertEquals(pending, outbox()) }
