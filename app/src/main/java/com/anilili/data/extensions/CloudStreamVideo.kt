@@ -1,0 +1,64 @@
+@file:OptIn(com.lagradost.cloudstream3.Prerelease::class, com.lagradost.cloudstream3.InternalAPI::class)
+
+package com.anilili.data.extensions
+
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.utils.DrmExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkPlayList
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+/** Typed SDK conversion retains subtitle headers outside the script JSON contract. */
+internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<SourceVideoSource> {
+    require(arguments.size in 1..2)
+    val locator = arguments[0].extensionString(8192)
+    val data = CloudStreamLocator.unit(locator)
+    val audio = CloudStreamLocator.unitAudio(locator)
+    val requested = arguments.getOrNull(1)?.extensionObject()?.sourceText("category", 3)
+    require(requested == null || requested in setOf("sub", "dub"))
+    require(audio == null || requested == null || requested == audio) { "Native unit audio selection changed" }
+    val operation = currentCoroutineContext()
+    val lock = Any()
+    val links = mutableListOf<JsonObject>()
+    val subtitles = mutableListOf<SourceVideoSubtitle>()
+    var finished = false
+    var bytes = 0L
+    fun account(value: JsonElement) {
+        bytes += extensionCanonical(value).size
+        require(bytes <= 4L * 1024 * 1024) { "Native video metadata limit" }
+    }
+    val ok = api.loadLinks(data, false, { subtitle -> synchronized(lock) {
+        operation.ensureActive(); check(!finished); require(subtitles.size < 256)
+        val url = subtitle.url.also { require(it.length <= 8192); requireSourceUrl(it.toHttpUrl()) }
+        val language = JsonPrimitive(subtitle.lang).extensionString(128)
+        val rawHeaders = JsonObject(subtitle.headers.orEmpty().toMap().mapValues { JsonPrimitive(it.value) })
+        val headers = sourceRequestHeaders(rawHeaders)
+        account(buildJsonObject { put("url", url); put("lang", language); put("headers", rawHeaders) })
+        subtitles += SourceVideoSubtitle(url, language, null, null, null, false, headers)
+    } }, { link -> synchronized(lock) {
+        operation.ensureActive(); check(!finished); require(links.size < 500)
+        require(link !is DrmExtractorLink && link !is ExtractorLinkPlayList && link.audioTracks.isEmpty()
+            && link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.DASH, ExtractorLinkType.VIDEO)) { "Native stream needs additional typed capabilities" }
+        val row = buildJsonObject {
+            put("url", link.url); put("label", link.name); audio?.let { put("kind", it) }
+            if (link.quality > 0 && link.quality != 400) put("quality", "${link.quality}p")
+            put("container", when (link.type) { ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "mp4" })
+            put("headers", JsonObject(link.getAllHeaders().toMap().mapValues { JsonPrimitive(it.value) }))
+        }
+        account(row); links += row
+    } })
+    operation.ensureActive()
+    val snapshot = synchronized(lock) {
+        finished = true
+        check(ok || links.isNotEmpty()) { "Native source could not resolve playback" }
+        require(links.size.toLong() * subtitles.size <= 2000) { "Native subtitle reference limit" }
+        JsonArray(links.toList()) to subtitles.toList()
+    }
+    return decodeSourceVideoSources(snapshot.first).map { video ->
+        SourceVideoSource(video.url, video.quality, video.label, video.container, video.headers, video.audio,
+            video.audioLanguage, snapshot.second, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds)
+    }
+}

@@ -278,6 +278,8 @@ class NativePackageInstallerTest {
             val unit = catalogue.units(owner, "fixture-route", detail.item).single()
             val video = catalogue.streams(owner, "fixture-route", unit)
             assertEquals("1080p", video.sources.single().quality); assertEquals(SourceVideoContainer.HLS, video.sources.single().container)
+            assertEquals("native-subtitle-fixture", video.sources.single().subtitles.single().headers["Cookie"])
+            assertEquals(SourceVideoAudio.UNKNOWN, video.sources.single().audio)
             controller.requireCurrent(video.authority)
             packages.uninstall(parent)
             assertTrue(runCatching { controller.requireCurrent(video.authority) }.isFailure)

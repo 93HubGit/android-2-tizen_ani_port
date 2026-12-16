@@ -6,6 +6,9 @@ import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.data.extensions.SourceVideoResource
 import com.anilili.data.extensions.SourceVideoTransport
 import com.anilili.data.extensions.requireSourceUrl
+import com.anilili.data.extensions.sourceRequestHeaders
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -99,10 +102,12 @@ internal object LocalStreamProxy {
                 .addInterceptor { chain -> sourceResponse(key, chain.request(), chain.call()) }.build()
         }
         val url = registerReference(remote, resource)
-        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false): String {
+        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false,
+            headers: Headers = Headers.Builder().build()): String {
             val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
                 catch (_: Exception) { throw IOException("Source playback reference unavailable") }
-            return register(address, emptyMap(), boundPort, this, resource, adjustSubtitleTiming)
+            val checked = sourceRequestHeaders(JsonObject(headers.names().associateWith { JsonPrimitive(headers.values(it).joinToString(", ")) }))
+            return register(address, checked.names().associateWith { checked.values(it).joinToString(", ") }, boundPort, this, resource, adjustSubtitleTiming)
         }
         override fun close() = synchronized(this) {
             if (!retired) {
@@ -242,7 +247,9 @@ internal object LocalStreamProxy {
                 request.headers.forEach { (name, value) -> if (name.lowercase() in FORWARDABLE) builder.header(name, value) }
                 if (request.method == "HEAD") builder.head()
             }
-            val upstreamCall = source.upstream.newCall(builder.build(), entry.resource)
+            val upstreamCall = source.upstream.newCall(builder.build(), entry.resource, Headers.Builder().apply {
+                entry.headers.forEach { (name, value) -> add(name, value) }
+            }.build())
             if (nativeCall != null) {
                 source.nativePending[nativeCall] = upstreamCall
                 releasePending = { source.nativePending.remove(nativeCall, upstreamCall) }
@@ -356,10 +363,11 @@ internal object LocalStreamProxy {
         require(!adjustSubtitleTiming || source != null && resource == SourceVideoResource.SUBTITLES)
         if (source != null) check(!source.retired && serverSocket?.isClosed == false && source.boundPort == this.port) { "Source playback relay retired" }
         val entry = Entry(url, headers, source, resource, adjustSubtitleTiming)
+        val weight = url.length.toLong() + headers.entries.sumOf { it.key.length.toLong() + it.value.length }
         val token = tokens.computeIfAbsent(entry) {
             if (source != null) {
-                check(source.references < 10_000 && source.characters + url.length <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
-                source.references++; source.characters += url.length
+                check(source.references < 10_000 && source.characters + weight <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
+                source.references++; source.characters += weight
             }
             freshToken().also { entries[it] = entry }
         }

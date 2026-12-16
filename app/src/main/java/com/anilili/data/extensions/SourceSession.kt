@@ -26,8 +26,18 @@ internal enum class SourceMethod(val function: String, val fallback: String? = n
 internal class SourceMethodUnavailable(val method: SourceMethod) : IllegalStateException("Source method unavailable: ${method.function}")
 
 /** Engine calls retain the controller's installed authority, profile, configuration and route. */
+internal sealed class SourceInvocation {
+    class Json(val value: JsonElement) : SourceInvocation()
+    class NativeVideo(sources: List<SourceVideoSource>) : SourceInvocation() {
+        val sources = sources.toList()
+        init { require(this.sources.size <= 500 && this.sources.sumOf { it.subtitles.size.toLong() } <= 2000) }
+        override fun toString() = "NativeVideoInvocation"
+    }
+}
+
 internal interface SourceSession {
     suspend fun call(method: SourceMethod, arguments: JsonArray = JsonArray(emptyList()), timeoutMillis: Int = 15_000): JsonElement
+    suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation = SourceInvocation.Json(call(method, arguments, timeoutMillis))
     suspend fun close()
 }
 

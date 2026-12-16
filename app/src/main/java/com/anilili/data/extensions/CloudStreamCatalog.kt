@@ -128,7 +128,8 @@ private fun cloudStreamEpisodes(response: LoadResponse, category: String): JsonA
     }
     require(episodes.size <= 20000)
     return JsonArray(episodes.map { episode -> buildJsonObject {
-        put("id", extensionSha256(episode.data.toByteArray(Charsets.UTF_8))); put("url", CloudStreamLocator.encodeUnit(episode.data))
+        put("id", extensionSha256(episode.data.toByteArray(Charsets.UTF_8)))
+        put("url", CloudStreamLocator.encodeUnit(episode.data, category.takeIf { response is AnimeLoadResponse }))
         put("title", episode.name ?: episode.episode?.let { "Episode $it" } ?: "Episode")
         episode.episode?.let { put("number", it) }; episode.season?.takeIf { it >= 0 }?.let { put("season", it) }
         episode.posterUrl?.let { put("thumbnail", it) }; episode.description?.let { put("description", it) }
@@ -140,14 +141,26 @@ private fun cloudStreamEpisodes(response: LoadResponse, category: String): JsonA
 internal object CloudStreamLocator {
     internal class Title(val id: String, val request: String)
     fun encodeTitle(id: String, request: String): String = encode(buildJsonObject { put("kind", "title"); put("id", id); put("request", request) })
-    fun encodeUnit(data: String): String = encode(buildJsonObject { put("kind", "unit"); put("data", data) })
+    fun encodeUnit(data: String, audio: String? = null): String = encode(buildJsonObject {
+        require(audio == null || audio in setOf("sub", "dub"))
+        put("kind", "unit"); put("data", data); audio?.let { put("audio", it) }
+    })
     fun title(value: String): Title {
         val root = decode(value); root.fields("kind", "id", "request"); require(root["kind"] == JsonPrimitive("title"))
         return Title(root.getValue("id").extensionString(64, EXTENSION_HASH), root.getValue("request").extensionString(8192))
     }
     fun unit(value: String): String {
-        val root = decode(value); root.fields("kind", "data"); require(root["kind"] == JsonPrimitive("unit"))
+        val root = unitValue(value)
         return root.getValue("data").extensionString(8192)
+    }
+    fun unitAudio(value: String): String? = unitValue(value).sourceText("audio", 3)
+    private fun unitValue(value: String): JsonObject {
+        val root = decode(value)
+        if ("audio" in root) {
+            root.fields("kind", "data", "audio"); require(root.getValue("audio").extensionString(3) in setOf("sub", "dub"))
+        } else root.fields("kind", "data")
+        require(root["kind"] == JsonPrimitive("unit"))
+        return root
     }
     private fun encode(value: JsonObject) = value.toString().also { require(it.length <= 8192) }
     private fun decode(value: String) = extensionJson(value.toByteArray(Charsets.UTF_8), 32 * 1024)

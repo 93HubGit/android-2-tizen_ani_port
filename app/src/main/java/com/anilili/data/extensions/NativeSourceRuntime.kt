@@ -29,7 +29,18 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
             check(actual.authoritySha256 == installed.authoritySha256) { "Native source installation changed" }
             currentCoroutineContext().ensureActive()
         }
-        override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = coroutineScope {
+        override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement =
+            invokeOwned(method, arguments, timeoutMillis) { loaded ->
+                loaded.call(installed.source, method, arguments).also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
+            }
+
+        override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation =
+            if (method == SourceMethod.STREAMS) invokeOwned(method, arguments, timeoutMillis) { loaded ->
+                SourceInvocation.NativeVideo(loaded.video(installed.source, arguments))
+            } else SourceInvocation.Json(call(method, arguments, timeoutMillis))
+
+        private suspend fun <T> invokeOwned(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
+            action: suspend (CloudStreamPluginLoader.Loaded) -> T): T = coroutineScope {
             require(timeoutMillis in 1..60000 && extensionCanonical(arguments).size <= 1024 * 1024)
             method.capability?.let { require(it in installed.source.capabilities) }
             val job = currentCoroutineContext().job
@@ -48,7 +59,7 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                         loader.withPlugin(archive, code.packageKey, privateContext, requireCurrent = {
                             privateContext.requireCurrent(); current()
                         }, network = network.client) { loaded ->
-                            loaded.call(installed.source, method, arguments).also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
+                            action(loaded)
                         }
                     }
                 }

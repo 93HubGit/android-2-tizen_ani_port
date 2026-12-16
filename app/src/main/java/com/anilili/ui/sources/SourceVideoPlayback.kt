@@ -44,7 +44,7 @@ internal fun sourceVideoMedia(source: SourceVideoSource, transport: SourceVideoT
         val tracks = source.subtitles.sortedByDescending { it.isDefault }.map { subtitle ->
             val mime = requireNotNull(sourceSubtitleMime(subtitle))
             SubtitleItem(relay.registerReference(subtitle.url, SourceVideoResource.SUBTITLES,
-                adjustSubtitleTiming = kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) >= .05), subtitle.displayLabel,
+                adjustSubtitleTiming = kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) >= .05, headers = subtitle.headers), subtitle.displayLabel,
                 subtitle.language, mimeType = mime)
         }
         return SourceVideoMedia(relay, StreamItem(relay.url, type, source.quality,

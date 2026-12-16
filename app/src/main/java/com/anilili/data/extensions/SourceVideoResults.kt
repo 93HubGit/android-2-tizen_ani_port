@@ -12,7 +12,7 @@ internal enum class SourceVideoContainer { HLS, DASH, MP4, TORRENT, UNKNOWN }
 internal enum class SourceVideoAudio { SUB, DUB, RAW, UNKNOWN }
 
 internal class SourceVideoSubtitle(val url: String, val language: String, val label: String?, val providerName: String?,
-    val format: String?, val isDefault: Boolean) {
+    val format: String?, val isDefault: Boolean, val headers: Headers = Headers.Builder().build()) {
     val displayLabel: String get() = (label ?: language) + providerName?.trim()?.takeIf(String::isNotEmpty)?.let { " · $it" }.orEmpty()
     override fun toString() = "SourceVideoSubtitle"
 }

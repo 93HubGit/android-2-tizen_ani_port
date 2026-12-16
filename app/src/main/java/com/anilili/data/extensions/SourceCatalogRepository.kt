@@ -52,11 +52,14 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
 
     suspend fun streams(owner: String, route: String, unit: SourceMediaUnit, category: String = "sub"): SourceVideoResult {
         require(unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null && category in setOf("sub", "dub"))
-        return read(owner, route, SourceMethod.STREAMS, buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
-            unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
-            origin.requireOwned(unit.media)
-            SourceVideoResult(decodeSourceVideoSources(value), requireNotNull(origin.resourceAuthority))
-        }
+        check(unit.configurationSha256 != null) { "Private source locator needs a current configuration binding" }
+        val result = sessions.callWithReceipt(owner, route, SourceMethod.STREAMS,
+            buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
+            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256)
+        SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
+        val sources = result.nativeVideo ?: decodeSourceVideoSources(result.value)
+        sessions.requireCurrent(result)
+        return SourceVideoResult(sources, result.resources)
     }
 
     suspend fun text(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): SourceChapterText {

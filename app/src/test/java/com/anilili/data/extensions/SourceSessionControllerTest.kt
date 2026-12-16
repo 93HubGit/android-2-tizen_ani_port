@@ -144,6 +144,18 @@ class SourceSessionControllerTest {
         assertEquals(0, created.get()); assertEquals(0, live.get())
     }
 
+    @Test fun signedBackendCannotMintTypedNativeVideoResources() = runBlocking<Unit> {
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = JsonNull
+            override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation = SourceInvocation.NativeVideo(emptyList())
+            override suspend fun close() = Unit
+        } })
+        val failure = runCatching { runtime.callWithReceipt(first.ownerKey, "native-forgery", SourceMethod.STREAMS) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals("Typed native resources require installed native execution", failure?.message)
+        assertEquals(0, created.get())
+    }
+
     @After fun close() = runBlocking<Unit> {
         controller?.close()
         assertEquals(0, live.get())

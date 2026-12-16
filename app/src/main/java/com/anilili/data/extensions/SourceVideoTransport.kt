@@ -36,6 +36,9 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     private val verification = SupervisorJob()
     private val calls = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
     private val transfers = Semaphore(2, true)
+    private class ReferenceHeaders(val target: HttpUrl, val headers: Headers) {
+        override fun toString() = "SourceReferenceHeaders"
+    }
     @Volatile private var checkedAt = 0L
     private val client = sourceHttpClient(transport).newBuilder().retryOnConnectionFailure(false)
         .callTimeout(0, TimeUnit.MILLISECONDS).readTimeout(15, TimeUnit.SECONDS)
@@ -56,7 +59,11 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     }
 
     override fun newCall(request: Request): Call = client.newCall(request)
-    fun newCall(request: Request, resource: SourceVideoResource): Call = client.newCall(request.newBuilder().tag(SourceVideoResource::class.java, resource).build())
+    fun newCall(request: Request, resource: SourceVideoResource, headers: Headers = Headers.Builder().build()): Call {
+        val checked = sourceRequestHeaders(JsonObject(headers.names().associateWith { JsonPrimitive(headers.values(it).joinToString(", ")) }))
+        return client.newCall(request.newBuilder().tag(SourceVideoResource::class.java, resource)
+            .tag(ReferenceHeaders::class.java, ReferenceHeaders(request.url, checked)).build())
+    }
     internal fun requireCurrent() = current(true)
     internal fun checkCurrent() = current()
     internal val subtitleSkewSeconds: Double get() = source.subtitleSkewSeconds ?: 0.0
@@ -80,6 +87,16 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
                     removeHeader(name); sourceHeaders.values(name).forEach { addHeader(name, it) }
                 } }
             }.build() else request.newBuilder().headers(sourceCrossOriginHeaders(request.headers)).build()
+            // Owned reference headers apply only to their original URL. Redirects strip secrets
+            // through the same cross-origin policy as ordinary source requests.
+            request.tag(ReferenceHeaders::class.java)?.let { reference ->
+                require(reference.target == request.url)
+                request = request.newBuilder().apply {
+                    reference.headers.forEach { (name, value) ->
+                        if (!name.equals("Range", true) || request.header(name) == null) header(name, value)
+                    }
+                }.build()
+            }
             for (redirect in 0..5) {
                 current(true); requireSourceUrl(request.url)
                 val response = chain.proceed(request)

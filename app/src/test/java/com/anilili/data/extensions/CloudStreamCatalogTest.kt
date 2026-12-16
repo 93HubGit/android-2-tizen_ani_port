@@ -147,4 +147,48 @@ class CloudStreamCatalogTest {
         assertEquals("Native stream requires typed transport", failure?.message)
         assertFalse(failure.toString().contains("a".repeat(32)))
     }
+
+    @Test fun typedVideoSnapshotsSubtitleHeadersAndUsesResolvedUnitAudioOnly() = runBlocking<Unit> {
+        var late: ((SubtitleFile) -> Unit)? = null
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                assertEquals("opaque", data); late = subtitleCallback
+                val subtitle = newSubtitleFile("English", "https://subtitle.example/en.vtt") { headers = mapOf("Cookie" to "subtitle-private-fixture") }
+                subtitleCallback(subtitle); subtitle.headers = mapOf("Cookie" to "changed"); subtitle.url = "https://changed.example/caption"
+                val link = newExtractorLink("fixture", "Mirror", "https://video.example/master.m3u8", ExtractorLinkType.M3U8) { quality = 1080 }
+                callback(link); link.headers = mapOf("Cookie" to "late-change"); link.quality = 720
+                return true
+            }
+        }
+        val arguments = buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque", "dub")); add(buildJsonObject { put("category", "dub") }) }
+        val video = cloudStreamVideo(api, arguments).single()
+        assertEquals(SourceVideoAudio.DUB, video.audio); assertEquals("1080p", video.quality); assertNull(video.headers["Cookie"])
+        assertEquals("https://subtitle.example/en.vtt", video.subtitles.single().url)
+        assertEquals("subtitle-private-fixture", video.subtitles.single().headers["Cookie"])
+        assertTrue(runCatching { late!!.invoke(newSubtitleFile("late", "https://subtitle.example/late")) }.isFailure)
+        val unknown = cloudStreamVideo(api, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")); add(buildJsonObject { put("category", "dub") }) }).single()
+        assertEquals(SourceVideoAudio.UNKNOWN, unknown.audio)
+        assertTrue(runCatching { cloudStreamVideo(api, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque", "sub")); add(buildJsonObject { put("category", "dub") }) }) }.isFailure)
+    }
+
+    @Test fun typedVideoRejectsUnsafeSubtitleHeadersAndRichLinkDowngrade() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                subtitleCallback(newSubtitleFile("English", "https://subtitle.example/en.vtt") { headers = mapOf("Host" to "private.example") })
+                return true
+            }
+        }
+        val args = buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }
+        assertTrue(runCatching { cloudStreamVideo(api, args) }.isFailure)
+        val drm = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                callback(newDrmExtractorLink("fixture", "Protected", "https://video.example/manifest.mpd", ExtractorLinkType.DASH,
+                    androidx.media3.common.C.CLEARKEY_UUID) { kid = "a".repeat(32); key = "b".repeat(32) })
+                return true
+            }
+        }
+        val failure = runCatching { cloudStreamVideo(drm, args) }.exceptionOrNull()
+        assertEquals("Native stream needs additional typed capabilities", failure?.message)
+        assertFalse(failure.toString().contains("b".repeat(32)))
+    }
 }

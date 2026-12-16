@@ -15,7 +15,8 @@ internal class SourceResourceAuthority(val installation: InstalledExtensionSourc
 }
 
 internal class SourceCallResult(val installation: InstalledExtensionSource, val source: SourceDescriptor,
-    val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement) {
+    val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement,
+    val nativeVideo: List<SourceVideoSource>? = null) {
     val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"
 }
@@ -150,9 +151,13 @@ internal class SourceSessionController(
                                 && configuration(configurationValues(installed.installation)) == binding.configuration) { "Source changed during preparation" }
                             ensureActive()
                             if (background && playing.value) throw SourceWorkCancelled()
-                            val value = requireNotNull(entry.session).call(method, arguments, timeoutMillis)
+                            val invocation = requireNotNull(entry.session).invoke(method, arguments, timeoutMillis)
+                            check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {
+                                "Typed native resources require installed native execution"
+                            }
                             val result = SourceCallResult(installed.installation, installed.source, request.key.first,
-                                installed.authoritySha256, binding.configuration, value)
+                                installed.authoritySha256, binding.configuration, (invocation as? SourceInvocation.Json)?.value ?: JsonNull,
+                                (invocation as? SourceInvocation.NativeVideo)?.sources)
                             requireCurrent(result)
                             ensureActive()
                             result

@@ -224,6 +224,41 @@ class SourceVideoProxyTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun nativeSubtitleReferencesKeepExactPrivateHeadersAndStripThemOnCrossHostRedirect() {
+        val source = session()
+        val headers = Headers.Builder().add("Cookie", "subtitle-private-fixture").add("Authorization", "subtitle-auth-fixture")
+            .add("Range", "bytes=999-").build()
+        val caption = source.registerReference("https://subtitles.example/caption", SourceVideoResource.SUBTITLES, headers = headers)
+        val other = source.registerReference("https://subtitles.example/caption", SourceVideoResource.SUBTITLES,
+            headers = Headers.Builder().add("Cookie", "different-private-fixture").build())
+        assertNotEquals(caption, other); assertFalse(caption.contains("private")); assertFalse(caption.contains("subtitles.example"))
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "https://redirect.example/caption"))
+        server.enqueue(MockResponse().setBody("caption"))
+        LocalStreamProxy.sourceCalls(source.key).newCall(Request.Builder().url(caption).header("Range", "bytes=1-")
+            .header("Cookie", "player-injected").build()).execute().use { assertEquals("caption", it.body!!.string()) }
+        val initial = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("subtitle-private-fixture", initial.getHeader("Cookie")); assertEquals("subtitle-auth-fixture", initial.getHeader("Authorization"))
+        assertEquals("bytes=1-", initial.getHeader("Range"))
+        val redirected = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertNull(redirected.getHeader("Cookie")); assertNull(redirected.getHeader("Authorization")); assertEquals("bytes=1-", redirected.getHeader("Range"))
+        server.enqueue(MockResponse().setBody("other"))
+        LocalStreamProxy.sourceCalls(source.key).newCall(Request.Builder().url(other).build()).execute().use { assertEquals("other", it.body!!.string()) }
+        assertEquals("different-private-fixture", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Cookie"))
+        source.close()
+        blocked { LocalStreamProxy.sourceCalls(source.key).newCall(Request.Builder().url(caption).build()).execute().close() }
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun privateReferenceHeadersShareTheExistingRelayMemoryBudget() {
+        val source = session()
+        val large = Headers.Builder().add("X-Fixture", "x".repeat(8000)).build()
+        assertTrue(runCatching { repeat(500) { source.registerReference("https://subtitles.example/$it", SourceVideoResource.SUBTITLES, headers = large) } }.isFailure)
+        assertTrue(source.references < 300); assertTrue(source.characters <= 2L * 1024 * 1024)
+        assertTrue(runCatching { source.registerReference("https://subtitles.example/unsafe", SourceVideoResource.SUBTITLES,
+            headers = Headers.Builder().add("Host", "private.example").build()) }.isFailure)
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun cancellingANativeCallCancelsOnlyItsOwnedPendingHttpsCall() {
         val source = session()
         val calls = LocalStreamProxy.sourceCalls(source.key)
