@@ -24,9 +24,12 @@ internal class NativeSourceRequestHeaders(private val cookies: CookieJar) : Inte
             if (scope.crossedOrigin) {
                 // Keep transport framing already supplied by OkHttp; drop arbitrary source credentials.
                 val safeHeaders = sourceCrossOriginHeaders(request.headers).newBuilder()
-                for (name in listOf("Host", "Connection", "Accept-Encoding", "Content-Type", "Content-Length", "Transfer-Encoding")) {
+                for (name in listOf("Connection", "Accept-Encoding", "Content-Type", "Content-Length", "Transfer-Encoding")) {
                     request.header(name)?.let { safeHeaders.set(name, it) }
                 }
+                val host = request.url.host.let { if (':' in it) "[$it]" else it }
+                val defaultPort = if (request.url.isHttps) 443 else 80
+                safeHeaders.set("Host", if (request.url.port == defaultPort) host else "$host:${request.url.port}")
                 val matching = cookies.loadForRequest(request.url)
                 if (matching.isNotEmpty()) safeHeaders.set("Cookie", matching.joinToString("; ") { "${it.name}=${it.value}" })
                 headers(safeHeaders.build())
