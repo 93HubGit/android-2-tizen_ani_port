@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 private const val MAX_PLUGIN_MANIFEST_BYTES = 32 * 1024
 private const val MAX_PLUGIN_ENTRIES = 10_000

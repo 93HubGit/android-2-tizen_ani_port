@@ -14,7 +14,7 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamArchive.kt",
-      "adaptedSha256": "b6b97ef370b14ceb1dd551b68411011566ea203e3f9acce2d941c7f12b60a58c",
+      "adaptedSha256": "45d33b1f06e5d6548a9c39fd19cd86d94169c78cf2a9f4d48e003b596245a641",
       "adaptation": "Partial manifest inspection adaptation from reviewed loadPlugin lines248-284. Bound archive metadata, expanded-entry sizes and JSON; identify unreviewed staged class/version without publication, then require exact reviewed metadata on installed inspection. Preserve zero, legacy unversioned and absent native version metadata without weakening signed JS version requirements. No code execution or installation authority."
     },
     {
