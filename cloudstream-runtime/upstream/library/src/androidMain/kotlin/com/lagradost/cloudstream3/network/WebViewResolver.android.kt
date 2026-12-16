@@ -7,6 +7,8 @@ import android.webkit.*
 import com.lagradost.api.Log
 import com.lagradost.api.getContext
 import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.PluginBrowserSession
 import com.lagradost.cloudstream3.mvvm.debugException
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
@@ -110,6 +112,7 @@ actual class WebViewResolver actual constructor(
         val headers = request.headers
         Log.i(TAG, "Initial web-view request: $url")
         var webView: WebView? = null
+        var browser: PluginBrowserSession? = null
         // Extra assurance it exits as it should.
         val shouldExit = AtomicBoolean(false)
         // Preserve the original SDK context/network owner on Chromium's callback threads. Keep
@@ -131,10 +134,11 @@ actual class WebViewResolver actual constructor(
         try {
             mainWork {
                 try {
-                    webView = WebView(
+                    val ownedBrowser = CloudStreamApp.createPluginBrowser(
                         (getContext() as? Context)
-                            ?: throw RuntimeException("No base context in WebViewResolver")
-                    ).apply {
+                            ?: throw RuntimeException("No base context in WebViewResolver"), request
+                    ).also { browser = it }
+                    webView = ownedBrowser.view.apply {
                         // Bare minimum to bypass captcha
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -155,6 +159,13 @@ actual class WebViewResolver actual constructor(
                         ): WebResourceResponse? = try {
                             runBlocking(callbackContext) {
                                 if (shouldExit.get()) return@runBlocking WebResourceResponse("text/plain", null, null)
+                                try { request.toRequest()?.let { ownedBrowser.beforeRequest(it,
+                                    interceptUrl.containsMatchIn(it.url.toString()) || additionalUrls.any { pattern -> pattern.containsMatchIn(it.url.toString()) }) } }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (error: Exception) {
+                                    finishResolving(); logError(error)
+                                    return@runBlocking WebResourceResponse("text/plain", null, null)
+                                }
                                 val webViewUrl = request.url.toString()
                                 Log.i(TAG, "Loading WebView URL: $webViewUrl")
 
@@ -308,9 +319,10 @@ actual class WebViewResolver actual constructor(
                 mainWork {
                     val owned = webView
                     webView = null
-                    if (owned != null) {
-                        try { owned.stopLoading() } finally { owned.destroy() }
-                    }
+                    val session = browser
+                    browser = null
+                    if (session != null) try { owned?.stopLoading() } finally { session.close() }
+                    else owned?.destroy()
                 }
             }
         }

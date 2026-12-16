@@ -9,9 +9,12 @@ import java.io.Closeable
 import java.util.WeakHashMap
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.PluginRegistrationKind
+import kotlinx.coroutines.*
+import okhttp3.Request
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Routing only: approved native code is not an Android security sandbox. */
-internal class PluginSdkBinding(val context: Context, val requests: Requests) :
+internal class PluginSdkBinding(val context: Context, val requests: Requests, val browser: PluginBrowserFactory? = null) :
     ThreadContextElement<PluginSdkBinding?>, AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<PluginSdkBinding> {
         private val thread = ThreadLocal<PluginSdkBinding?>()
@@ -20,9 +23,53 @@ internal class PluginSdkBinding(val context: Context, val requests: Requests) :
         internal fun bindSettings(binding: PluginSdkBinding) = settings.bind(binding)
     }
     @Volatile private var active = true
+    private val browserLock = Any()
+    private val opening = mutableSetOf<Job>()
+    private val browsers = mutableSetOf<PluginBrowserSession>()
     internal fun requireActive() = also { check(active) { "Native SDK call has ended" } }
     @Volatile internal var registration: PluginRegistrationState? = null
-    fun retire() { active = false; registration?.active = false; registration = null }
+    fun retire() { synchronized(browserLock) { active = false }; registration?.active = false; registration = null }
+    suspend fun openBrowser(context: Context, request: Request): PluginBrowserSession {
+        val job = currentCoroutineContext().job
+        synchronized(browserLock) { check(active && opening.size + browsers.size < 4); opening += job }
+        var created: PluginBrowserSession? = null
+        var published = false
+        try {
+            val original = requireNotNull(browser) { "Native browser needs its private owner" }.open(context, request).also { created = it }
+            currentCoroutineContext().ensureActive()
+            val owned = object : PluginBrowserSession {
+                private val closed = AtomicBoolean(false)
+                private val drained = CompletableDeferred<Unit>()
+                override val view get() = original.view
+                override suspend fun beforeRequest(request: Request, relevant: Boolean) { requireActive(); check(!closed.get()); original.beforeRequest(request, relevant) }
+                override suspend fun close() {
+                    val session = this
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        if (!closed.compareAndSet(false, true)) { drained.await(); return@withContext }
+                        try { original.close(); drained.complete(Unit) }
+                        catch (error: Throwable) { drained.completeExceptionally(error); throw error }
+                        finally { synchronized(browserLock) { browsers.remove(session) } }
+                    }
+                }
+            }
+            synchronized(browserLock) { check(active); browsers += owned; published = true }
+            return owned
+        } finally {
+            try { if (!published) withContext(NonCancellable + Dispatchers.Main.immediate) { created?.close() } }
+            finally { synchronized(browserLock) { opening.remove(job) } }
+        }
+    }
+    /** Includes detached SDK users: no owned browser survives the immutable binding's retirement. */
+    suspend fun drainBrowsers() = withContext(NonCancellable) {
+        val current = currentCoroutineContext()[Job]
+        val jobs = synchronized(browserLock) { opening.filter { it !== current } }
+        jobs.forEach { it.cancel() }; jobs.joinAll()
+        val held = synchronized(browserLock) { browsers.toList() }
+        var failure: Throwable? = null
+        for (browser in held) try { withContext(Dispatchers.Main.immediate) { browser.close() } }
+        catch (error: Throwable) { if (failure == null) failure = error else failure.addSuppressed(error) }
+        failure?.let { throw it }
+    }
     override fun updateThreadContext(context: CoroutineContext): PluginSdkBinding? =
         thread.get().also { thread.set(this) }
     override fun restoreThreadContext(context: CoroutineContext, oldState: PluginSdkBinding?) { thread.set(oldState) }

@@ -112,9 +112,10 @@
         "Await creation and non-cancellable main-thread destruction on success, cancellation, timeout and error; bind interceptor work to its owner job.",
         "Cancel TLS errors and finish API22 main-frame network errors promptly.",
         "Use thread-safe completion state and return a stable captured-request snapshot.",
-        "2026-12-16: carry the original coroutine SDK context/network binding into Chromium request and script-result callbacks, removing only the dispatcher so runBlocking cannot deadlock the UI looper. Suppress callbacks after exit/cancellation; retain owned main-thread creation/destruction and existing TLS rejection."
+        "2026-12-16: carry the original coroutine SDK context/network binding into Chromium request and script-result callbacks, removing only the dispatcher so runBlocking cannot deadlock the UI looper. Suppress callbacks after exit/cancellation; retain owned main-thread creation/destruction and existing TLS rejection.",
+        "2026-12-16: create the resolver through its owned SDK browser session, pass observed and relevant media/subtitle requests to the private cookie bridge, deny requests when its owner rejects them, and await session destruction. Unbound library fixtures retain ordinary WebView behaviour; native product bindings require an explicit private factory."
       ],
-      "currentSha256": "af82a052818489d38cc06aefb72ccb4190cbc69c3a7db3e856d6a81b9dc82352"
+      "currentSha256": "cdaaa2e03bfacab96f7ee0302f12613babb0c852590ad2c880d140e4a3535167"
     },
     {
       "source": "library/src/androidMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.android.kt",

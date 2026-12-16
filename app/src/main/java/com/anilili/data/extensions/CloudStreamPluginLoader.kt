@@ -8,6 +8,7 @@ import android.content.res.Resources
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.PluginBrowserFactory
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.extractorApis
@@ -68,8 +69,10 @@ internal class CloudStreamPluginLoader(
     }
 
     suspend fun <T> withPlugin(archive: CloudStreamArchive, packageOwner: String, sourceContext: Context,
-        requireCurrent: suspend () -> Unit, network: OkHttpClient? = null, dedicatedSettings: Boolean = false, action: suspend (Loaded) -> T): T {
+        requireCurrent: suspend () -> Unit, network: OkHttpClient? = null, dedicatedSettings: Boolean = false,
+        browser: PluginBrowserFactory? = null, action: suspend (Loaded) -> T): T {
         require(!dedicatedSettings || network != null) { "Native settings need their owned network" }
+        require(browser == null || network != null) { "Native browser needs its owned network" }
         val invoke: suspend () -> T = {
             withContext(Dispatchers.IO) {
                 require(EXTENSION_HASH.matches(packageOwner))
@@ -155,8 +158,10 @@ internal class CloudStreamPluginLoader(
                 } finally { codeLease.close() }
             }
         }
-        return if (dedicatedSettings) CloudStreamApp.withSettingsPluginNetwork(sourceContext, requireNotNull(network), invoke)
+        return if (dedicatedSettings && browser != null) CloudStreamApp.withSettingsPluginBrowserNetwork(sourceContext, requireNotNull(network), browser, invoke)
+            else if (dedicatedSettings) CloudStreamApp.withSettingsPluginNetwork(sourceContext, requireNotNull(network), invoke)
             else if (network == null) CloudStreamApp.withPluginContext(sourceContext, invoke)
+            else if (browser != null) CloudStreamApp.withPluginBrowserNetwork(sourceContext, network, browser, invoke)
             else CloudStreamApp.withPluginNetwork(sourceContext, network, invoke)
     }
 }

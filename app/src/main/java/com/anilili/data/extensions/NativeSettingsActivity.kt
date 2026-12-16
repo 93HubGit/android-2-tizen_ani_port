@@ -91,7 +91,8 @@ class NativeSettingsActivity : ComponentActivity() {
                         }
                     }
                     loader.withPlugin(archive, launch.code.packageKey, this@NativeSettingsActivity,
-                        requireCurrent = { context.requireCurrent() }, network = network.client, dedicatedSettings = true) { loaded ->
+                        requireCurrent = { context.requireCurrent() }, network = network.client, dedicatedSettings = true,
+                        browser = NativeSourceBrowserFactory(context, settingsDirectory = true)) { loaded ->
                         loaded.openSettings(this@NativeSettingsActivity)
                         withContext(Dispatchers.Main.immediate) { status.text = launch.source.name }
                         dismissed.await()

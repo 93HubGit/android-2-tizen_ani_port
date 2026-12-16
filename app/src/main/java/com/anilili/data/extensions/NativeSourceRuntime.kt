@@ -83,7 +83,7 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                     NativeSourceNetwork(privateContext).use { network ->
                         loader.withPlugin(archive, code.packageKey, privateContext, requireCurrent = {
                             privateContext.requireCurrent(); current()
-                        }, network = network.client) { loaded ->
+                        }, network = network.client, browser = NativeSourceBrowserFactory(privateContext)) { loaded ->
                             action(loaded)
                         }
                     }
