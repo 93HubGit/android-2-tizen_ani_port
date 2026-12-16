@@ -156,13 +156,18 @@ object AppGraph {
     internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.capture()
         com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
-        if (sourceSessionsHolder.isInitialized()) sourceSessions.pauseForProfileSwitch {
-            if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
-        } else if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+        val pauseSourceCalls: suspend () -> Unit = {
+            if (sourceSessionsHolder.isInitialized()) sourceSessions.pauseForProfileSwitch {
+                if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+            } else if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+        }
+        if (sourceInstallerHolder.isInitialized()) sourceInstaller.pauseForProfileSwitch(pauseSourceCalls)
+        else pauseSourceCalls()
     }
     internal suspend fun resumeSourceWorkAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.resume()
         if (sourceSessionsHolder.isInitialized()) sourceSessions.resumeAfterFailedProfileSwitch()
+        if (sourceInstallerHolder.isInitialized()) sourceInstaller.resumeAfterFailedProfileSwitch()
     }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
@@ -257,10 +262,11 @@ object AppGraph {
         if (chapter != null) sourceSessions.requireCurrent(requireNotNull(chapter.authority))
         return readingChapterFiles.publish(account, record, ready, text)
     }
-    internal val sourceInstaller by lazy {
+    private val sourceInstallerHolder = lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
     }
+    internal val sourceInstaller by sourceInstallerHolder
     private val nativeSourcePreferencesHolder = lazy {
         NativeSourcePreferences(applicationContext) { Profiles.activeId.value ?: "default" }
     }
