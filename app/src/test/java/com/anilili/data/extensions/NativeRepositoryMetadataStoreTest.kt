@@ -106,6 +106,20 @@ class NativeRepositoryMetadataStoreTest {
         assertEquals(2, registry.cloudStreamOffers(url).size)
     }
 
+    @Test fun byteReviewRequiresExactOfferAndListGenerationEvenWhenRefreshHasIdenticalRows() = runBlocking<Unit> {
+        val repo = add(); val entries = offers(repo)
+        registry.cacheCloudStreamOffers(registry.cloudStreamList(repo, list), entries)
+        val review = registry.reviewCloudStreamOffer(repo, entries.first().offerKey)
+        registry.requireCurrentCloudStreamOffer(review)
+        assertTrue(runCatching { registry.reviewCloudStreamOffer(repo, "a".repeat(64)) }.isFailure)
+        registry.cacheCloudStreamOffers(registry.cloudStreamList(repo, list), entries)
+        assertTrue(runCatching { registry.requireCurrentCloudStreamOffer(review) }.isFailure)
+        val fresh = registry.reviewCloudStreamOffer(repo, entries.first().offerKey)
+        registry.requireCurrentCloudStreamOffer(fresh)
+        registry.removeCloudStreamRepository(repo)
+        assertTrue(runCatching { registry.requireCurrentCloudStreamOffer(fresh) }.isFailure)
+    }
+
     @Test fun transactionFailureRollsBackReplacementAndItsVisibleRevision() = runBlocking<Unit> {
         val repo = add(); registry.cacheCloudStreamOffers(registry.cloudStreamList(repo, list), offers(repo))
         val current = registry.cloudStreamList(repo, list); val before = registry.cloudStreamOffers(url).map { it.offerKey }

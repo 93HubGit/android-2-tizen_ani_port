@@ -72,6 +72,8 @@ internal class ExtensionRepositoryRegistry(
     suspend fun cloudStreamRefreshFailed(expected: NativeRepositoryState) = nativeMetadata.failed(expected)
     suspend fun cloudStreamRefreshFailed(expected: NativeRepositoryListState) = nativeMetadata.failed(expected)
     suspend fun cloudStreamOffers(address: String, offset: Int = 0, limit: Int = 50) = nativeMetadata.page(address, offset, limit)
+    suspend fun reviewCloudStreamOffer(repository: NativeRepositoryState, key: String) = nativeMetadata.offer(repository, key)
+    suspend fun requireCurrentCloudStreamOffer(expected: NativeRepositoryOfferState) = nativeMetadata.requireCurrent(expected)
 
     suspend fun repositories(): List<ExtensionRepositoryRecord> = database.registryTransaction {
         query("extension_repositories", null, "active=1", null, null, null, "last_synced_at DESC, base_url").use { rows ->

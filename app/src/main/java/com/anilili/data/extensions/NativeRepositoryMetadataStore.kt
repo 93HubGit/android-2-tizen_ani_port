@@ -17,6 +17,9 @@ internal class NativeRepositoryListState(val repository: NativeRepositoryState, 
     val revision: Long, val refreshedAt: Long, val refreshFailed: Boolean) {
     override fun toString() = "NativeRepositoryListState"
 }
+internal class NativeRepositoryOfferState(val list: NativeRepositoryListState, val offer: CloudStreamPluginOffer) {
+    override fun toString() = "NativeRepositoryOfferState"
+}
 
 /** Subordinate metadata cache of ExtensionRepositoryRegistry's database. Never grants code trust. */
 internal class NativeRepositoryMetadataStore(private val database: MediaDatabase, private val clock: () -> Long) {
@@ -125,19 +128,48 @@ internal class NativeRepositoryMetadataStore(private val database: MediaDatabase
                 "display_name COLLATE NOCASE,package_key,offer_key", "$limit OFFSET $offset").use { rows ->
                 buildList {
                     while (rows.moveToNext()) {
-                        val listUrl = rows.text("list_url")
-                        require(listUrl in repository.manifest.pluginLists)
-                        val bytes = rows.text("payload").toByteArray(Charsets.UTF_8)
-                        require(bytes.size == rows.getInt(rows.getColumnIndexOrThrow("byte_count"))
-                            && extensionSha256(bytes) == rows.text("payload_sha256")) { "Damaged native offer metadata" }
-                        val offer = offerFromPayload(url, listUrl, extensionJson(bytes, 32768))
-                        require(offer.packageKey == rows.text("package_key") && offer.offerKey == rows.text("offer_key")
-                            && offer.name == rows.text("display_name")) { "Native offer headers disagree" }
-                        add(offer)
+                        add(readOffer(repository, rows))
                     }
                 }
             }
         }
+    }
+
+    /** Exact row and list generation for byte review. A page/display item is never authority. */
+    suspend fun offer(expected: NativeRepositoryState, key: String): NativeRepositoryOfferState {
+        require(EXTENSION_HASH.matches(key))
+        return database.registryTransaction {
+            val repository = current(expected)
+            query("extension_native_offers", null, "base_url=? AND offer_key=?", arrayOf(repository.manifest.url, key), null, null, null).use { rows ->
+                require(rows.count == 1 && rows.moveToFirst()) { "Native offer is missing or ambiguous" }
+                val offer = readOffer(repository, rows)
+                NativeRepositoryOfferState(list(repository, offer.listUrl), offer)
+            }
+        }
+    }
+
+    suspend fun requireCurrent(expected: NativeRepositoryOfferState) = database.registryTransaction {
+        val repository = current(expected.list.repository)
+        check(list(repository, expected.list.url).revision == expected.list.revision) { "Native plugin list changed during review" }
+        query("extension_native_offers", null, "base_url=? AND list_url=? AND offer_key=?",
+            arrayOf(repository.manifest.url, expected.list.url, expected.offer.offerKey), null, null, null).use { rows ->
+            require(rows.count == 1 && rows.moveToFirst()) { "Native offer is no longer available" }
+            check(extensionCanonical(offerPayload(readOffer(repository, rows))).contentEquals(extensionCanonical(offerPayload(expected.offer)))) {
+                "Native offer metadata changed during review"
+            }
+        }
+    }
+
+    private fun readOffer(repository: NativeRepositoryState, row: Cursor): CloudStreamPluginOffer {
+        val listUrl = row.text("list_url")
+        require(row.text("base_url") == repository.manifest.url && listUrl in repository.manifest.pluginLists)
+        val bytes = row.text("payload").toByteArray(Charsets.UTF_8)
+        require(bytes.size == row.getInt(row.getColumnIndexOrThrow("byte_count"))
+            && extensionSha256(bytes) == row.text("payload_sha256")) { "Damaged native offer metadata" }
+        val offer = offerFromPayload(repository.manifest.url, listUrl, extensionJson(bytes, 32768))
+        require(offer.packageKey == row.text("package_key") && offer.offerKey == row.text("offer_key")
+            && offer.name == row.text("display_name")) { "Native offer headers disagree" }
+        return offer
     }
 
     private fun SQLiteDatabase.current(expected: NativeRepositoryState): NativeRepositoryState =
