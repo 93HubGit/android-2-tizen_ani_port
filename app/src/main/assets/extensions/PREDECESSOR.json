@@ -13,6 +13,14 @@
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamCatalog.kt",
+      "adaptedSha256": "f735283cfdd4478d85baa0a3f6901dcceae4ba90f7bf58078175e6e8e06c2ee5",
+      "adaptation": "Partial typed SDK conversion from reviewed search/detail/link/mappers lines744-1144. Retain original fields and sub/dub counts while using current paginated search first, explicit failure/cancellation, bounded native title/unit locator envelopes, anime-film kind, stable redirect identity and ordinary HLS/video headers/quality/subtitles. Do not copy name fallback, broad error swallowing, cross-category substitution, global cookie enrichment or unmanaged background link scope. Progressive sessions, full home/categories, cast/relations/verified tracker mapping, richer typed transport/large locators and actual product dispatch remain separate unfinished integration."
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamArchive.kt",
       "adaptedSha256": "45d33b1f06e5d6548a9c39fd19cd86d94169c78cf2a9f4d48e003b596245a641",
       "adaptation": "Partial manifest inspection adaptation from reviewed loadPlugin lines248-284. Bound archive metadata, expanded-entry sizes and JSON; identify unreviewed staged class/version without publication, then require exact reviewed metadata on installed inspection. Preserve zero, legacy unversioned and absent native version metadata without weakening signed JS version requirements. No code execution or installation authority."

@@ -1,0 +1,137 @@
+@file:OptIn(com.lagradost.cloudstream3.Prerelease::class, com.lagradost.cloudstream3.InternalAPI::class)
+
+package com.anilili.data.extensions
+
+import android.app.Application
+import com.anilili.data.model.MediaKind
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class CloudStreamCatalogTest {
+    private val source = NativeSourceDescription("a".repeat(64), null, NativeCloudStreamSelector("fixture.Provider", "Fixture", "b".repeat(64)),
+        7, setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV), listOf("en"), setOf("search", "detail", "episodes", "streams"), "general")
+    private val origin = SourceCatalogOrigin("https://repository.example/repo.json", source, "viewer", "c".repeat(64))
+    private val titleId = "d".repeat(64)
+    private fun locator(url: String = "https://source.example/title") = CloudStreamLocator.encodeTitle(titleId, url)
+    private fun detailArguments(locator: String = locator(), category: String = "sub") = buildJsonArray {
+        add(locator); add(buildJsonObject { put("category", category) })
+    }
+
+    @Test fun paginatedNativeSearchRetainsPagingAndAnimeFilmClassification() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun search(query: String, page: Int): SearchResponseList {
+                assertEquals("film", query); assertEquals(3, page)
+                return newSearchResponseList(listOf(newMovieSearchResponse("Anime film", "https://source.example/film", TvType.AnimeMovie)), true)
+            }
+            override suspend fun search(query: String): List<SearchResponse>? = error("Wrong overload")
+        }
+        val value = cloudStreamCall(api, source, SourceMethod.SEARCH, buildJsonArray { add("film"); add(3) })
+        val page = decodeSourceMediaPage(origin, value)
+        assertEquals(true, page.hasMore); assertEquals(MediaKind.ANIME, page.items.single().ref.kind)
+        assertEquals("MOVIE", page.items.single().ref.format)
+        assertEquals("https://source.example/film", CloudStreamLocator.title(page.items.single().locator).request)
+    }
+
+    @Test fun legacyAndQuickSearchFallbackDoNotHideProviderFailuresOrInventLaterPages() = runBlocking<Unit> {
+        val legacy = object : MainAPI() {
+            override suspend fun search(query: String) = listOf(newMovieSearchResponse("Legacy", "https://source.example/legacy"))
+        }
+        val args = buildJsonArray { add("query"); add(1) }
+        assertEquals(false, decodeSourceMediaPage(origin, cloudStreamCall(legacy, source, SourceMethod.SEARCH, args)).hasMore)
+        var quickCalls = 0
+        val quick = object : MainAPI() {
+            override val hasQuickSearch = true
+            override suspend fun quickSearch(query: String): List<SearchResponse> { quickCalls++; return emptyList() }
+        }
+        assertTrue(decodeSourceMediaPage(origin, cloudStreamCall(quick, source, SourceMethod.SEARCH, args)).items.isEmpty())
+        assertEquals(1, quickCalls)
+        assertTrue(runCatching { cloudStreamCall(quick, source, SourceMethod.SEARCH, buildJsonArray { add("query"); add(2) }) }.isFailure)
+        val failed = object : MainAPI() {
+            override val hasQuickSearch = true
+            override suspend fun search(query: String, page: Int): SearchResponseList = error("Fixture provider failure")
+            override suspend fun quickSearch(query: String): List<SearchResponse> = error("Failure was hidden")
+        }
+        val failure = runCatching { cloudStreamCall(failed, source, SourceMethod.SEARCH, args) }.exceptionOrNull()
+        assertEquals("Fixture provider failure", failure?.message)
+    }
+
+    @Test fun detailRedirectAndRepeatedLoadKeepExactOriginalTitleIdentity() = runBlocking<Unit> {
+        val requests = mutableListOf<String>()
+        val api = object : MainAPI() {
+            override suspend fun load(url: String): LoadResponse {
+                requests += url
+                return newMovieLoadResponse("Film", "https://source.example/moved", TvType.AnimeMovie, "opaque-native-data")
+            }
+        }
+        val expected = origin.ref(titleId, MediaKind.ANIME, "MOVIE")
+        val first = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments()), expected)
+        val second = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments(first.item.locator)), expected)
+        assertEquals(expected.target, second.item.ref.target)
+        assertEquals(listOf("https://source.example/title", "https://source.example/moved"), requests)
+        assertEquals("opaque-native-data", CloudStreamLocator.unit(requireNotNull(second.units).single().locator))
+    }
+
+    @Test fun animeSubDubSelectionAndSeasonOrderingPreserveEveryRequestedUnit() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun load(url: String): LoadResponse = newAnimeLoadResponse("Series", url, TvType.Anime) {
+                episodes = mutableMapOf(
+                    DubStatus.Subbed to listOf(newEpisode("sub-s2", { season = 2; episode = 1 }, false), newEpisode("special", { season = 0; episode = 1 }, false)),
+                    DubStatus.Dubbed to listOf(newEpisode("dub-s1", { season = 1; episode = 1 }, false)))
+            }
+        }
+        val sub = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments()))
+        val dub = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments(category = "dub")))
+        assertEquals(2L, sub.item.subCount); assertEquals(1L, sub.item.dubCount)
+        assertEquals(setOf("special", "sub-s2"), sub.units!!.map { CloudStreamLocator.unit(it.locator) }.toSet())
+        assertEquals("dub-s1", CloudStreamLocator.unit(dub.units!!.single().locator))
+        assertEquals(setOf(0L, 2L), sub.units.map { it.season }.toSet())
+    }
+
+    @Test fun ordinaryNativeLinksPreserveExplicitQualityHeadersAndAllSubtitles() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                assertEquals("opaque", data)
+                subtitleCallback(SubtitleFile("English", "https://subtitle.example/en.vtt"))
+                callback(newExtractorLink("fixture", "1080 mirror", "https://video.example/master.m3u8", ExtractorLinkType.M3U8) {
+                    quality = 1080; referer = "https://source.example/"; headers = mapOf("User-Agent" to "fixture")
+                })
+                callback(newExtractorLink("fixture", "Auto", "https://video.example/auto.m3u8", ExtractorLinkType.M3U8) { quality = 400 })
+                return true
+            }
+        }
+        val result = decodeSourceVideoSources(cloudStreamCall(api, source, SourceMethod.STREAMS,
+            buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")); add(buildJsonObject { put("category", "dub") }) }))
+        assertEquals(listOf("1080p", null), result.map { it.quality }); assertEquals(SourceVideoAudio.DUB, result.first().audio)
+        assertEquals("https://source.example/", result.first().headers["Referer"])
+        assertTrue(result.all { it.subtitles.single().language == "English" })
+    }
+
+    @Test fun typedNativeDashIsNotMislabelledAsOrdinaryMp4AndCancellationPropagates() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                callback(newExtractorLink("fixture", "DASH", "https://video.example/manifest.mpd", ExtractorLinkType.DASH)); return true
+            }
+        }
+        val args = buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }
+        assertTrue(runCatching { cloudStreamCall(api, source, SourceMethod.STREAMS, args) }.isFailure)
+        val entered = CompletableDeferred<Unit>()
+        val pending = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                entered.complete(Unit); awaitCancellation()
+            }
+        }
+        val task = async { cloudStreamCall(pending, source, SourceMethod.STREAMS, args) }
+        entered.await(); task.cancelAndJoin(); assertTrue(task.isCancelled)
+        assertTrue(runCatching { CloudStreamLocator.encodeUnit("x".repeat(8192)) }.isFailure)
+        assertTrue(runCatching { CloudStreamLocator.unit(locator()) }.isFailure)
+    }
+}
