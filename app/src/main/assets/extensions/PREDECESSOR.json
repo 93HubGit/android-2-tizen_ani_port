@@ -30,7 +30,7 @@
       "upstreamBlob": "a2a361122b9b39df4b9d01206a3a126ee75669f6",
       "originalSha256": "82304f5fb46103afaede57898b1c7e600bde868a0faba7df3ef869ca88542c95",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamRepositoryFormat.kt",
-      "adaptedSha256": "effd6c9a2279cacb08d1f58e888e6f82ca90169b08240694108d2fbca8e8b64f",
+      "adaptedSha256": "8bcb86f41ba0df52c1ef89220340c79fd44d26789b5eca6e7bfa3ad1fd500c39",
       "adaptation": "Adapt the reviewed128-line native repo/plugin-list metadata contracts and legacy identity fallback into bounded duplicate-key-safe parsing. Preserve case-sensitive repository/package identity, explicit legacy identity and unknown/sentinel versions, exact duplicate offers and independent conflicting offers. Do not copy unbounded java.net downloads, partial-file reuse, silent bad-list success or32-bit lowercase cache keys. Inventory parsing grants no publisher or execution trust; network/cache/approval/installation remain the existing registry's separate integration."
     }
   ],

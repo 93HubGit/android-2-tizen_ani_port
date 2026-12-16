@@ -102,6 +102,9 @@ class CloudStreamRepositoryFormatTest {
             val item = JsonObject(row() + ("url" to JsonPrimitive(url)))
             assertTrue(runCatching { parse(listOf(item)) }.isFailure)
         }
+        val privateInput = JsonObject(row() + ("url" to JsonPrimitive("https://user:private-password@:")))
+        val failure = runCatching { parse(listOf(privateInput)) }.exceptionOrNull()
+        assertNotNull(failure); assertFalse(failure!!.message.orEmpty().contains("private-password"))
     }
 
     @Test fun nativeMetadataSizesAndCountsStayBounded() = runBlocking<Unit> {

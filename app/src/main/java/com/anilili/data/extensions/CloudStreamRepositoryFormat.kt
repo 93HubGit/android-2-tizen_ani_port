@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Native-format metadata is unverified until the registry's separate publisher/code review. */
 internal class CloudStreamRepositoryManifest(
@@ -90,7 +91,7 @@ internal object CloudStreamRepositoryFormat {
 
     private fun publicUrl(raw: String, query: Boolean, limit: Int): String {
         require(raw.length in 1..limit && raw.none { it <= ' ' || it == '\\' || it == '\u007f' }) { "Invalid native repository URL" }
-        val url = raw.toHttpUrl()
+        val url = requireNotNull(raw.toHttpUrlOrNull()) { "Invalid native repository URL" }
         requireSourceUrl(url)
         require(query || url.query == null) { "Native repository identity cannot contain private query parameters" }
         return url.toString()
