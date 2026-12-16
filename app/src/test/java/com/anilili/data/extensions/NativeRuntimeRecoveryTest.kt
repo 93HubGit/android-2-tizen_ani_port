@@ -30,7 +30,7 @@ class NativeRuntimeRecoveryTest {
     /** Recreate only the durable receipt after a clean close, modelling process-local state loss. */
     private fun interrupted(storage: NativeRuntimeRecovery = owner()): Pair<File, File> {
         val load = storage.begin(packageKey, artifact)
-        val marker = requireNotNull(root.listFiles()).single { it.extension == "json" }
+        val marker = File(root, "${load.optimizedDirectory.name}.json").also { check(it.isFile) }
         val bytes = marker.readBytes(); val cache = load.optimizedDirectory
         load.close(); marker.writeBytes(bytes)
         return marker to cache
