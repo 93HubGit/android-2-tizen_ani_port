@@ -26,6 +26,12 @@ import com.anilili.data.extensions.SourceCatalogRepository
 import com.anilili.data.extensions.SourceImageRepository
 import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.extensions.NativeSourcePreferences
+import com.anilili.data.extensions.NativeExtensionFiles
+import com.anilili.data.extensions.NativeRuntimeRecovery
+import com.anilili.data.extensions.NativePackageClient
+import com.anilili.data.extensions.NativePackageInstaller
+import com.anilili.data.extensions.CloudStreamPluginLoader
+import com.anilili.data.extensions.NativeSettingsBroker
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -290,6 +296,27 @@ object AppGraph {
         NativeSourcePreferences(applicationContext) { Profiles.activeId.value ?: "default" }
     }
     internal val nativeSourcePreferences by nativeSourcePreferencesHolder
+    internal val nativePackages by lazy { sourceRegistry.nativePackages(nativeSourcePreferences) }
+    private val nativeExtensionFiles by lazy { NativeExtensionFiles(applicationContext) }
+    private val nativeRuntimeRecovery by lazy { NativeRuntimeRecovery(applicationContext) }
+    private val nativePluginLoader by lazy { CloudStreamPluginLoader(nativeExtensionFiles, applicationContext, recovery = nativeRuntimeRecovery) }
+    internal val nativePackageInstaller by lazy {
+        NativePackageInstaller(sourceRegistry, nativePackages, sourceInstaller, nativeSourcePreferences,
+            nativeExtensionFiles, NativePackageClient(nativeExtensionFiles), nativePluginLoader, nativeRuntimeRecovery) {
+            Profiles.activeId.value ?: "default"
+        }
+    }
+    internal val nativeSettingsBroker by lazy {
+        NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
+            sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->
+                withContext(Dispatchers.Main.immediate) {
+                    check(installed.profileId == (Profiles.activeId.value ?: "default")) { "Source settings profile changed" }
+                    if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.quiesceForSettings()
+                    com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+                }
+                sourceSessions.freezeForSettings()
+            })
+    }
     private val sourceSessionsHolder = lazy {
         SourceSessionController(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),

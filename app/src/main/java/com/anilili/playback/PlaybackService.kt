@@ -1053,6 +1053,10 @@ class PlaybackService : MediaSessionService() {
             activeSourceProxyKey == key && it.currentMediaItem != null
         }?.playWhenReady
 
+        internal fun pauseSourcePlayback(key: String) {
+            if (activeSourceProxyKey == key) activePlayer?.pause()
+        }
+
         /** Main-thread final sample; never borrow the clock of a newly selected stream. */
         internal fun positionForStream(url: String): Pair<Long, Long>? = activePlayer?.takeIf {
             it.currentMediaItem?.mediaId == url

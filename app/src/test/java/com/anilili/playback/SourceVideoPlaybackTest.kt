@@ -100,6 +100,28 @@ class SourceVideoPlaybackTest {
         assertNull(owner.state.value)
     }
 
+    @Test fun settingsHandoffPausesAndSavesTheExactPositionBeforeReleasingTransport() = runTest {
+        val video = video("settings")
+        val events = mutableListOf<String>()
+        var position = 1234L
+        var failSave = true
+        val owner = SourceVideoPlayback(backgroundScope, { "profile" to 1L }, {},
+            { saved, at, _, _ ->
+                assertSame(video, saved); assertEquals(position, at)
+                check(!failSave) { "fixture durable save failed" }; events += "saved:$at"
+            }, { false }, { Triple(video.media.stream.url, position, 9000L) },
+            { assertSame(video, it); events += "disposed"; it.media.close() },
+            pause = { assertEquals(video.media.session.key, it); events += "paused" })
+        owner.adopt(video, null, listOf(video.unit))
+        runCurrent()
+        assertTrue(runCatching { owner.quiesceForSettings() }.isFailure)
+        assertSame(video, owner.state.value?.video); assertEquals(listOf("paused"), events)
+        position = 2345L; failSave = false
+        owner.quiesceForSettings()
+        assertNull(owner.state.value)
+        assertEquals(listOf("paused", "paused", "saved:2345", "disposed"), events)
+    }
+
     @Test fun profileChangeRetiresTheSessionAndDropsQueuedForeignProgress() = runTest {
         val video = video("profile")
         var stamp = "profile" to 1L

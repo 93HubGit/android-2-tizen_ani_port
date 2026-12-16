@@ -22,7 +22,8 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     private val preferred: ((SourceVideoState) -> Int?)? = null,
     private val prepareVariant: (suspend (SourceVideoState, Int) -> SourceVideoMedia)? = null,
     private val captions: (suspend (SourceVideoState) -> List<SubtitleItem>)? = null,
-    private val playIntent: (String) -> Boolean? = PlaybackService::sourcePlayIntent) {
+    private val playIntent: (String) -> Boolean? = PlaybackService::sourcePlayIntent,
+    private val pause: (String) -> Unit = PlaybackService::pauseSourcePlayback) {
     private val resolver = SourceVideoResolver(scope, stamp, playable)
     private val _state = MutableStateFlow<SourceVideoResume?>(null)
     val state = _state.asStateFlow()
@@ -129,6 +130,16 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
 
     fun flush(): Deferred<Unit>? = writer.flush()
     fun discardPending() { writer.discardPending(); _saveFailed.value = false }
+
+    /** Main-thread settings handoff: keep the exact item paused until its final save succeeds. */
+    suspend fun quiesceForSettings() {
+        val video = _state.value?.video
+        if (video != null) { pause(video.media.session.key); capture() }
+        flush()?.await()
+        check(!_saveFailed.value) { "Save playback progress before opening source settings" }
+        check(_state.value?.video === video) { "Playback changed while opening source settings" }
+        if (video != null) release(video, savePosition = false)
+    }
 
     fun release(video: SourceVideoState, savePosition: Boolean = true) {
         releaseOwned(video, savePosition, true)
