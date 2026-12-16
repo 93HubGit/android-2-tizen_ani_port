@@ -19,6 +19,21 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
     }
     fun prepare(installed: NativeInstalledPackage): SourceSession = NativeSession(installed)
 
+    suspend fun playback(authority: SourceResourceAuthority): NativePlaybackContext? {
+        val installed = load(authority.profileId, authority.installation.ownerKey) ?: return null
+        check(installed.authoritySha256 == authority.authoritySha256) { "Native playback approval changed" }
+        val context = preferences.open(installed.profileId, installed.source.packageKey)
+        try {
+            check(context.stamp().configurationRevision == installed.configurationRevision)
+            check(load(installed.profileId, installed.installation.ownerKey)?.authoritySha256 == installed.authoritySha256)
+            currentCoroutineContext().ensureActive()
+            return NativePlaybackContext(context)
+        } catch (failure: Throwable) {
+            try { context.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
     private inner class NativeSession(private val installed: NativeInstalledPackage) : SourceSession {
         private val lock = Any()
         private var closed = false

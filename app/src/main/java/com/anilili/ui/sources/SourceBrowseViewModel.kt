@@ -368,10 +368,9 @@ internal class SourceBrowseViewModel(private val owner: String,
             var prepared: SourceVideoMedia? = null
             try {
                 val media = withContext(Dispatchers.IO) {
-                    sourceVideoMedia(source, SourceVideoTransport(source, {
-                        AppGraph.sourceSessions.requireCurrent(result.authority)
+                    sourceVideoMedia(source, AppGraph.sourceSessions.videoTransport(result, choice) {
                         AppGraph.requireReadingAccount(account)
-                    })).also { prepared = it }
+                    }).also { prepared = it }
                 }
                 if (!current(epoch, snapshot)) return@launch
                 AppGraph.requireReadingAccount(account)

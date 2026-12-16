@@ -269,6 +269,7 @@ class NativePackageInstallerTest {
             profileId = { profile }, isEnabled = { true }, settings = { error("Native used signed JS settings") },
             preferenceChanges = MutableStateFlow(0), playing = MutableStateFlow(false), bootstrap = { error("Native used JS bootstrap") },
             host = { error("Native used JS host") }, nativeRuntime = NativeSourceRuntime(packages, preferences, files, loader))
+        var playback: SourceVideoTransport? = null
         try {
             val catalogue = SourceCatalogRepository(controller)
             val item = catalogue.search(owner, "fixture-route", "catalogue-query", 1).items.single()
@@ -281,9 +282,12 @@ class NativePackageInstallerTest {
             assertEquals("native-subtitle-fixture", video.sources.single().subtitles.single().headers["Cookie"])
             assertEquals(SourceVideoAudio.UNKNOWN, video.sources.single().audio)
             controller.requireCurrent(video.authority)
+            val streaming = controller.videoTransport(video, 0) {}.also { playback = it }
+            streaming.requireCurrent()
             packages.uninstall(parent)
+            assertTrue(runCatching { streaming.requireCurrent() }.isFailure)
             assertTrue(runCatching { controller.requireCurrent(video.authority) }.isFailure)
             assertTrue(runCatching { catalogue.search(owner, "fixture-route", "catalogue-query", 1) }.isFailure)
-        } finally { controller.close() }
+        } finally { playback?.close(); controller.close() }
     }
 }

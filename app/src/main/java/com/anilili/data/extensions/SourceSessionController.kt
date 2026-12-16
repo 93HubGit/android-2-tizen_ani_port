@@ -99,6 +99,20 @@ internal class SourceSessionController(
 
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
+    /** Streaming gets a fresh private native lease; SDK discovery/resolve handles have already closed. */
+    suspend fun videoTransport(result: SourceVideoResult, index: Int, verifyAccount: suspend () -> Unit): SourceVideoTransport {
+        requireCurrent(result.authority); verifyAccount()
+        val source = result.sources[index]
+        val privateContext = nativeRuntime?.playback(result.authority)
+        try {
+            requireCurrent(result.authority); verifyAccount()
+            return SourceVideoTransport(source, { requireCurrent(result.authority); verifyAccount() }, privateContext = privateContext)
+        } catch (failure: Throwable) {
+            try { privateContext?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
     suspend fun requireCurrent(result: SourceResourceAuthority) {
         check(!closed && !paused) { "Source controller is unavailable during profile handoff" }
         check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)

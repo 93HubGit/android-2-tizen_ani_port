@@ -3,6 +3,7 @@ package com.anilili.data.extensions
 import com.anilili.data.remote.AppDns
 import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import java.io.IOException
+import java.io.Closeable
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.Collections
@@ -25,7 +26,8 @@ internal enum class SourceVideoResource(val limit: Long) {
 
 /** Source-owned streaming only; never give a generic player the original URL or this client's builder. */
 internal class SourceVideoTransport(private val source: SourceVideoSource, private val verify: suspend () -> Unit,
-    transport: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors().dns(AppDns).build()) : Call.Factory, AutoCloseable {
+    transport: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors().dns(AppDns).build(),
+    private val privateContext: NativePlaybackContext? = null) : Call.Factory, Closeable {
     private val root = try { source.url.toHttpUrl().also(::requireSourceUrl) } catch (_: Exception) { throw IOException("Source video transport unavailable") }
     private val sourceHeaders = try {
         sourceRequestHeaders(JsonObject(source.headers.names().associateWith { JsonPrimitive(source.headers.values(it).joinToString(", ")) }))
@@ -41,15 +43,18 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     }
     @Volatile private var checkedAt = 0L
     private val client = sourceHttpClient(transport).newBuilder().retryOnConnectionFailure(false)
+        .cookieJar(CookieJar.NO_COOKIES)
         .callTimeout(0, TimeUnit.MILLISECONDS).readTimeout(15, TimeUnit.SECONDS)
         .eventListener(object : EventListener() {
             override fun callStart(call: Call) { calls += call; if (closed.get()) call.cancel() }
             override fun callEnd(call: Call) { calls -= call }
             override fun callFailed(call: Call, ioe: IOException) { calls -= call }
         }).apply { interceptors().add(0, Interceptor { chain -> guarded(chain) }) }.build()
+    init { try { privateContext?.attach(this) } catch (failure: Throwable) { close(); throw failure } }
 
     private fun current(force: Boolean = false) {
         if (closed.get()) throw IOException("Source video session retired")
+        try { privateContext?.requireCurrent() } catch (_: Exception) { throw IOException("Source video session retired") }
         val now = System.nanoTime()
         if (force || now - checkedAt >= 500_000_000L) {
             try { runBlocking(verification) { withTimeout(5000) { verify() } } } catch (_: Exception) { throw IOException("Source video session retired") }
@@ -99,9 +104,18 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
             }
             for (redirect in 0..5) {
                 current(true); requireSourceUrl(request.url)
-                val response = chain.proceed(request)
+                // Per-hop cookies come from the same encrypted original-profile/package owner.
+                // Keep the baseline request free of jar-injected cookies across redirects, and
+                // retain an explicit SDK header instead of silently replacing it in OkHttp's bridge.
+                val cookies = privateContext?.cookies?.loadForRequest(request.url).orEmpty()
+                val outgoing = if (request.header("Cookie") == null && cookies.isNotEmpty()) request.newBuilder()
+                    .header("Cookie", cookies.joinToString("; ") { "${it.name}=${it.value}" }).build() else request
+                val response = chain.proceed(outgoing)
                 try {
                     require(response.request.url == request.url && response.headers.size <= 128 && response.headers.byteCount() <= 32768)
+                    current(true)
+                    val received = Cookie.parseAll(request.url, response.headers)
+                    if (received.isNotEmpty()) privateContext?.cookies?.saveFromResponse(request.url, received)
                     val location = response.header("Location")
                     if (response.code in setOf(301, 302, 303, 307, 308) && location != null) {
                         require(redirect < 5)
@@ -160,7 +174,8 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            verification.cancel(); calls.forEach { it.cancel() }; client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
+            try { verification.cancel(); calls.forEach { it.cancel() }; client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
+            finally { privateContext?.close() }
         }
     }
 }
