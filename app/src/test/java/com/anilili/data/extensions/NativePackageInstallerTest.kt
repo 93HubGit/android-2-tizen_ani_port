@@ -442,4 +442,31 @@ class NativePackageInstallerTest {
             assertEquals(installed.authoritySha256, packages.load(profile, owner).authoritySha256)
         } finally { lifetime.coroutineContext.job.cancelAndJoin() }
     }
+
+    @Test fun unresponsiveSettingsGetBoundedTerminationButCodeStillWaitsForConfirmedProcessExit() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("settings_ui", true).commit() }
+        val review = installer.review(offer); val code = review.code; installer.approve(review)
+        val present = java.util.concurrent.atomic.AtomicReference<Boolean?>(false)
+        val terminated = CompletableDeferred<Unit>()
+        val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var connection: NativeSettingsBinderClient? = null
+        val broker = NativeSettingsBroker(context, packages, preferences, files, registry.changes, lifetime,
+            quiesce = { NativeSettingsAdmission {} }, processPresent = { present.get() }, terminate = {
+                // Model the Binder retirement delivered by process death; this is not an OS kill test.
+                connection?.close(); terminated.complete(Unit)
+            }, graceMillis = 20)
+        try {
+            val visit = broker.open(profile, source(code, "First").ownerKey)
+            connection = NativeSettingsBinderClient(requireNotNull(visit.intent.extras?.getBinder(NativeSettingsActivity.EXTRA_CAPABILITY)), onRetired = {})
+            present.set(true)
+            assertFalse(terminated.isCompleted)
+            visit.close()
+            withTimeout(5000) { terminated.await() }
+            assertEquals(1, packages.runtimeLeases().size)
+            assertNull(withTimeoutOrNull(100) { visit.awaitClosed() })
+            present.set(false)
+            withTimeout(5000) { visit.awaitClosed() }
+            assertTrue(packages.runtimeLeases().isEmpty())
+        } finally { present.set(false); connection?.close(); lifetime.coroutineContext.job.cancelAndJoin() }
+    }
 }

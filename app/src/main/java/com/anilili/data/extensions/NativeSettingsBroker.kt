@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Process
 import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -32,8 +33,10 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
     private val quiesce: suspend (NativeInstalledPackage) -> NativeSettingsAdmission,
     private val processPresent: () -> Boolean? = {
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
-            ?.any { it.processName == "${context.packageName}:native_settings" }
-    }) {
+            ?.any { it.uid == Process.myUid() && it.processName == "${context.packageName}:native_settings" }
+    }, private val terminate: () -> Unit = { terminateNativeSettingsProcess(context) },
+    private val graceMillis: Long = 5000) {
+    init { require(graceMillis in 1..30_000) }
     private val admission = Mutex()
     private var current: NativeSettingsVisit? = null
 
@@ -67,6 +70,7 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
             val drained = CompletableDeferred<Unit>()
             val dead = CompletableDeferred<Unit>()
             val attached = CompletableDeferred<Unit>()
+            val revoked = CompletableDeferred<Unit>()
             val peerLock = Any()
             var peer: IBinder? = null
             val death = IBinder.DeathRecipient { dead.complete(Unit) }
@@ -78,7 +82,7 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
                     attached.complete(Unit)
                 }
             }).also { server = it }
-            privateOwner.onClose(Closeable { capability.close() })
+            privateOwner.onClose(Closeable { try { capability.close() } finally { revoked.complete(Unit) } })
             privateOwner.requireCurrent()
             val completion = CompletableDeferred<Unit>()
             val intent = Intent(context, NativeSettingsActivity::class.java).putExtras(Bundle().apply {
@@ -95,6 +99,12 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
                     }
                 }
                 val abandoned = launch { delay(30_000); if (!attached.isCompleted) capability.close() }
+                val unresponsive = launch {
+                    revoked.await(); delay(graceMillis)
+                    // Approved native unload code may ignore coroutine cancellation. Kill only the
+                    // app's exact private settings process, then still wait for confirmed absence.
+                    if (attached.isCompleted && processPresent() != false) try { terminate() } catch (_: Exception) { }
+                }
                 try {
                     drained.await()
                     if (attached.isCompleted) {
@@ -105,7 +115,7 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
                     }
                 } catch (error: Throwable) { failure = error }
                 finally { withContext(NonCancellable) {
-                    watcher.cancelAndJoin(); abandoned.cancelAndJoin()
+                    watcher.cancelAndJoin(); abandoned.cancelAndJoin(); unresponsive.cancelAndJoin()
                     val token = synchronized(peerLock) { peer }
                     if (token != null) try { token.unlinkToDeath(death, 0) } catch (_: Exception) { }
                     try {
@@ -133,4 +143,11 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
             throw failure
         }
     }
+}
+
+private fun terminateNativeSettingsProcess(context: Context) {
+    val processes = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
+        ?: throw NativeSettingsUnavailable()
+    processes.filter { it.uid == Process.myUid() && it.pid != Process.myPid()
+        && it.processName == "${context.packageName}:native_settings" }.forEach { Process.killProcess(it.pid) }
 }
