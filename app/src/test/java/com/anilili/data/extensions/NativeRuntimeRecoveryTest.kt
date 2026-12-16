@@ -3,6 +3,7 @@ package com.anilili.data.extensions
 import android.app.Application
 import java.io.File
 import java.nio.file.Files
+import java.io.RandomAccessFile
 import org.junit.Assert.*
 import org.junit.After
 import org.junit.Test
@@ -20,6 +21,7 @@ class NativeRuntimeRecoveryTest {
     private val packageKey = "a".repeat(64)
     private val artifact = NativeExtensionArtifact(100, "b".repeat(64))
     private fun owner(host: String = "fixture-host", abi: String = "armeabi-v7a") = NativeRuntimeRecovery(context, host, abi)
+    private fun code(id: String = "Fixture") = NativePackageCode("https://repository.example/repo.json", id, true, artifact, "fixture.Plugin", 7, false)
     @After fun clean() {
         for (directory in listOf(root, caches, File(context.cacheDir, "outside-native-fixture"))) {
             if (directory.exists()) directory.walkBottomUp().forEach { check(it.delete()) }
@@ -96,6 +98,79 @@ class NativeRuntimeRecoveryTest {
         assertTrue(marker.exists()); assertEquals("outside-fixture", retained.readText())
         Files.delete(link.toPath()); assertTrue(owner().recover(packageKey, artifact))
         assertEquals("outside-fixture", retained.readText())
+    }
+
+    @Test fun cacheCollectionRetainsActiveAndInterruptedLoadsAndDropsOldHostAbiCaches() {
+        val code = code()
+        val storage = owner()
+        val live = storage.begin(code.packageKey, code.artifact)
+        val oldHost = owner("old-host").begin(code.packageKey, code.artifact).use { it.optimizedDirectory }
+        val oldAbi = owner(abi = "arm64-v8a").begin(code.packageKey, code.artifact).use { it.optimizedDirectory }
+        val (marker, interruptedCache) = interrupted(owner("interrupted-host"))
+        try {
+            assertEquals(2, storage.collect(listOf(code)))
+            assertFalse(oldHost.exists()); assertFalse(oldAbi.exists())
+            assertTrue(live.optimizedDirectory.exists()); assertTrue(marker.exists()); assertTrue(interruptedCache.exists())
+            live.close()
+            assertEquals(1, storage.collect(emptyList()))
+            assertTrue(marker.exists()); assertTrue(interruptedCache.exists())
+            assertTrue(owner("interrupted-host").recover(packageKey, artifact))
+        } finally { live.close() }
+    }
+
+    @Test fun unknownCacheOrDamagedReceiptPreventsAnyCollectionAndPreservesOutsidePaths() {
+        val storage = owner()
+        val first = code(); val second = code("Second")
+        val firstCache = storage.begin(first.packageKey, first.artifact).use { it.optimizedDirectory }
+        val secondCache = storage.begin(second.packageKey, second.artifact).use { it.optimizedDirectory }
+        val receipt = File(caches, "receipts/${secondCache.name}.json")
+        val original = receipt.readBytes()
+        receipt.writeText("{}")
+        assertTrue(runCatching { storage.collect(emptyList()) }.isFailure)
+        assertTrue(firstCache.exists()); assertTrue(secondCache.exists())
+        receipt.writeBytes(original)
+        val outside = File(context.cacheDir, "outside-native-fixture").apply { mkdirs() }
+        val retained = File(outside, "keep").apply { writeText("outside") }
+        val link = File(secondCache, "foreign")
+        Files.createSymbolicLink(link.toPath(), outside.toPath())
+        try {
+            assertTrue(runCatching { storage.collect(emptyList()) }.isFailure)
+            assertTrue(firstCache.exists()); assertEquals("outside", retained.readText())
+        } finally { Files.delete(link.toPath()) }
+        assertEquals(2, storage.collect(emptyList()))
+        assertEquals("outside", retained.readText())
+    }
+
+    @Test fun regenerableRetainedCachesUseBoundedBudgetWithoutDeletingSourceCode() {
+        val storage = owner(); val first = code(); val second = code("Second")
+        val firstCache = storage.begin(first.packageKey, first.artifact).use { it.optimizedDirectory }
+        val secondCache = storage.begin(second.packageKey, second.artifact).use { it.optimizedDirectory }
+        listOf(firstCache, secondCache).forEach { directory ->
+            RandomAccessFile(File(directory, "compiled-fixture.dex"), "rw").use { it.setLength(70L * 1024 * 1024) }
+        }
+        assertTrue(File(caches, "receipts/${firstCache.name}.json").setLastModified(1000))
+        assertTrue(File(caches, "receipts/${secondCache.name}.json").setLastModified(2000))
+        val source = File(context.noBackupFilesDir, "retained-source-fixture").apply { writeText("source") }
+        try {
+            assertEquals(1, storage.collect(listOf(first, second)))
+            assertFalse(firstCache.exists()); assertTrue(secondCache.exists())
+            assertEquals("source", source.readText())
+            storage.begin(first.packageKey, first.artifact).close()
+        } finally { check(source.delete()) }
+    }
+
+    @Test fun explicitCacheRepairAfterCleanLoadPreservesOtherHostsAndRefusesLiveCode() {
+        val storage = owner()
+        val load = storage.begin(packageKey, artifact)
+        try { assertTrue(runCatching { storage.clearCache(packageKey, artifact) }.isFailure) }
+        finally { load.close() }
+        val other = owner("another-host").begin(packageKey, artifact).use { it.optimizedDirectory }
+        val receipt = File(caches, "receipts/${load.optimizedDirectory.name}.json")
+        receipt.writeText("{}")
+        assertTrue(storage.clearCache(packageKey, artifact))
+        assertFalse(load.optimizedDirectory.exists()); assertFalse(receipt.exists()); assertTrue(other.exists())
+        assertFalse(storage.clearCache(packageKey, artifact))
+        storage.begin(packageKey, artifact).close()
     }
 
     @Test fun changedReceiptDuringCloseRetiresTheLiveLeaseAndPreservesEvidenceForExplicitRecovery() {

@@ -44,6 +44,7 @@ internal class NativeDiscoveryReview internal constructor(internal val owner: Na
 internal class NativePackageInstaller(private val registry: ExtensionRepositoryRegistry, private val packages: NativePackageStore,
     private val admission: SourcePackageInstaller, private val preferences: NativeSourcePreferences,
     private val files: NativeExtensionFiles, private val client: NativePackageClient, private val loader: CloudStreamPluginLoader,
+    private val recovery: NativeRuntimeRecovery? = null,
     private val activeProfile: () -> String) {
     internal fun discard(review: NativeCodeReview) = packages.discard(review)
     internal suspend fun cancel(consent: NativeCodeConsent) = packages.cancel(consent)
@@ -52,7 +53,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         var prepared: NativeInstallReview? = null
         try { return admission.nativeWork(offer.offer.packageKey) {
             val profile = activeProfile()
-            packages.collectFiles(files)
+            packages.collectFiles(files, recovery)
             packages.recoverSettings(profile, offer.offer.packageKey)
             val context = preferences.openStaged(profile, offer.offer.packageKey)
             var candidate: NativeCloudStreamCandidate? = null
@@ -81,7 +82,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         var prepared: NativeInstallReview? = null
         try { return admission.nativeWork(expected.packageKey) {
             val profile = activeProfile()
-            packages.collectFiles(files); packages.recoverSettings(profile, expected.packageKey)
+            packages.collectFiles(files, recovery); packages.recoverSettings(profile, expected.packageKey)
             val context = preferences.openStaged(profile, expected.packageKey)
             var codeReview: NativeCodeReview? = null
             try {

@@ -99,6 +99,30 @@ class NativePackageStoreTest {
         assertTrue(current.exists()); assertTrue(orphan.exists())
     }
 
+    @Test fun registryOwnedCollectionKeepsCurrentRollbackAndPendingRuntimeCaches() = runBlocking<Unit> {
+        val files = NativeExtensionFiles(context)
+        val recovery = NativeRuntimeRecovery(context, "registry-fixture-host", "armeabi-v7a")
+        val first = code(7); install(first)
+        val second = code(8); install(second)
+        val proposed = code(9); val offer = offer(proposed)
+        val runtimeDirectories = listOf(java.io.File(context.noBackupFilesDir, "native-runtime"), java.io.File(context.codeCacheDir, "native-runtime"))
+        try {
+            val prior = recovery.begin(first.packageKey, first.artifact).use { it.optimizedDirectory }
+            val current = recovery.begin(second.packageKey, second.artifact).use { it.optimizedDirectory }
+            preferences.openStaged(profile, proposed.packageKey).use { context ->
+                val approval = store.approve(store.review(context, offer, proposed))
+                val pending = recovery.begin(proposed.packageKey, proposed.artifact).use { it.optimizedDirectory }
+                val orphanCode = code(1, "Orphan")
+                val orphan = recovery.begin(orphanCode.packageKey, orphanCode.artifact).use { it.optimizedDirectory }
+                store.collectFiles(files, recovery)
+                assertTrue(prior.exists()); assertTrue(current.exists()); assertTrue(pending.exists()); assertFalse(orphan.exists())
+                store.cancel(approval)
+                store.collectFiles(files, recovery)
+                assertTrue(prior.exists()); assertTrue(current.exists()); assertFalse(pending.exists())
+            }
+        } finally { runtimeDirectories.forEach { directory -> if (directory.exists()) directory.walkBottomUp().forEach { check(it.delete()) } } }
+    }
+
     @Test fun metadataReviewAndForgedConsentNeverCreateInstalledCodeAuthority() = runBlocking<Unit> {
         val code = code(); val offer = offer(code)
         preferences.openStaged(profile, code.packageKey).use { context ->

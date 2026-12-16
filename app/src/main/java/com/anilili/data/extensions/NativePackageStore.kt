@@ -36,25 +36,28 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     fun discard(review: NativeCodeReview) { reviews.remove(review.nonce, review) }
 
     /** Keep the registry lock until deletion completes so a concurrent commit cannot lose its bytes. */
-    suspend fun collectFiles(files: NativeExtensionFiles): Int {
+    suspend fun collectFiles(files: NativeExtensionFiles, recovery: NativeRuntimeRecovery? = null): Int {
         val operation = currentCoroutineContext()
         return database.registryTransaction {
             val retained = mutableMapOf<String, Long>()
-            fun keep(artifact: NativeExtensionArtifact) {
+            val retainedCode = mutableMapOf<String, NativePackageCode>()
+            fun keep(code: NativePackageCode) {
+                retainedCode[code.snapshotSha256] = code
+                val artifact = code.artifact
                 val previous = retained.put(artifact.sha256, artifact.bytes)
                 require(previous == null || previous == artifact.bytes) { "Native artifact reference disagrees" }
             }
             query("extension_native_code_snapshots", arrayOf("package_key", "code_sha256"), null, null, null, null, null, "513").use {
                 require(it.count <= 512)
-                while (it.moveToNext()) { operation.ensureActive(); keep(readCode(it.text("package_key"), it.text("code_sha256")).artifact) }
+                while (it.moveToNext()) { operation.ensureActive(); keep(readCode(it.text("package_key"), it.text("code_sha256"))) }
             }
             query("extension_native_packages", arrayOf("package_key"), null, null, null, null, null, "257").use {
                 require(it.count <= 256)
                 while (it.moveToNext()) {
                     operation.ensureActive(); val key = it.text("package_key"); require(EXTENSION_HASH.matches(key))
                     // Missing or damaged current/rollback snapshots must stop GC, not erase recovery bytes.
-                    val parent = requireNotNull(parentRow(key)); parent.currentCode?.let { code -> keep(code.artifact) }
-                    parent.previousSha256?.let { sha -> keep(readCode(key, sha).artifact) }
+                    val parent = requireNotNull(parentRow(key)); parent.currentCode?.let(::keep)
+                    parent.previousSha256?.let { sha -> keep(readCode(key, sha)) }
                 }
             }
             query("extension_native_pending_approvals", null, "expires_at>?", arrayOf(now().toString()), null, null, null, "33").use {
@@ -66,9 +69,10 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
                     val code = NativePackageCodec.code(extensionJson(bytes, 65536).getValue("code").extensionObject())
                     require(code.snapshotSha256 == it.text("code_sha256") && code.packageKey == it.text("package_key")
                         && code.artifact.sha256 == it.text("artifact_sha256") && code.artifact.bytes == it.number("artifact_bytes"))
-                    keep(code.artifact)
+                    keep(code)
                 }
             }
+            recovery?.collect(retainedCode.values, operation)
             files.collectWhileRegistryLocked(retained.keys, operation)
         }
     }
