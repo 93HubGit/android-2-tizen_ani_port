@@ -16,7 +16,6 @@ import com.lagradost.nicehttp.requestCreator
 import io.ktor.http.Url
 import io.ktor.http.decodeURLPart
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -28,7 +27,7 @@ import okhttp3.Response
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * When used as Interceptor additionalUrls cannot be returned, use WebViewResolver(...).resolveUsingWebView(...)
@@ -113,7 +112,9 @@ actual class WebViewResolver actual constructor(
         var webView: WebView? = null
         // Extra assurance it exits as it should.
         val shouldExit = AtomicBoolean(false)
-        val resolverJob = currentCoroutineContext()[Job]
+        // Preserve the original SDK context/network owner on Chromium's callback threads. Keep
+        // runBlocking on the callback thread rather than dispatching back to a blocked UI looper.
+        val callbackContext = currentCoroutineContext().minusKey(ContinuationInterceptor)
 
         fun finishResolving() { shouldExit.set(true) }
 
@@ -152,15 +153,19 @@ actual class WebViewResolver actual constructor(
                             view: WebView,
                             request: WebResourceRequest
                         ): WebResourceResponse? = try {
-                            runBlocking(resolverJob ?: EmptyCoroutineContext) {
+                            runBlocking(callbackContext) {
                                 if (shouldExit.get()) return@runBlocking WebResourceResponse("text/plain", null, null)
                                 val webViewUrl = request.url.toString()
                                 Log.i(TAG, "Loading WebView URL: $webViewUrl")
 
                                 if (script != null) {
                                     runOnMainThread {
-                                        view.evaluateJavascript(script)
-                                        { scriptCallback?.invoke(it) }
+                                        if (!shouldExit.get()) view.evaluateJavascript(script) { result ->
+                                            try {
+                                                runBlocking(callbackContext) { if (!shouldExit.get()) scriptCallback?.invoke(result) }
+                                            } catch (_: CancellationException) { }
+                                            catch (error: Exception) { finishResolving(); logError(error) }
+                                        }
                                     }
                                 }
 

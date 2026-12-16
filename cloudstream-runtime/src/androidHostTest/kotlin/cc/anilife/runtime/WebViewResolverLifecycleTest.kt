@@ -1,11 +1,16 @@
 package cc.anilife.runtime
 
 import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Looper
 import android.webkit.*
 import com.lagradost.api.ctx
 import com.lagradost.cloudstream3.network.WebViewResolver
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.utils.DataStore
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.*
@@ -131,6 +136,36 @@ class WebViewResolverLifecycleTest {
         client.shouldInterceptRequest(view, fakeRequest("https://cdn.invalid/subtitle.vtt?late=true"))
         assertEquals(1, result.second.size)
         assertEquals(2, seen.size)
+    }
+
+    @Test fun `Chromium callbacks retain the original SDK owner rather than unbound defaults`() {
+        val source = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = baseContext.getSharedPreferences("resolver_owned_$name", mode)
+        }
+        var callbacks = 0
+        val operation = scope.async {
+            CloudStreamApp.withPluginContext(source) {
+                val requests = app
+                resolver().resolveUsingWebView(request) {
+                    assertSame(source, CloudStreamApp.getContext())
+                    assertSame(source, com.lagradost.api.getContext())
+                    assertSame(requests, app)
+                    CloudStreamApp.setKey("resolver-callback", "owned")
+                    callbacks++; false
+                }
+            }
+        }
+        val ownedView = view()
+        assertSame(source, ownedView.context)
+        val client = shadowOf(ownedView).webViewClient
+        client.shouldInterceptRequest(ownedView, fakeRequest("https://cdn.invalid/video.m3u8"))
+        pump { operation.isCompleted }
+        assertEquals("https://cdn.invalid/video.m3u8", runBlocking { operation.await() }.first!!.url.toString())
+        assertEquals(1, callbacks)
+        assertTrue(DataStore.getSharedPrefs(source).contains("resolver-callback"))
+        client.shouldInterceptRequest(ownedView, fakeRequest("https://cdn.invalid/video.m3u8?late=true"))
+        assertEquals(1, callbacks)
     }
 
     @Test fun `cancelling before main creation leaves no detached WebView`() {

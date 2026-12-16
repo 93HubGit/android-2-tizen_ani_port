@@ -111,9 +111,10 @@
         "Use the API17 default user-agent API without a temporary WebView.",
         "Await creation and non-cancellable main-thread destruction on success, cancellation, timeout and error; bind interceptor work to its owner job.",
         "Cancel TLS errors and finish API22 main-frame network errors promptly.",
-        "Use thread-safe completion state and return a stable captured-request snapshot."
+        "Use thread-safe completion state and return a stable captured-request snapshot.",
+        "2026-12-16: carry the original coroutine SDK context/network binding into Chromium request and script-result callbacks, removing only the dispatcher so runBlocking cannot deadlock the UI looper. Suppress callbacks after exit/cancellation; retain owned main-thread creation/destruction and existing TLS rejection."
       ],
-      "currentSha256": "4365a6b3247663916d71c3cf41261dd1e1019d096e277b4e8884fd1cd6f888fc"
+      "currentSha256": "af82a052818489d38cc06aefb72ccb4190cbc69c3a7db3e856d6a81b9dc82352"
     },
     {
       "source": "library/src/androidMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.android.kt",
