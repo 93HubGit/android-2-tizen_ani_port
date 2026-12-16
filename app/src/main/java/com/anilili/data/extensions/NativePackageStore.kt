@@ -10,7 +10,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import java.util.UUID
 import kotlinx.serialization.json.*
 
 internal class NativeParentState(val packageKey: String, val repositoryUrl: String, val nativeId: String,
