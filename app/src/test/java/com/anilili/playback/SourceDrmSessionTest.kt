@@ -48,7 +48,7 @@ class SourceDrmSessionTest {
             val configuration = LocalStreamProxy.sourceDrmConfiguration(relay.key, relay.url)!!
             assertEquals(C.CLEARKEY_UUID, configuration.scheme); assertNull(configuration.licenseUri); assertTrue(configuration.licenseRequestHeaders.isEmpty())
             assertTrue(LocalStreamProxy.sourceDrmManager(relay.key, relay.url) is DefaultDrmSessionManager)
-            val callback = sourceClearKeyCallback(transport, relay.url)
+            val callback = sourceDrmCallback(transport, relay.url)
             val request = ExoMediaDrm.KeyRequest("fixture".toByteArray(), "file:///private-license-fixture")
             assertArrayEquals(drm().response(), callback.executeKeyRequest(C.CLEARKEY_UUID, request))
             assertTrue(runCatching { callback.executeKeyRequest(C.WIDEVINE_UUID, request) }.exceptionOrNull() is MediaDrmCallbackException)

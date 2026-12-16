@@ -1,4 +1,4 @@
-@file:OptIn(com.lagradost.cloudstream3.Prerelease::class, com.lagradost.cloudstream3.InternalAPI::class)
+@file:OptIn(com.lagradost.cloudstream3.Prerelease::class, com.lagradost.cloudstream3.InternalAPI::class, kotlin.uuid.ExperimentalUuidApi::class)
 
 package com.anilili.data.extensions
 
@@ -22,7 +22,7 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
     require(audio == null || requested == null || requested == audio) { "Native unit audio selection changed" }
     val operation = currentCoroutineContext()
     val lock = Any()
-    val links = mutableListOf<Pair<JsonObject, SourceInlineClearKey?>>()
+    val links = mutableListOf<Pair<JsonObject, SourceVideoDrm?>>()
     val subtitles = mutableListOf<SourceVideoSubtitle>()
     var finished = false
     var bytes = 0L
@@ -41,8 +41,12 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
     } }, { link -> synchronized(lock) {
         operation.ensureActive(); check(!finished); require(links.size < 500)
         val drm = (link as? DrmExtractorLink)?.let {
-            require(it.licenseUrl.isNullOrBlank() && it.keyRequestParameters.isEmpty()) { "Native DRM license transport is required" }
-            SourceInlineClearKey.fromNative(it.uuid, it.kid, it.key, it.kty)
+            val uuid = java.util.UUID.fromString(it.uuid.toString())
+            val license = it.licenseUrl
+            if (!license.isNullOrBlank()) {
+                require(it.kid.isNullOrBlank() && it.key.isNullOrBlank()) { "Native DRM specifies conflicting inline and license delivery" }
+                SourceLicenseDrm.fromNative(uuid, license, it.getAllHeaders(), it.keyRequestParameters)
+            } else SourceInlineClearKey.fromNative(uuid, it.kid, it.key, it.kty, it.keyRequestParameters)
         }
         require(link !is ExtractorLinkPlayList && link.audioTracks.isEmpty()
             && link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.DASH, ExtractorLinkType.VIDEO)) { "Native stream needs additional typed capabilities" }
@@ -52,7 +56,8 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
             put("container", when (link.type) { ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "mp4" })
             put("headers", JsonObject(link.getAllHeaders().toMap().mapValues { JsonPrimitive(it.value) }))
         }
-        account(row); links += row to drm
+        account(row); bytes += drm?.metadataBytes ?: 0L; require(bytes <= 4L * 1024 * 1024) { "Native video metadata limit" }
+        links += row to drm
     } })
     operation.ensureActive()
     val snapshot = synchronized(lock) {

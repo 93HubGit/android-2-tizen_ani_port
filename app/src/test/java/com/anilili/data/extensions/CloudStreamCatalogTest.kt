@@ -188,7 +188,7 @@ class CloudStreamCatalogTest {
             }
         }
         val failure = runCatching { cloudStreamVideo(drm, args) }.exceptionOrNull()
-        assertEquals("Native DRM license transport is required", failure?.message)
+        assertEquals("Native DRM specifies conflicting inline and license delivery", failure?.message)
         assertFalse(failure.toString().contains("b".repeat(32)))
     }
 
@@ -210,5 +210,23 @@ class CloudStreamCatalogTest {
             put("drm", buildJsonObject { put("kid", "a".repeat(32)); put("key", "b".repeat(32)) })
         }) }).single()
         assertNull(ordinary.drm)
+    }
+
+    @Test fun typedLicenseMetadataRetainsExactEndpointSchemeHeadersAndParametersWithoutJsonDelivery() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                callback(newDrmExtractorLink("fixture", "Protected", "https://video.example/manifest.mpd", ExtractorLinkType.DASH,
+                    androidx.media3.common.C.WIDEVINE_UUID) {
+                    licenseUrl = "https://license.example/request?token=private-fixture"
+                    headers = mapOf("Authorization" to "private-fixture")
+                    keyRequestParameters = hashMapOf("customData" to "private-parameter")
+                })
+                return true
+            }
+        }
+        val result = cloudStreamVideo(api, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }).single()
+        val drm = result.drm as SourceLicenseDrm
+        assertEquals("license.example", drm.url.host); assertEquals("private-fixture", drm.headers["Authorization"])
+        assertEquals("private-parameter", drm.parameters["customData"]); assertEquals("SourceLicenseDrm", drm.toString())
     }
 }

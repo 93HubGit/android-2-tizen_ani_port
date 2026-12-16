@@ -230,14 +230,14 @@ internal object LocalStreamProxy {
     internal fun sourceDrmConfiguration(key: String, address: String): androidx.media3.common.MediaItem.DrmConfiguration? {
         val session = sourceSessions[key] ?: throw IOException("Source DRM session unavailable")
         require(address == session.url && !session.retired)
-        return session.upstream.inlineDrm()?.let { androidx.media3.common.MediaItem.DrmConfiguration.Builder(it.uuid).build() }
+        return session.upstream.drm()?.let { androidx.media3.common.MediaItem.DrmConfiguration.Builder(it.uuid).build() }
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun sourceDrmManager(key: String, address: String): androidx.media3.exoplayer.drm.DrmSessionManager {
         val session = sourceSessions[key] ?: throw IOException("Source DRM session unavailable")
         require(address == session.url && !session.retired)
-        return sourceClearKeyManager(session.upstream, address)
+        return sourceDrmSessionManager(session.upstream, address)
     }
 
     private val retiredSourceClient by lazy {
@@ -283,7 +283,7 @@ internal object LocalStreamProxy {
                 require(buffered.complete)
                 if (remote.code == 206) require(remote.header("Content-Range") == "bytes 0-${buffered.bytes.size - 1}/${buffered.bytes.size}")
                 rewritten = rewriteSourceDashManifest(buffered.bytes.decodeToString(throwOnInvalidSequence = true), remote.request.url.toString(), source.dash,
-                    protected = source.upstream.inlineDrm() != null).encodeToByteArray()
+                    protected = source.upstream.drm() != null).encodeToByteArray()
             } else if (request.method != "HEAD" || whole) {
                 val hls = entry.resource !in setOf(SourceVideoResource.KEY, SourceVideoResource.SUBTITLES) &&
                     looksLikeHlsPlaylist(remote.header("Content-Type"), remote.peekBody(PLAYLIST_SNIFF_BYTES.toLong()).bytes())

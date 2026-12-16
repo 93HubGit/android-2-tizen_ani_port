@@ -6,12 +6,13 @@ import java.util.UUID
 import kotlinx.serialization.json.*
 
 /** Ephemeral exact native key material. Never serializable as source JSON, progress or diagnostics. */
-internal class SourceInlineClearKey private constructor(private val response: ByteArray) {
-    val uuid: UUID get() = C.CLEARKEY_UUID
+internal class SourceInlineClearKey private constructor(private val response: ByteArray, override val parameters: Map<String, String>) : SourceVideoDrm() {
+    override val uuid: UUID get() = C.CLEARKEY_UUID
+    override val metadataBytes: Long get() = super.metadataBytes + response.size
     fun response(): ByteArray = response.copyOf()
     override fun toString() = "SourceInlineClearKey"
     companion object {
-        fun fromNative(uuid: UUID, kid: String?, key: String?, keyType: String?): SourceInlineClearKey {
+        fun fromNative(uuid: UUID, kid: String?, key: String?, keyType: String?, parameters: Map<String, String> = emptyMap()): SourceInlineClearKey {
             try {
                 require(uuid == C.CLEARKEY_UUID && (keyType == null || keyType == "oct"))
                 fun decode(value: String?): String {
@@ -29,7 +30,7 @@ internal class SourceInlineClearKey private constructor(private val response: By
                 return SourceInlineClearKey(extensionCanonical(buildJsonObject {
                     put("keys", buildJsonArray { add(buildJsonObject { put("kty", "oct"); put("kid", keyId); put("k", value) }) })
                     put("type", "temporary")
-                }))
+                }), SourceVideoDrm.parameters(parameters))
             } catch (_: Exception) { throw IllegalArgumentException("Native ClearKey metadata is invalid") }
         }
     }

@@ -20,7 +20,7 @@ internal class SourceVideoSubtitle(val url: String, val language: String, val la
 /** Metadata only; actual playback must retain the receipt and guard every native connection. */
 internal class SourceVideoSource(val url: String, val quality: String?, val label: String?, val container: SourceVideoContainer,
     val headers: Headers, val audio: SourceVideoAudio, val audioLanguage: String?, val subtitles: List<SourceVideoSubtitle>,
-    val subtitleSkewSeconds: Double?, val subtitleSkewAfterSeconds: Double?, val drm: SourceInlineClearKey? = null) {
+    val subtitleSkewSeconds: Double?, val subtitleSkewAfterSeconds: Double?, val drm: SourceVideoDrm? = null) {
     override fun toString() = "SourceVideoSource"
 }
 

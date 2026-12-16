@@ -1,6 +1,7 @@
 package com.anilili.data.extensions
 
 import com.anilili.data.remote.AppDns
+import androidx.media3.common.C
 import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import java.io.IOException
 import java.io.Closeable
@@ -15,13 +16,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.Buffer
 import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
 
 internal enum class SourceVideoResource(val limit: Long) {
-    MEDIA(Long.MAX_VALUE), MANIFEST(4L * 1024 * 1024), DASH_MANIFEST(4L * 1024 * 1024), CLOCK(8192), SUBTITLE_MANIFEST(4L * 1024 * 1024), SUBTITLES(8L * 1024 * 1024), KEY(64)
+    MEDIA(Long.MAX_VALUE), MANIFEST(4L * 1024 * 1024), DASH_MANIFEST(4L * 1024 * 1024), CLOCK(8192), SUBTITLE_MANIFEST(4L * 1024 * 1024), SUBTITLES(8L * 1024 * 1024), KEY(64), DRM(1024L * 1024)
 }
 
 /** Source-owned streaming only; never give a generic player the original URL or this client's builder. */
@@ -40,6 +43,9 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     private val transfers = Semaphore(2, true)
     private class ReferenceHeaders(val target: HttpUrl, val headers: Headers) {
         override fun toString() = "SourceReferenceHeaders"
+    }
+    private class DrmPost(val owner: SourceLicenseDrm, val target: HttpUrl) {
+        override fun toString() = "SourceDrmPost"
     }
     @Volatile private var checkedAt = 0L
     private val client = sourceHttpClient(transport).newBuilder().retryOnConnectionFailure(false)
@@ -71,7 +77,35 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     }
     internal fun requireCurrent() = current(true)
     internal fun checkCurrent() = current()
-    internal fun inlineDrm(): SourceInlineClearKey? { current(true); return source.drm }
+    internal fun drm(): SourceVideoDrm? { current(true); return source.drm }
+    internal fun licenseResponse(drm: SourceLicenseDrm, challenge: ByteArray): ByteArray {
+        val type = when (drm.uuid) { C.CLEARKEY_UUID -> "application/json"; C.PLAYREADY_UUID -> "text/xml"; else -> "application/octet-stream" }
+        val headers = Headers.Builder().add("Content-Type", type).apply {
+            if (drm.uuid == C.PLAYREADY_UUID) add("SOAPAction", "http://schemas.microsoft.com/DRM/2007/03/protocols/AcquireLicense")
+            drm.headers.forEach { (name, value) -> set(name, value) }
+        }.build()
+        return drmPost(drm, drm.url, challenge, headers)
+    }
+    internal fun provisionResponse(drm: SourceLicenseDrm, url: String, signedRequest: ByteArray): ByteArray {
+        require(signedRequest.size <= 65536 && url.length <= 8192)
+        val target = (url + "&signedRequest=" + signedRequest.decodeToString(throwOnInvalidSequence = true)).toHttpUrl().also(::requireSourceUrl)
+        require(target.toString().length <= 65536)
+        return drmPost(drm, target, byteArrayOf(), Headers.Builder().build())
+    }
+    private fun drmPost(drm: SourceLicenseDrm, target: HttpUrl, data: ByteArray, headers: Headers): ByteArray {
+        current(true); require(source.drm === drm && data.size <= 65536); requireSourceUrl(target)
+        val bytes = data.copyOf()
+        try {
+            val request = Request.Builder().url(target).headers(headers).post(bytes.toRequestBody(headers["Content-Type"]?.toMediaType()))
+                .tag(DrmPost::class.java, DrmPost(drm, target)).tag(SourceVideoResource::class.java, SourceVideoResource.DRM).build()
+            val call = client.newCall(request).also { it.timeout().timeout(30, TimeUnit.SECONDS) }
+            return call.execute().use { response ->
+                require(response.isSuccessful); val result = response.body.bytes()
+                try { current(true); result } catch (failure: Throwable) { result.fill(0); throw failure }
+            }
+        } catch (_: Exception) { throw IOException("Source DRM request unavailable") }
+        finally { bytes.fill(0) }
+    }
     internal val subtitleSkewSeconds: Double get() = source.subtitleSkewSeconds ?: 0.0
     internal val subtitleSkewAfterSeconds: Double get() = source.subtitleSkewAfterSeconds ?: 0.0
 
@@ -85,10 +119,12 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
             }
             acquired = true
             var request = chain.request()
+            val drm = request.tag(DrmPost::class.java)
+            if (drm != null) require(drm.owner === source.drm && drm.target == request.url && requireNotNull(request.body).contentLength() in 0L..65536L)
             val rootManifest = request.url == root && source.container == SourceVideoContainer.HLS
-            require(request.method in setOf("GET", "HEAD"))
+            require(request.method in setOf("GET", "HEAD") || drm != null && request.method == "POST")
             requireSourceUrl(request.url)
-            request = if (request.url.host == root.host) request.newBuilder().apply {
+            request = if (drm != null) request else if (request.url.host == root.host) request.newBuilder().apply {
                 sourceHeaders.names().forEach { name -> if (!name.equals("Range", true) || request.header(name) == null) {
                     removeHeader(name); sourceHeaders.values(name).forEach { addHeader(name, it) }
                 } }
@@ -121,6 +157,7 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
                     if (response.code in setOf(301, 302, 303, 307, 308) && location != null) {
                         require(redirect < 5)
                         val next = requireNotNull(request.url.resolve(location)).also(::requireSourceUrl)
+                        if (drm != null) require(response.code in setOf(307, 308) && next.host == request.url.host && next.port == request.url.port)
                         request = request.newBuilder().url(next).apply {
                             if (next.host != response.request.url.host) headers(sourceCrossOriginHeaders(request.headers))
                         }.build()
