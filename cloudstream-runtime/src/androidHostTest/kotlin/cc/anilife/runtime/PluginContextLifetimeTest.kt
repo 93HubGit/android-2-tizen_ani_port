@@ -25,7 +25,7 @@ class PluginContextLifetimeTest {
     }
 
     @Test fun concurrentPackagesCannotRebindAnotherActiveSdkCall() = runBlocking<Unit> {
-        val previous = RuntimeEnvironment.getApplication<Application>()
+        val previous = RuntimeEnvironment.getApplication()
         CloudStreamApp.setContext(previous)
         val one = context("one"); val two = context("two")
         val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
@@ -54,7 +54,7 @@ class PluginContextLifetimeTest {
     }
 
     @Test fun cancellationReleasesTheSdkContextAndAllowsTheNextPackage() = runBlocking<Unit> {
-        val previous = RuntimeEnvironment.getApplication<Application>()
+        val previous = RuntimeEnvironment.getApplication()
         CloudStreamApp.setContext(previous)
         val one = context("cancelled"); val two = context("after-cancel")
         val entered = CompletableDeferred<Unit>()
@@ -70,7 +70,7 @@ class PluginContextLifetimeTest {
     }
 
     @Test fun failureAndUnexpectedGlobalRebindingRestoreThePreviousContext() = runBlocking<Unit> {
-        val previous = RuntimeEnvironment.getApplication<Application>()
+        val previous = RuntimeEnvironment.getApplication()
         CloudStreamApp.setContext(previous)
         val one = context("failure"); val other = context("foreign")
         assertTrue(runCatching { CloudStreamApp.withPluginContext(one) { error("fixture") } }.isFailure)
