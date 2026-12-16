@@ -17,7 +17,7 @@ import okio.buffer
 internal class NativeSourceNetwork(private val context: NativeSourcePreferences.NativePreferenceContext,
     private val now: () -> Long = System::currentTimeMillis, private val session: String = PROCESS_SESSION) : Closeable {
     private val closed = AtomicBoolean(false)
-    private val responses = mutableSetOf<ResponseBody>()
+    private val responses = mutableMapOf<ResponseBody, Call>()
     private val prefs = context.runtimePreferences("anilife_native_cookies_v1")
     val client: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors()
         .dns(SourceNetworkGuard(AppDns)).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
@@ -33,7 +33,7 @@ internal class NativeSourceNetwork(private val context: NativeSourcePreferences.
                 val body = OwnedBody(response.body)
                 synchronized(responses) {
                     if (closed.get() || responses.size >= 32) throw IOException("Native response lifetime limit")
-                    responses += body
+                    responses[body] = chain.call()
                 }
                 response.newBuilder().body(body).build()
             } catch (failure: Throwable) { response.close(); throw failure }
@@ -111,7 +111,10 @@ internal class NativeSourceNetwork(private val context: NativeSourcePreferences.
         if (!closed.compareAndSet(false, true)) return
         client.dispatcher.cancelAll()
         val active = synchronized(responses) { responses.toList().also { responses.clear() } }
-        active.forEach { try { it.close() } catch (_: Exception) { } }
+        // Dispatcher no longer lists an asynchronous call after it delivered response headers.
+        // Retain/cancel the actual calls too, before closing a concurrently blocked body reader.
+        active.map { it.second }.distinct().forEach { it.cancel() }
+        active.forEach { try { it.first.close() } catch (_: Exception) { } }
         client.connectionPool.evictAll()
         context.release(this)
     }

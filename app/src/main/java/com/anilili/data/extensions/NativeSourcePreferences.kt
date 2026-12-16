@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.*
 
 internal enum class NativePreferencePurpose { RUNTIME_CACHE, USER_SETTINGS }
+internal class NativePreferenceStamp(val profileId: String, val packageKey: String, val configurationRevision: Long) {
+    override fun toString() = "NativePreferenceStamp"
+}
 
 /** SDK preferences reuse the profile's encrypted auth file and its existing swap/removal journal. */
 internal class NativeSourcePreferences(private val application: Context, private val activeProfile: () -> String) {
@@ -43,6 +46,10 @@ internal class NativeSourcePreferences(private val application: Context, private
     fun configuration(profile: String, packageKey: String): Long = synchronized(lock) {
         check(!paused && profile == activeProfile()) { "Native settings profile changed" }
         read(profile, packageKey).getValue("configurationRevision").extensionInteger(0, MAX_EXTENSION_INTEGER)
+    }
+    internal fun owns(context: NativePreferenceContext): Boolean = context.owner() === this
+    internal fun requireActiveProfile(profile: String) = synchronized(lock) {
+        check(!paused && profile == activeProfile()) { "Native source profile is no longer current" }
     }
 
     private fun store(profile: String, packageKey: String): SecureTokenStore {
@@ -79,6 +86,12 @@ internal class NativeSourcePreferences(private val application: Context, private
         }
         internal fun runtimePreferences(name: String): SharedPreferences = synchronized(lock) { preference(name, NativePreferencePurpose.RUNTIME_CACHE) }
         internal fun requireCurrent() = synchronized(lock) { root(); Unit }
+        internal fun owner(): NativeSourcePreferences = this@NativeSourcePreferences
+        internal fun stamp(): NativePreferenceStamp = synchronized(lock) { root(); NativePreferenceStamp(profile, packageKey, configuration) }
+        internal fun requireStamp(expected: NativePreferenceStamp) = synchronized(lock) {
+            check(expected.profileId == profile && expected.packageKey == packageKey && expected.configurationRevision == configuration) { "Native private binding changed" }
+            root(); Unit
+        }
         internal fun onClose(resource: Closeable) {
             try { synchronized(lock) { root(); require(resources.size < 32); resources += resource } }
             catch (failure: Throwable) { try { resource.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }; throw failure }

@@ -24,7 +24,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.util.UUID
 
-internal const val MEDIA_DATABASE_VERSION = 13
+internal const val MEDIA_DATABASE_VERSION = 14
 
 internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
     override fun equals(other: Any?) = other is AccountScope && profileId == other.profileId && binding == other.binding
@@ -97,6 +97,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         createExtensionInstallationTables(db)
         createTrackerWorkReviewTable(db)
         createNativeRepositoryMetadataTables(db)
+        createNativePackageTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -153,6 +154,17 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
         if (oldVersion < 12) createTrackerWorkReviewTable(db)
         if (oldVersion < 13) createNativeRepositoryMetadataTables(db)
+        if (oldVersion < 14) createNativePackageTables(db)
+    }
+
+    private fun createNativePackageTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_packages (package_key TEXT NOT NULL PRIMARY KEY, base_url TEXT NOT NULL, native_id TEXT NOT NULL, active INTEGER NOT NULL CHECK(active IN (0,1)), lifecycle INTEGER NOT NULL CHECK(lifecycle BETWEEN 1 AND 9007199254740991), current_sha256 TEXT, previous_sha256 TEXT)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_code_snapshots (package_key TEXT NOT NULL, code_sha256 TEXT NOT NULL, artifact_sha256 TEXT NOT NULL, artifact_bytes INTEGER NOT NULL CHECK(artifact_bytes BETWEEN 1 AND 67108864), payload TEXT NOT NULL CHECK(length(payload) BETWEEN 1 AND 65536), PRIMARY KEY(package_key,code_sha256))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_profile_bindings (profile_id TEXT NOT NULL, package_key TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991), code_sha256 TEXT NOT NULL, configuration_revision INTEGER NOT NULL CHECK(configuration_revision BETWEEN 0 AND 9007199254740991), source_hashes TEXT NOT NULL CHECK(length(source_hashes) BETWEEN 2 AND 32768), payload_sha256 TEXT NOT NULL, PRIMARY KEY(profile_id,package_key), FOREIGN KEY(package_key) REFERENCES extension_native_packages(package_key))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_children (profile_id TEXT NOT NULL, owner_key TEXT NOT NULL, package_key TEXT NOT NULL, binding_revision INTEGER NOT NULL CHECK(binding_revision BETWEEN 1 AND 9007199254740991), identity TEXT NOT NULL, display_name TEXT NOT NULL, payload TEXT NOT NULL CHECK(length(payload) BETWEEN 1 AND 8192), payload_sha256 TEXT NOT NULL, PRIMARY KEY(profile_id,owner_key), FOREIGN KEY(package_key) REFERENCES extension_native_packages(package_key))")
+        db.execSQL("CREATE INDEX IF NOT EXISTS extension_native_child_package ON extension_native_children(package_key,profile_id,binding_revision)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_code_grants (profile_id TEXT NOT NULL, package_key TEXT NOT NULL, code_sha256 TEXT NOT NULL, approved_at INTEGER NOT NULL CHECK(approved_at BETWEEN 1 AND 9007199254740991), PRIMARY KEY(profile_id,package_key,code_sha256), FOREIGN KEY(package_key) REFERENCES extension_native_packages(package_key))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_pending_approvals (nonce TEXT NOT NULL PRIMARY KEY, profile_id TEXT NOT NULL, package_key TEXT NOT NULL, code_sha256 TEXT NOT NULL, artifact_sha256 TEXT NOT NULL, artifact_bytes INTEGER NOT NULL CHECK(artifact_bytes BETWEEN 1 AND 67108864), expires_at INTEGER NOT NULL CHECK(expires_at BETWEEN 1 AND 9007199254740991), payload TEXT NOT NULL CHECK(length(payload) BETWEEN 1 AND 65536), payload_sha256 TEXT NOT NULL)")
     }
 
     /** Device-local unverified inventory only; no code grants, media entities or cloud outbox. */
@@ -247,7 +259,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     internal suspend fun purgeInactiveProfile(profileId: String, recordedScopes: Set<String>, activeProfile: () -> String?): Int {
         validateLocalId(profileId)
         recordedScopes.forEach { profileStorageAccount(profileId, it) }
-        return atomic { db ->
+        return atomic(registryWrite = true) { db ->
             check((activeProfile() ?: "default") != profileId) { "Switch away before removing this profile" }
             check(recordedScopes.containsAll(profileScopes(db, profileId))) { "Profile ownership changed; capture cleanup ownership again" }
             var removed = 0
@@ -258,7 +270,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             check((activeProfile() ?: "default") != profileId) { "Profile became active" }
             val reviewRemoved = db.delete("tracker_work_review", "profile_id=?", arrayOf(profileId))
-            AtomicChange(removed + reviewRemoved, removed > 0, removed > 0, profileId,
+            var nativeRemoved = 0
+            for (table in listOf("extension_native_children", "extension_native_profile_bindings", "extension_native_code_grants", "extension_native_pending_approvals"))
+                nativeRemoved += db.delete(table, "profile_id=?", arrayOf(profileId))
+            AtomicChange(removed + reviewRemoved + nativeRemoved, removed > 0 || nativeRemoved > 0, removed > 0, profileId,
                 forgetLegacyProfile = true, trackerReview = reviewRemoved > 0, trackerDelivery = removed > 0)
         }
     }

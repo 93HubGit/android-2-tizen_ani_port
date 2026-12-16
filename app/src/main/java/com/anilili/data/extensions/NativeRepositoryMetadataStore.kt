@@ -148,7 +148,9 @@ internal class NativeRepositoryMetadataStore(private val database: MediaDatabase
         }
     }
 
-    suspend fun requireCurrent(expected: NativeRepositoryOfferState) = database.registryTransaction {
+    suspend fun requireCurrent(expected: NativeRepositoryOfferState) = database.registryTransaction { requireCurrent(this, expected) }
+
+    internal fun requireCurrent(db: SQLiteDatabase, expected: NativeRepositoryOfferState) = with(db) {
         val repository = current(expected.list.repository)
         check(list(repository, expected.list.url).revision == expected.list.revision) { "Native plugin list changed during review" }
         query("extension_native_offers", null, "base_url=? AND list_url=? AND offer_key=?",

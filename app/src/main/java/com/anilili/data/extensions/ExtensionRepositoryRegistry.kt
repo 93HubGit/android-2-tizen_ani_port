@@ -289,7 +289,7 @@ internal class ExtensionRepositoryRegistry(
             val before = installation(owner)
             check((before?.lifecycle ?: 0) == staged.expectedInstallationLifecycle) { "Installation changed during staging" }
             require(before?.active != true || before.baseUrl == row.trust.baseUrl && before.identity == source.identity) { "Select a different source origin explicitly" }
-            if (before?.active != true) rawQuery("SELECT COUNT(*) FROM extension_installations WHERE active=1", null).use {
+            if (before?.active != true) rawQuery("SELECT (SELECT COUNT(*) FROM extension_installations WHERE active=1)+($NATIVE_ACTIVE_SOURCE_COUNT)", null).use {
                 it.moveToFirst(); require(it.getInt(0) < 128) { "Installed source limit reached" }
             }
             val lifecycle = ((before?.lifecycle ?: 0) + 1).also { require(it in 1..MAX_EXTENSION_INTEGER) }
@@ -310,7 +310,7 @@ internal class ExtensionRepositoryRegistry(
                 insertOrThrow("extension_package_snapshots", null, snapshot)
             saveInstallation(current)
             pruneInstalledArtifacts()
-            rawQuery("SELECT COALESCE(SUM(byte_count),0) FROM extension_artifacts", null).use {
+            rawQuery("SELECT (SELECT COALESCE(SUM(byte_count),0) FROM extension_artifacts)+($NATIVE_INSTALLED_BYTES)", null).use {
                 it.moveToFirst(); require(it.getLong(0) <= 128L * 1024 * 1024) { "Installed source storage limit reached" }
             }
             context.ensureActive()
