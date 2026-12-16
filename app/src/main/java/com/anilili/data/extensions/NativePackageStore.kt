@@ -105,6 +105,20 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         }
     }
 
+    /** Capture inactive profile browser owners before the existing profile-removal purge. */
+    suspend fun historicalPackages(profile: String): List<String> {
+        com.anilili.data.storage.validateLocalId(profile)
+        return database.registryTransaction {
+            val tables = listOf("extension_native_profile_bindings", "extension_native_children",
+                "extension_native_code_grants", "extension_native_pending_approvals")
+            val sql = tables.joinToString(" UNION ") { "SELECT package_key FROM $it WHERE profile_id=?" } + " ORDER BY package_key LIMIT 257"
+            rawQuery(sql, Array(tables.size) { profile }).use { rows ->
+                require(rows.count <= 256) { "Native historical package limit" }
+                buildList { while (rows.moveToNext()) add(rows.getString(0).also { require(EXTENSION_HASH.matches(it)) }) }
+            }
+        }
+    }
+
     suspend fun review(context: NativeSourcePreferences.NativePreferenceContext, offer: NativeRepositoryOfferState,
         code: NativePackageCode): NativeCodeReview {
         require(preferences.owns(context) && context.isStaged()); val stamp = context.stamp()

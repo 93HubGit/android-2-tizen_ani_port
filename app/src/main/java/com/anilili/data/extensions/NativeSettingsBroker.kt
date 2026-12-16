@@ -38,6 +38,19 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
     private val admission = Mutex()
     private var current: NativeSettingsVisit? = null
 
+    suspend fun removeInactiveBrowserData(profile: String, activeProfile: () -> String) = admission.withLock {
+        fun requireInactive() { check(profile != activeProfile()) { "Switch away before removing this profile" } }
+        requireInactive()
+        val owners = packages.historicalPackages(profile)
+        if (owners.isEmpty()) return@withLock
+        check(current == null && processPresent() == false) { "Close native source settings before removing a profile" }
+        withContext(Dispatchers.IO) {
+            owners.forEach { key -> NativeSettingsBrowserFiles.remove(context, nativeSettingsBrowserDomain(profile, key), ::requireInactive) }
+        }
+        requireInactive()
+        check(processPresent() == false) { "Native settings process inventory changed during cleanup" }
+    }
+
     /** Only authoritative absence permits retiring references left by an old main process. */
     suspend fun recoverDeadReferences(): Int = admission.withLock {
         check(current == null) { "Native source settings are still open" }

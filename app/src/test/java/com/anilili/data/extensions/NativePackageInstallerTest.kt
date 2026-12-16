@@ -114,6 +114,30 @@ class NativePackageInstallerTest {
         assertTrue(runCatching { installer.approve(review) }.isFailure); assertEquals(0, loads)
     }
 
+    @Test fun inactiveBrowserCleanupUsesHistoricalOwnersAndRefusesLiveOrUnknownSettingsProcesses() = runBlocking<Unit> {
+        installer.approve(installer.review(offer))
+        val domain = nativeSettingsBrowserDomain(profile, packageKey)
+        val cookie = File(context.applicationInfo.dataDir, "app_webview_${nativeSettingsBrowserSuffix(domain)}/Default/Cookies").apply {
+            check(parentFile!!.isDirectory || parentFile!!.mkdirs()); writeText("private fixture")
+        }
+        val loadsBeforeCleanup = loads
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun broker(present: Boolean?) = NativeSettingsBroker(context, packages, preferences, files, registry.changes, cleanupScope,
+            quiesce = { error("Cleanup must not open or pause another source") }, processPresent = { present })
+        try {
+            assertTrue(runCatching { broker(false).removeInactiveBrowserData("viewer") { profile } }.isFailure)
+            profile = "other-viewer"
+            for (present in listOf(true, null)) {
+                assertTrue(runCatching { broker(present).removeInactiveBrowserData("viewer") { profile } }.isFailure)
+                assertTrue(cookie.exists())
+            }
+            broker(false).removeInactiveBrowserData("viewer") { profile }
+            assertFalse(cookie.exists()); assertEquals(loadsBeforeCleanup, loads)
+            // No native history means no browser owner to touch or process to quiesce.
+            broker(null).removeInactiveBrowserData("unused-profile") { profile }
+        } finally { cleanupScope.cancel() }
+    }
+
     @Test fun explicitApprovalDiscoversAllChildrenAndCommitsPrivateSdkSettingsTogether() = runBlocking<Unit> {
         val review = installer.review(offer); val code = review.code
         val parent = installer.approve(review)
@@ -277,6 +301,8 @@ class NativePackageInstallerTest {
         try {
             val loadsBeforeInventory = loads
             val installed = controller.installedSources(profile).single { it.ownerKey == owner }
+            assertEquals(listOf(packageKey), packages.historicalPackages(profile))
+            assertTrue(packages.historicalPackages("other-viewer").isEmpty())
             assertEquals(loadsBeforeInventory, loads) // Inventory must not start native code.
             profile = "other-viewer"
             assertTrue(controller.installedSources(profile).isEmpty())
@@ -325,6 +351,7 @@ class NativePackageInstallerTest {
             val streaming = controller.videoTransport(video, 0) {}.also { playback = it }
             streaming.requireCurrent()
             packages.uninstall(parent)
+            assertEquals(listOf(packageKey), packages.historicalPackages(profile))
             assertTrue(controller.installedSources(profile).none { it.ownerKey == owner })
             assertNotNull(library.open(account, item.ref)) // Removing code keeps exact saved ownership/history.
             library.remove(account, item.ref)

@@ -17,14 +17,18 @@ internal class NativeSettingsBrowserUnavailable : IllegalStateException("Private
  * This is browser storage routing, not a native-code sandbox or a cookie-import mechanism.
  */
 internal fun configureNativeSettingsBrowser(context: Context, domain: String) {
-    require(EXTENSION_HASH.matches(domain))
-    val suffix = "anilife_native_$domain"
+    val suffix = nativeSettingsBrowserSuffix(domain)
     if (Build.VERSION.SDK_INT >= 28) {
         WebView.setDataDirectorySuffix(suffix)
     } else if (WebViewFeature.isStartupFeatureSupported(context, WebViewFeature.STARTUP_FEATURE_SET_DATA_DIRECTORY_SUFFIX)) {
         ProcessGlobalConfig.apply(ProcessGlobalConfig().setDataDirectorySuffix(context, suffix))
     } else throw NativeSettingsBrowserUnavailable()
     configuredDomain = domain
+}
+
+internal fun nativeSettingsBrowserSuffix(domain: String): String {
+    require(EXTENSION_HASH.matches(domain))
+    return "anilife_native_$domain"
 }
 
 internal fun requireNativeSettingsBrowser(context: Context) {
