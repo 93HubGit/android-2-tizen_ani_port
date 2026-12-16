@@ -31,9 +31,10 @@ internal class CloudStreamArchive private constructor(
             expectedClass: String, expectedVersion: Int?): CloudStreamArchive = withContext(Dispatchers.IO) {
             require(expectedClass.length <= 512 && PLUGIN_CLASS.matches(expectedClass) && (expectedVersion == null || expectedVersion >= -1))
             val operation = currentCoroutineContext()
-            val file = files.verifiedFile(artifact)
-            read(file, artifact, operation).also {
-                require(it.pluginClassName == expectedClass && it.pluginVersion == expectedVersion) { "Native manifest differs from the reviewed package" }
+            files.pin(artifact).use { code ->
+                read(code.file, artifact, operation).also {
+                    require(it.pluginClassName == expectedClass && it.pluginVersion == expectedVersion) { "Native manifest differs from the reviewed package" }
+                }
             }
         }
 

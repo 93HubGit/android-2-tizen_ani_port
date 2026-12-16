@@ -150,12 +150,12 @@ class NativeExtensionFilesTest {
 
     @Test fun storageBudgetRejectsBeforeOpeningTheDownload() = runBlocking<Unit> {
         assertTrue(root.isDirectory || root.mkdirs())
-        for (name in listOf("one.native", "two.native")) {
+        for (name in listOf("one.native", "two.native", "three.native", "four.native")) {
             java.io.RandomAccessFile(File(root, name), "rw").use { it.setLength(MAX_NATIVE_EXTENSION_BYTES) }
         }
         var opened = false
         assertTrue(runCatching { store.stage(descriptor(original)) { opened = true; original.inputStream() } }.isFailure)
-        assertFalse(opened); assertEquals(2, root.listFiles()!!.size)
+        assertFalse(opened); assertEquals(4, root.listFiles()!!.size)
     }
 
     @Test fun unreviewedBytesAreIdentifiedWithoutPublishingOrGrantingTrust() = runBlocking<Unit> {
@@ -171,16 +171,115 @@ class NativeExtensionFilesTest {
 
     @Test fun knownDownloadLengthReservesOnlyItsBoundWhileUnknownLengthStillReservesTheMaximum() = runBlocking<Unit> {
         assertTrue(root.isDirectory || root.mkdirs())
-        for (name in listOf("one.native", "two.native")) {
-            java.io.RandomAccessFile(File(root, name), "rw").use { it.setLength(40L * 1024 * 1024) }
+        for ((name, bytes) in listOf("one.native" to 64L, "two.native" to 64L, "three.native" to 64L, "four.native" to 40L)) {
+            java.io.RandomAccessFile(File(root, name), "rw").use { it.setLength(bytes * 1024 * 1024) }
         }
         var opened = false
         assertTrue(runCatching { store.stageUnreviewed { opened = true; original.inputStream() } }.isFailure)
         assertFalse(opened)
         store.stageUnreviewed(original.size.toLong()) { original.inputStream() }.use { assertEquals(descriptor(original), it.artifact) }
-        assertEquals(2, root.listFiles()!!.size)
+        assertEquals(4, root.listFiles()!!.size)
         assertTrue(runCatching { store.stageUnreviewed(1) { original.inputStream() } }.isFailure)
         assertTrue(runCatching { store.stageUnreviewed(MAX_NATIVE_EXTENSION_BYTES + 1) { original.inputStream() } }.isFailure)
+        assertEquals(4, root.listFiles()!!.size)
+    }
+
+    @Test fun fullCurrentAndRollbackBudgetStillAllowsABoundedNextReview() = runBlocking<Unit> {
+        assertTrue(root.isDirectory || root.mkdirs())
+        for (name in listOf("current.native", "rollback.native"))
+            java.io.RandomAccessFile(File(root, name), "rw").use { it.setLength(MAX_NATIVE_EXTENSION_BYTES) }
+        store.stageUnreviewed { original.inputStream() }.use { assertEquals(descriptor(original), it.artifact) }
         assertEquals(2, root.listFiles()!!.size)
+    }
+
+    @Test fun garbageCollectionPreservesLiveStagesAndPinnedCodeAcrossStoreInstances() = runBlocking<Unit> {
+        val artifact = descriptor(original)
+        val installed = store.stage(artifact) { original.inputStream() }.use { store.commit(it) }
+        val stage = store.stage(descriptor("pending".toByteArray())) { "pending".byteInputStream() }
+        val other = NativeExtensionFiles(RuntimeEnvironment.getApplication())
+        val operation = currentCoroutineContext()
+        val lease = store.pin(artifact)
+        try {
+            assertEquals(0, other.collectWhileRegistryLocked(emptySet(), operation))
+            assertTrue(installed.exists()); assertTrue(stage.file.exists())
+            stage.close()
+            assertEquals(0, other.collectWhileRegistryLocked(emptySet(), operation))
+        } finally { stage.close(); lease.close(); lease.close() }
+        assertEquals(1, other.collectWhileRegistryLocked(emptySet(), operation))
+        assertFalse(installed.exists())
+    }
+
+    @Test fun retainedCorruptionIsPreservedWhileOnlyUnreferencedOwnedFilesAreRemoved() = runBlocking<Unit> {
+        val artifact = descriptor(original)
+        val installed = store.stage(artifact) { original.inputStream() }.use { store.commit(it) }
+        assertTrue(installed.setWritable(true)); installed.writeBytes(byteArrayOf(1)); assertTrue(installed.setReadOnly())
+        val abandoned = File(root, "stage-restarted-fixture.part").apply { writeText("abandoned") }
+        assertEquals(1, store.collectWhileRegistryLocked(setOf(artifact.sha256), currentCoroutineContext()))
+        assertTrue(installed.exists()); assertFalse(abandoned.exists())
+        assertTrue(runCatching { store.pin(artifact) }.isFailure)
+    }
+
+    @Test fun unknownOrLinkedStorageAbortsBeforeDeletingAnyRecognizedOrphan() = runBlocking<Unit> {
+        val installed = store.stage(descriptor(original)) { original.inputStream() }.use { store.commit(it) }
+        val unknown = File(root, "unknown-private-fixture").apply { writeText("preserve") }
+        assertTrue(runCatching { store.collectWhileRegistryLocked(emptySet(), currentCoroutineContext()) }.isFailure)
+        assertTrue(installed.exists()); assertEquals("preserve", unknown.readText()); assertTrue(unknown.delete())
+        val outside = File(RuntimeEnvironment.getApplication().cacheDir, "native-gc-outside-fixture").apply { writeText("outside") }
+        val link = File(root, "e".repeat(64) + ".native")
+        try {
+            java.nio.file.Files.createSymbolicLink(link.toPath(), outside.toPath())
+            assertTrue(runCatching { store.collectWhileRegistryLocked(emptySet(), currentCoroutineContext()) }.isFailure)
+            assertTrue(installed.exists()); assertEquals("outside", outside.readText())
+        } finally { java.nio.file.Files.deleteIfExists(link.toPath()); assertTrue(outside.delete()) }
+        assertEquals(1, store.collectWhileRegistryLocked(emptySet(), currentCoroutineContext()))
+    }
+
+    @Test fun collectionSkipsBusyFileAdmissionWithoutBlockingTheRegistryOwner() = runBlocking<Unit> {
+        val installed = store.stage(descriptor(original)) { original.inputStream() }.use { store.commit(it) }
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val download = async(Dispatchers.IO) {
+            store.stageUnreviewed { entered.complete(Unit); release.await(); "next".byteInputStream() }
+        }
+        try {
+            withTimeout(5000) { entered.await() }
+            assertEquals(0, store.collectWhileRegistryLocked(emptySet(), currentCoroutineContext()))
+            assertTrue(installed.exists())
+        } finally { release.complete(Unit); download.await().close() }
+        assertEquals(1, store.collectWhileRegistryLocked(emptySet(), currentCoroutineContext()))
+    }
+
+    @Test fun explicitRepairRequiresVerifiedBytesAndNoLiveCodeLease() = runBlocking<Unit> {
+        val artifact = descriptor(original)
+        val installed = store.stage(artifact) { original.inputStream() }.use { store.commit(it) }
+        val lease = store.pin(artifact)
+        assertTrue(installed.setWritable(true)); installed.writeText("damaged"); assertTrue(installed.setReadOnly())
+        try {
+            store.stage(artifact) { original.inputStream() }.use { staged ->
+                assertTrue(runCatching { store.repair(staged) }.isFailure)
+                assertEquals("damaged", installed.readText()); assertTrue(staged.file.exists())
+            }
+        } finally { lease.close() }
+        val otherStore = NativeExtensionFiles(RuntimeEnvironment.getApplication())
+        store.stage(artifact) { original.inputStream() }.use { staged ->
+            assertTrue(runCatching { otherStore.repair(staged) }.isFailure)
+            assertEquals("damaged", installed.readText())
+            assertEquals(installed, store.repair(staged)); assertFalse(staged.file.exists())
+        }
+        assertEquals(installed, store.verifiedFile(artifact)); assertFalse(installed.canWrite())
+        assertEquals(1, root.listFiles()!!.size)
+    }
+
+    @Test fun failedRepairPreservesDamagedBytesAndHealthyCodeCannotBeReplaced() = runBlocking<Unit> {
+        val artifact = descriptor(original)
+        val installed = store.stage(artifact) { original.inputStream() }.use { store.commit(it) }
+        store.stage(artifact) { original.inputStream() }.use { staged ->
+            assertTrue(runCatching { store.repair(staged) }.isFailure)
+            assertEquals(installed, store.verifiedFile(artifact)); assertTrue(staged.file.exists())
+            assertTrue(installed.setWritable(true)); installed.writeText("recovery"); assertTrue(installed.setReadOnly())
+            assertTrue(staged.file.setWritable(true)); staged.file.writeText("bad replacement"); assertTrue(staged.file.setReadOnly())
+            assertTrue(runCatching { store.repair(staged) }.isFailure)
+            assertEquals("recovery", installed.readText()); assertTrue(staged.file.exists())
+        }
+        assertEquals(1, root.listFiles()!!.size)
     }
 }

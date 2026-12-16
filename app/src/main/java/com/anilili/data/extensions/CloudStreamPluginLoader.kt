@@ -63,71 +63,74 @@ internal class CloudStreamPluginLoader(
             withContext(Dispatchers.IO) {
                 require(EXTENSION_HASH.matches(packageOwner))
                 requireCurrent()
-                val file = files.verifiedFile(archive.artifact)
-                requireCurrent(); currentCoroutineContext().ensureActive()
-                val load = if (classLoader == null) recovery.begin(packageOwner, archive.artifact) else null
-                val loader = try {
-                    requireCurrent(); currentCoroutineContext().ensureActive()
-                    val parent = requireNotNull(Plugin::class.java.classLoader)
-                    classLoader?.invoke(file, parent)
-                        ?: DexClassLoader(file.path, requireNotNull(load).optimizedDirectory.path, null, parent)
-                } catch (failure: Throwable) {
-                    try { load?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
-                    throw failure
-                }
-                val token = "$packageOwner:${UUID.randomUUID()}"
-                // The SDK registry is process-global; its host mutex serializes every managed load.
-                // Constructors can register SDK-owned classes before filename is assigned, and can
-                // even register the same existing object twice. Classloader/equality filters miss it.
-                val before = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
-                val beforeMapped = APIHolder.apis.withLock { APIHolder.apis.toList() }
-                val beforeMap = APIHolder.apiMap?.toMap()
-                val beforeExtractors = extractorApis.withLock { extractorApis.toList() }
-                val providerOwners = (before + beforeMapped).map { it to it.sourcePlugin }
-                val extractorOwners = beforeExtractors.map { it to it.sourcePlugin }
-                var instance: BasePlugin? = null
-                var registrations: Closeable? = null
-                var failure: Throwable? = null
+                val codeLease = files.pin(archive.artifact)
                 try {
-                    registrations = CloudStreamApp.bindPluginRegistrations(loader, token)
-                    val type = loader.loadClass(archive.pluginClassName)
-                    require(type.classLoader === loader && BasePlugin::class.java.isAssignableFrom(type)) { "Native plugin class differs from the reviewed archive" }
+                    val file = codeLease.file
                     requireCurrent(); currentCoroutineContext().ensureActive()
-                    val pluginInstance = type.getDeclaredConstructor().newInstance() as BasePlugin
-                    instance = pluginInstance
-                    pluginInstance.filename = token
-                    if (archive.requiresResources) {
-                        val plugin = requireNotNull(pluginInstance as? Plugin) { "Native plugin cannot receive its resources" }
-                        plugin.resources = resources(sourceContext, file)
+                    val load = if (classLoader == null) recovery.begin(packageOwner, archive.artifact) else null
+                    val loader = try {
+                        requireCurrent(); currentCoroutineContext().ensureActive()
+                        val parent = requireNotNull(Plugin::class.java.classLoader)
+                        classLoader?.invoke(file, parent)
+                            ?: DexClassLoader(file.path, requireNotNull(load).optimizedDirectory.path, null, parent)
+                    } catch (failure: Throwable) {
+                        try { load?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                        throw failure
                     }
-                    requireCurrent(); currentCoroutineContext().ensureActive()
-                    if (pluginInstance is Plugin) pluginInstance.load(sourceContext) else pluginInstance.load()
-                    requireCurrent(); currentCoroutineContext().ensureActive()
-                    val providers = APIHolder.allProviders.withLock { APIHolder.allProviders.filter { it.sourcePlugin == token }.toList() }
-                    require(providers.size <= 128 && extractorApis.withLock { extractorApis.count { it.sourcePlugin == token } } <= 256) { "Native registration limit" }
-                    action(Loaded(providers, (pluginInstance as? Plugin)?.openSettings != null)).also { requireCurrent(); currentCoroutineContext().ensureActive() }
-                } catch (error: Throwable) { failure = error; throw error }
-                finally {
-                    withContext(NonCancellable) {
-                        try { instance?.beforeUnload() }
-                        catch (cleanup: Throwable) { failure?.addSuppressed(cleanup) ?: throw cleanup }
-                        finally {
-                            try {
-                                // Retire and drain SDK mutations BEFORE restoring the snapshot.
-                                registrations?.close()
-                            } finally {
+                    val token = "$packageOwner:${UUID.randomUUID()}"
+                    // The SDK registry is process-global; its host mutex serializes every managed load.
+                    // Constructors can register SDK-owned classes before filename is assigned, and can
+                    // even register the same existing object twice. Classloader/equality filters miss it.
+                    val before = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
+                    val beforeMapped = APIHolder.apis.withLock { APIHolder.apis.toList() }
+                    val beforeMap = APIHolder.apiMap?.toMap()
+                    val beforeExtractors = extractorApis.withLock { extractorApis.toList() }
+                    val providerOwners = (before + beforeMapped).map { it to it.sourcePlugin }
+                    val extractorOwners = beforeExtractors.map { it to it.sourcePlugin }
+                    var instance: BasePlugin? = null
+                    var registrations: Closeable? = null
+                    var failure: Throwable? = null
+                    try {
+                        registrations = CloudStreamApp.bindPluginRegistrations(loader, token)
+                        val type = loader.loadClass(archive.pluginClassName)
+                        require(type.classLoader === loader && BasePlugin::class.java.isAssignableFrom(type)) { "Native plugin class differs from the reviewed archive" }
+                        requireCurrent(); currentCoroutineContext().ensureActive()
+                        val pluginInstance = type.getDeclaredConstructor().newInstance() as BasePlugin
+                        instance = pluginInstance
+                        pluginInstance.filename = token
+                        if (archive.requiresResources) {
+                            val plugin = requireNotNull(pluginInstance as? Plugin) { "Native plugin cannot receive its resources" }
+                            plugin.resources = resources(sourceContext, file)
+                        }
+                        requireCurrent(); currentCoroutineContext().ensureActive()
+                        if (pluginInstance is Plugin) pluginInstance.load(sourceContext) else pluginInstance.load()
+                        requireCurrent(); currentCoroutineContext().ensureActive()
+                        val providers = APIHolder.allProviders.withLock { APIHolder.allProviders.filter { it.sourcePlugin == token }.toList() }
+                        require(providers.size <= 128 && extractorApis.withLock { extractorApis.count { it.sourcePlugin == token } } <= 256) { "Native registration limit" }
+                        action(Loaded(providers, (pluginInstance as? Plugin)?.openSettings != null)).also { requireCurrent(); currentCoroutineContext().ensureActive() }
+                    } catch (error: Throwable) { failure = error; throw error }
+                    finally {
+                        withContext(NonCancellable) {
+                            try { instance?.beforeUnload() }
+                            catch (cleanup: Throwable) { failure?.addSuppressed(cleanup) ?: throw cleanup }
+                            finally {
                                 try {
-                                    providerOwners.forEach { (provider, owner) -> provider.sourcePlugin = owner }
-                                    extractorOwners.forEach { (extractor, owner) -> extractor.sourcePlugin = owner }
-                                    APIHolder.allProviders.withLock { APIHolder.allProviders.clear(); APIHolder.allProviders.addAll(before) }
-                                    APIHolder.apis = AtomicList(beforeMapped)
-                                    APIHolder.apiMap = beforeMap
-                                    extractorApis.withLock { extractorApis.clear(); extractorApis.addAll(beforeExtractors) }
-                                } finally { try { (loader as? Closeable)?.close() } finally { load?.close() } }
+                                    // Retire and drain SDK mutations BEFORE restoring the snapshot.
+                                    registrations?.close()
+                                } finally {
+                                    try {
+                                        providerOwners.forEach { (provider, owner) -> provider.sourcePlugin = owner }
+                                        extractorOwners.forEach { (extractor, owner) -> extractor.sourcePlugin = owner }
+                                        APIHolder.allProviders.withLock { APIHolder.allProviders.clear(); APIHolder.allProviders.addAll(before) }
+                                        APIHolder.apis = AtomicList(beforeMapped)
+                                        APIHolder.apiMap = beforeMap
+                                        extractorApis.withLock { extractorApis.clear(); extractorApis.addAll(beforeExtractors) }
+                                    } finally { try { (loader as? Closeable)?.close() } finally { load?.close() } }
+                                }
                             }
                         }
                     }
-                }
+                } finally { codeLease.close() }
             }
         }
         return if (network == null) CloudStreamApp.withPluginContext(sourceContext, invoke)

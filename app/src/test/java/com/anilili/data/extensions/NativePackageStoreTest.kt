@@ -42,7 +42,11 @@ class NativePackageStoreTest {
         database = MediaDatabase(context, "native-packages.db"); metadata = NativeRepositoryMetadataStore(database) { clock }
         store = NativePackageStore(database, metadata, preferences) { clock }
     }
-    @After fun close() { preferences.pause(); database.close(); context.deleteDatabase("native-packages.db") }
+    @After fun close() {
+        preferences.pause(); database.close(); context.deleteDatabase("native-packages.db")
+        val root = java.io.File(context.noBackupFilesDir, "native-extensions")
+        root.listFiles()?.forEach { check(it.delete()) }; if (root.exists()) check(root.delete())
+    }
     private fun code(version: Int = 7, id: String = "Fixture", bytes: Long = 100) = NativePackageCode(repo, id, true,
         NativeExtensionArtifact(bytes, extensionSha256("$id:$version".toByteArray())), "fixture.Plugin", version, false)
     private suspend fun offer(code: NativePackageCode): NativeRepositoryOfferState {
@@ -62,6 +66,37 @@ class NativePackageStoreTest {
             store.requireConsent(consent)
             store.commit(consent, NativeProfileDiscovery(profile, code, review.stamp.configurationRevision, sources(code, count, title)))
         }
+    }
+
+    /** Metadata retention fixture only, deliberately not executable or hash-verified source bytes. */
+    private fun retainedFile(code: NativePackageCode): java.io.File {
+        val root = java.io.File(context.noBackupFilesDir, "native-extensions").apply { mkdirs() }
+        return java.io.File(root, "${code.artifact.sha256}.native").apply { writeText("metadata-only-retention-fixture"); setReadOnly() }
+    }
+
+    @Test fun registryGcRetainsCurrentRollbackAndPendingButRemovesUnreferencedBytes() = runBlocking<Unit> {
+        val files = NativeExtensionFiles(context)
+        val first = code(7); install(first); val prior = retainedFile(first)
+        val second = code(8); install(second); val current = retainedFile(second)
+        val proposed = code(9); val offer = offer(proposed)
+        preferences.openStaged(profile, proposed.packageKey).use { privateContext ->
+            val approval = store.approve(store.review(privateContext, offer, proposed))
+            val pending = retainedFile(proposed)
+            val orphan = java.io.File(current.parentFile, "e".repeat(64) + ".native").apply { writeText("orphan") }
+            assertEquals(1, store.collectFiles(files)); assertFalse(orphan.exists())
+            assertTrue(prior.exists()); assertTrue(current.exists()); assertTrue(pending.exists())
+            store.cancel(approval)
+            assertEquals(1, store.collectFiles(files)); assertFalse(pending.exists())
+            assertTrue(prior.exists()); assertTrue(current.exists())
+        }
+    }
+
+    @Test fun damagedRegistryReceiptStopsGcBeforeDeletingRecoveryBytes() = runBlocking<Unit> {
+        val code = code(); install(code); val current = retainedFile(code)
+        val orphan = java.io.File(current.parentFile, "e".repeat(64) + ".native").apply { writeText("orphan") }
+        database.registryTransaction(write = true) { execSQL("UPDATE extension_native_code_snapshots SET payload='{}'") }
+        assertTrue(runCatching { store.collectFiles(NativeExtensionFiles(context)) }.isFailure)
+        assertTrue(current.exists()); assertTrue(orphan.exists())
     }
 
     @Test fun metadataReviewAndForgedConsentNeverCreateInstalledCodeAuthority() = runBlocking<Unit> {

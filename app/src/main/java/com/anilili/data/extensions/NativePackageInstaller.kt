@@ -33,6 +33,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         var prepared: NativeInstallReview? = null
         try { return admission.nativeWork(offer.offer.packageKey) {
             val profile = activeProfile()
+            packages.collectFiles(files)
             packages.recoverSettings(profile, offer.offer.packageKey)
             val context = preferences.openStaged(profile, offer.offer.packageKey)
             var candidate: NativeCloudStreamCandidate? = null
