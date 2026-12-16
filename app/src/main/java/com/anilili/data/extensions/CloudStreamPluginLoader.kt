@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.JsonArray
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
@@ -44,6 +45,11 @@ internal class CloudStreamPluginLoader(
     internal class Loaded internal constructor(private val providers: List<MainAPI>, private val settings: Boolean) {
         fun describe(code: NativePackageCode, discriminators: Map<String, String> = emptyMap()): List<NativeSourceDescription> =
             describeCloudStreamSources(code, providers, settings, discriminators)
+        suspend fun call(source: NativeSourceDescription, method: SourceMethod, arguments: JsonArray) = cloudStreamCall(
+            requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == source.selector.className && provider.name == source.selector.name
+                && extensionSha256(provider.mainUrl.toByteArray(Charsets.UTF_8)) == source.selector.mainUrlSha256 }) {
+                "The approved native source binding changed; rediscovery is required"
+            }, source, method, arguments)
         /** Bundle identity plus all selector fields must match; never fall back to another name. */
         fun source(className: String, name: String, mainUrl: String): MainAPI = requireNotNull(providers.singleOrNull {
             it.javaClass.name == className && it.name == name && it.mainUrl == mainUrl

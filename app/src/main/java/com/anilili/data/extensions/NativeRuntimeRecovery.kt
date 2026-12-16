@@ -19,10 +19,12 @@ internal class NativeRuntimeRecovery(context: Context,
 
     internal inner class Load internal constructor(private val id: String, private val receipt: JsonObject,
         val optimizedDirectory: File) : Closeable {
-        override fun close() = synchronized(lock) {
+        override fun close(): Unit = synchronized(lock) {
             if (active[id] !== this) return@synchronized
-            require(read(id) == receipt) { "Native load receipt changed; recovery retained" }
-            AtomicFile(marker(id)).delete(); active.remove(id)
+            try {
+                require(read(id) == receipt) { "Native load receipt changed; recovery retained" }
+                AtomicFile(marker(id)).delete()
+            } finally { active.remove(id) }
         }
         override fun toString() = "NativeRuntimeLoad"
     }

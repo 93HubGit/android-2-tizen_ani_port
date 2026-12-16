@@ -13,6 +13,7 @@ import java.net.URLClassLoader
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -40,6 +41,8 @@ class NativePackageInstallerTest {
     private lateinit var preferences: NativeSourcePreferences
     private lateinit var packages: NativePackageStore
     private lateinit var installer: NativePackageInstaller
+    private lateinit var files: NativeExtensionFiles
+    private lateinit var loader: CloudStreamPluginLoader
     private lateinit var repository: NativeRepositoryState
     private lateinit var offer: NativeRepositoryOfferState
     private lateinit var bytes: ByteArray
@@ -57,14 +60,13 @@ class NativePackageInstallerTest {
             """{"name":"Fixture","pluginLists":["$list"]}""".toByteArray()), 0)
         refreshOffer()
         bytes = ByteArrayOutputStream().also { output -> JarOutputStream(output).use { jar ->
-            for (name in listOf(prefix, "$prefix\$First", "$prefix\$Second", "$prefix\$Extractor")) {
-                val path = name.replace('.', '/') + ".class"
-                jar.putNextEntry(JarEntry(path)); requireNotNull(javaClass.classLoader!!.getResourceAsStream(path)).use { it.copyTo(jar) }; jar.closeEntry()
+            for ((path, content) in nativeFixtureClasses(javaClass.classLoader!!, prefix)) {
+                jar.putNextEntry(JarEntry(path)); jar.write(content); jar.closeEntry()
             }
             jar.putNextEntry(JarEntry("manifest.json")); jar.write("""{"pluginClassName":"$prefix","version":7}""".toByteArray()); jar.closeEntry()
         } }.toByteArray()
-        val files = NativeExtensionFiles(context)
-        val loader = CloudStreamPluginLoader(files, context, classLoader = { file, parent ->
+        files = NativeExtensionFiles(context)
+        loader = CloudStreamPluginLoader(files, context, classLoader = { file, parent ->
             loads++
             object : URLClassLoader(arrayOf(file.toURI().toURL()), parent) {
                 override fun loadClass(name: String, resolve: Boolean): Class<*> {
@@ -147,5 +149,28 @@ class NativePackageInstallerTest {
         assertEquals(2, found.map { it.ownerKey }.distinct().size)
         assertEquals(setOf("one", "two"), found.map { it.discriminator }.toSet())
         assertEquals(1, describeCloudStreamSources(code, listOf(first), false, emptyMap()).size)
+    }
+
+    @Test fun approvedNativeSourceReachesSharedControllerCatalogueUnitsAnd1080pWithoutJsAndUninstallRevokesIt() = runBlocking<Unit> {
+        val review = installer.review(offer); val code = review.code; val parent = installer.approve(review)
+        val owner = source(code, "First").ownerKey
+        val controller = SourceSessionController(registry, true, 7, 22, "armeabi-v7a",
+            profileId = { profile }, isEnabled = { true }, settings = { error("Native used signed JS settings") },
+            preferenceChanges = MutableStateFlow(0), playing = MutableStateFlow(false), bootstrap = { error("Native used JS bootstrap") },
+            host = { error("Native used JS host") }, nativeRuntime = NativeSourceRuntime(packages, preferences, files, loader))
+        try {
+            val catalogue = SourceCatalogRepository(controller)
+            val item = catalogue.search(owner, "fixture-route", "catalogue-query", 1).items.single()
+            assertEquals(MediaKind.ANIME, item.ref.kind); assertEquals("MOVIE", item.ref.format)
+            val detail = catalogue.detail(owner, "fixture-route", item)
+            assertEquals(item.ref.target, detail.item.ref.target)
+            val unit = catalogue.units(owner, "fixture-route", detail.item).single()
+            val video = catalogue.streams(owner, "fixture-route", unit)
+            assertEquals("1080p", video.sources.single().quality); assertEquals(SourceVideoContainer.HLS, video.sources.single().container)
+            controller.requireCurrent(video.authority)
+            packages.uninstall(parent)
+            assertTrue(runCatching { controller.requireCurrent(video.authority) }.isFailure)
+            assertTrue(runCatching { catalogue.search(owner, "fixture-route", "catalogue-query", 1) }.isFailure)
+        } finally { controller.close() }
     }
 }

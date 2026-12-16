@@ -97,4 +97,14 @@ class NativeRuntimeRecoveryTest {
         Files.delete(link.toPath()); assertTrue(owner().recover(packageKey, artifact))
         assertEquals("outside-fixture", retained.readText())
     }
+
+    @Test fun changedReceiptDuringCloseRetiresTheLiveLeaseAndPreservesEvidenceForExplicitRecovery() {
+        val storage = owner(); val load = storage.begin(packageKey, artifact)
+        val marker = root.listFiles()!!.single { it.extension == "json" }; val original = marker.readBytes()
+        marker.writeText("{}")
+        assertTrue(runCatching { load.close() }.isFailure)
+        assertEquals("{}", marker.readText())
+        marker.writeBytes(original)
+        assertTrue(storage.recover(packageKey, artifact))
+    }
 }

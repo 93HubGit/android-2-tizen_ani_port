@@ -35,6 +35,7 @@ internal class SourceSessionController(
     private val bootstrap: suspend () -> String,
     private val host: (ExtensionPackage) -> QuickJsSourceHost = { QuickJsHostBroker(it.sourceId) },
     private val sessionFactory: SourceSessionFactory? = null,
+    private val nativeRuntime: NativeSourceRuntime? = null,
 ) {
     private val limit = if (conservativeMemory) 1 else 2
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -55,6 +56,11 @@ internal class SourceSessionController(
         @Volatile var binding: Binding? = null
     }
     private data class Binding(val installation: InstalledExtensionSource, val authority: String, val configuration: String)
+    private class Execution(val signed: InstalledExtensionPackage?, val native: NativeInstalledPackage?) {
+        val installation get() = signed?.installation ?: requireNotNull(native).installation
+        val source: SourceDescriptor get() = signed?.artifacts?.source ?: requireNotNull(native).source
+        val authoritySha256 get() = signed?.authoritySha256 ?: requireNotNull(native).authoritySha256
+    }
     private class Request(val job: Job, val key: Pair<String, String>, val route: String, val background: Boolean) {
         var entry: Entry? = null
     }
@@ -69,14 +75,15 @@ internal class SourceSessionController(
             }
         }
         scope.launch {
-            combine(registry.changes, preferenceChanges) { _, _ -> Unit }.collect {
+            val settingsChanges = merge(preferenceChanges.map { Unit }, nativeRuntime?.configurationChanges?.map { Unit } ?: emptyFlow())
+            combine(registry.changes, settingsChanges) { _, _ -> Unit }.collect {
                 val active = mutex.withLock { entries.values.filter { !it.retiring && it.binding != null } }
                 for (entry in active) {
                     val before = entry.binding ?: continue
                     val valid = try {
                         entry.key.first == profileId() && isEnabled(entry.key.second)
-                            && registry.installedAuthority(entry.key.second) == before.authority
-                            && configuration(settings(before.installation)) == before.configuration
+                            && installedAuthority(entry.key.second) == before.authority
+                            && configuration(configurationValues(before.installation)) == before.configuration
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { false }
                     if (!valid) invalidate(entry, before)
@@ -94,8 +101,8 @@ internal class SourceSessionController(
     suspend fun requireCurrent(result: SourceResourceAuthority) {
         check(!closed && !paused) { "Source controller is unavailable during profile handoff" }
         check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)
-            && registry.installedAuthority(result.installation.ownerKey) == result.authoritySha256
-            && configuration(settings(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
+            && installedAuthority(result.installation.ownerKey) == result.authoritySha256
+            && configuration(configurationValues(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
         check(!closed && !paused) { "Source controller changed during result validation" }
     }
 
@@ -124,9 +131,11 @@ internal class SourceSessionController(
                         entry.use.withLock {
                             ensureActive()
                             check(request.key.first == profileId() && isEnabled(ownerKey)) { "Source is disabled or profile changed" }
-                            val installed = registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi)
-                            expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.artifacts.source).requireOwned(it) }
-                            val values = settings(installed.installation)
+                            val native = nativeRuntime?.load(request.key.first, ownerKey)
+                            val installed = if (native != null) Execution(null, native)
+                                else Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
+                            expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.source).requireOwned(it) }
+                            val values = configurationValues(installed.installation)
                             check(expectedConfiguration == null || configuration(values) == expectedConfiguration) { "Source request configuration changed" }
                             val binding = Binding(installed.installation, installed.authoritySha256, configuration(values))
                             if (entry.binding != binding) {
@@ -137,12 +146,12 @@ internal class SourceSessionController(
                             }
                             // A settings/approval change during preparation cannot start stale source code.
                             check(request.key.first == profileId() && isEnabled(ownerKey)
-                                && registry.installedAuthority(ownerKey) == binding.authority
-                                && configuration(settings(installed.installation)) == binding.configuration) { "Source changed during preparation" }
+                                && installedAuthority(ownerKey) == binding.authority
+                                && configuration(configurationValues(installed.installation)) == binding.configuration) { "Source changed during preparation" }
                             ensureActive()
                             if (background && playing.value) throw SourceWorkCancelled()
                             val value = requireNotNull(entry.session).call(method, arguments, timeoutMillis)
-                            val result = SourceCallResult(installed.installation, installed.artifacts.source, request.key.first,
+                            val result = SourceCallResult(installed.installation, installed.source, request.key.first,
                                 installed.authoritySha256, binding.configuration, value)
                             requireCurrent(result)
                             ensureActive()
@@ -157,11 +166,20 @@ internal class SourceSessionController(
         mutex.withLock { requests.values.filter { it.route == route }.forEach { it.job.cancel(SourceWorkCancelled()) } }
     }
 
-    private suspend fun prepare(installed: InstalledExtensionPackage, values: JsonObject): SourceSession {
-        sessionFactory?.let { return it.create(installed, values) }
-        val sourceHost = host(installed.artifacts.source)
+    private suspend fun installedAuthority(owner: String): String = nativeRuntime?.load(profileId(), owner)?.authoritySha256
+        ?: registry.installedAuthority(owner)
+
+    private suspend fun configurationValues(installation: InstalledExtensionSource): JsonObject =
+        if (installation.identity.startsWith("cloudstream:")) requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
+        else settings(installation)
+
+    private suspend fun prepare(installed: Execution, values: JsonObject): SourceSession {
+        installed.native?.let { return requireNotNull(nativeRuntime).prepare(it) }
+        val signed = requireNotNull(installed.signed)
+        sessionFactory?.let { return it.create(signed, values) }
+        val sourceHost = host(signed.artifacts.source)
         try {
-            return QuickJsSourceSession(installed.artifacts.source, installed.artifacts.codeBytes(), bootstrap(), values, sourceHost)
+            return QuickJsSourceSession(signed.artifacts.source, signed.artifacts.codeBytes(), bootstrap(), values, sourceHost)
         } catch (failure: Throwable) { sourceHost.close(); throw failure }
     }
 

@@ -192,6 +192,14 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         }
     }
 
+    suspend fun containsSource(profile: String, ownerKey: String): Boolean {
+        preferences.requireActiveProfile(profile); require(EXTENSION_HASH.matches(ownerKey))
+        return database.registryTransaction {
+            query("extension_native_children", arrayOf("owner_key"), "profile_id=? AND owner_key=?", arrayOf(profile, ownerKey), null, null, null)
+                .use { it.moveToFirst() }
+        }
+    }
+
     suspend fun uninstall(expected: NativeParentState) = database.registryTransaction(write = true) {
         val current = requireNotNull(parentRow(expected.packageKey))
         check(current.lifecycle == expected.lifecycle)

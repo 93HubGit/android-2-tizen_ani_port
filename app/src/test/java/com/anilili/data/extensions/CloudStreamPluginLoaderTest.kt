@@ -56,10 +56,9 @@ class CloudStreamPluginLoaderTest {
     private suspend fun archive(resources: Boolean = false): CloudStreamArchive {
         val bytes = ByteArrayOutputStream().also { output ->
             JarOutputStream(output).use { jar ->
-                for (name in listOf(prefix, "$prefix\$First", "$prefix\$Second", "$prefix\$Extractor")) {
-                    val path = name.replace('.', '/') + ".class"
+                for ((path, content) in nativeFixtureClasses(javaClass.classLoader!!, prefix)) {
                     jar.putNextEntry(JarEntry(path))
-                    requireNotNull(javaClass.classLoader!!.getResourceAsStream(path)).use { it.copyTo(jar) }
+                    jar.write(content)
                     jar.closeEntry()
                 }
                 jar.putNextEntry(JarEntry("manifest.json"))

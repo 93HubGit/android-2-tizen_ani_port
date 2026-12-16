@@ -1,8 +1,7 @@
 package com.anilili.data.extensions.fixture
 
 import android.content.Context
-import com.lagradost.cloudstream3.MainAPI
-import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.ExtractorApi
 
@@ -47,8 +46,17 @@ class TrustedNativeFixturePlugin : Plugin() {
         override var name = "Shared display name"
         override var mainUrl = "https://first.example.invalid"
         override suspend fun search(query: String): List<SearchResponse> {
+            if (query == "catalogue-query") return listOf(newMovieSearchResponse("Native anime film", "https://first.example.invalid/film", TvType.AnimeMovie))
             check(query == "fixture-query")
             return emptyList()
+        }
+        override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Native anime film", url, TvType.AnimeMovie, "fixture-video")
+        override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit,
+            callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
+            check(data == "fixture-video")
+            callback(com.lagradost.cloudstream3.utils.newExtractorLink("fixture", "1080p", "https://video.example/master.m3u8",
+                com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8) { quality = 1080 })
+            return true
         }
     }
     class Second : MainAPI() {
