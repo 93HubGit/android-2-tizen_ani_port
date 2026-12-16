@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.FormatHolder
@@ -23,6 +24,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourceSubtitleCompatibilityTest {
+    private val output = object : TextOutput { override fun onCues(cueGroup: CueGroup) = Unit }
     private val stream = object : SampleStream {
         override fun isReady() = true
         override fun maybeThrowError() = Unit
@@ -37,7 +39,7 @@ class SourceSubtitleCompatibilityTest {
     }
 
     @Test fun pinnedMedia3DefaultRejectsSidecarSamplesWithoutCompatibility() {
-        val renderer = TextRenderer(object : TextOutput {}, null)
+        val renderer = TextRenderer(output, null)
         try {
             assertTrue(runCatching { enable(renderer, Format.Builder().setSampleMimeType(MimeTypes.TEXT_VTT).build()) }.isFailure)
         } finally { release(renderer) }
@@ -48,7 +50,7 @@ class SourceSubtitleCompatibilityTest {
             Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES).setCodecs(MimeTypes.TEXT_VTT)
                 .setCueReplacementBehavior(Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE).build())
         for (format in formats) {
-            val renderer = sourceCompatibleTextRenderer(TextRenderer(object : TextOutput {}, null))
+            val renderer = sourceCompatibleTextRenderer(TextRenderer(output, null))
             try {
                 enable(renderer, format); renderer.render(1_000_000L, 1_000_000L)
                 assertEquals(Renderer.STATE_ENABLED, renderer.state)
