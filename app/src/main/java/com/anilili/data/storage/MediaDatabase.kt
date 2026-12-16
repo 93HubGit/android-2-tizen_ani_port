@@ -24,6 +24,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.util.UUID
 
+internal const val MEDIA_DATABASE_VERSION = 13
+
 internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
     override fun equals(other: Any?) = other is AccountScope && profileId == other.profileId && binding == other.binding
     override fun hashCode() = 31 * profileId.hashCode() + (binding?.hashCode() ?: 0)
@@ -59,7 +61,7 @@ internal class LibraryMembershipRow(val key: String, val parentId: String, val t
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 12,
+    context, name, null, MEDIA_DATABASE_VERSION,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -94,10 +96,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         createExtensionTables(db)
         createExtensionInstallationTables(db)
         createTrackerWorkReviewTable(db)
+        createNativeRepositoryMetadataTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..11 && newVersion == 12) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1 until MEDIA_DATABASE_VERSION && newVersion == MEDIA_DATABASE_VERSION) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
@@ -149,6 +152,16 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             createAnimeResumeIndex(db)
         }
         createTrackerWorkReviewTable(db)
+        if (oldVersion < 13) createNativeRepositoryMetadataTables(db)
+    }
+
+    /** Device-local unverified inventory only; no code grants, media entities or cloud outbox. */
+    private fun createNativeRepositoryMetadataTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_repositories (base_url TEXT NOT NULL PRIMARY KEY, format TEXT NOT NULL CHECK(length(format) BETWEEN 1 AND 32), active INTEGER NOT NULL CHECK(active IN (0,1)), lifecycle INTEGER NOT NULL CHECK(lifecycle BETWEEN 1 AND 9007199254740991), catalog_revision INTEGER NOT NULL CHECK(catalog_revision BETWEEN 1 AND 9007199254740991), refreshed_at INTEGER NOT NULL CHECK(refreshed_at BETWEEN 1 AND 9007199254740991), refresh_failed INTEGER NOT NULL DEFAULT 0 CHECK(refresh_failed IN (0,1)), payload TEXT NOT NULL CHECK(length(payload) BETWEEN 1 AND 65536), payload_sha256 TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_lists (base_url TEXT NOT NULL, list_url TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision BETWEEN 0 AND 9007199254740991), refreshed_at INTEGER NOT NULL CHECK(refreshed_at BETWEEN 0 AND 9007199254740991), refresh_failed INTEGER NOT NULL DEFAULT 0 CHECK(refresh_failed IN (0,1)), PRIMARY KEY(base_url,list_url), FOREIGN KEY(base_url) REFERENCES extension_native_repositories(base_url) ON DELETE CASCADE)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_offers (base_url TEXT NOT NULL, list_url TEXT NOT NULL, offer_key TEXT NOT NULL, package_key TEXT NOT NULL, display_name TEXT NOT NULL, payload TEXT NOT NULL CHECK(length(payload) BETWEEN 1 AND 32768), payload_sha256 TEXT NOT NULL, byte_count INTEGER NOT NULL CHECK(byte_count BETWEEN 1 AND 32768), PRIMARY KEY(base_url,list_url,offer_key), FOREIGN KEY(base_url,list_url) REFERENCES extension_native_lists(base_url,list_url) ON DELETE CASCADE)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS extension_native_offer_packages ON extension_native_offers(base_url,package_key,offer_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS extension_native_offer_names ON extension_native_offers(display_name COLLATE NOCASE,offer_key)")
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {

@@ -59,6 +59,19 @@ internal class ExtensionRepositoryRegistry(
     private data class StageContext(val repository: ExtensionRepositoryRecord, val source: ExtensionPackage,
         val envelope: ByteArray, val ownerKey: String, val installationLifecycle: Long, val cachedArtifacts: List<ByteArray?>)
     val changes get() = database.registryChanges
+    private val nativeMetadata by lazy { NativeRepositoryMetadataStore(database, clock) }
+
+    // Native inventory shares this device-local owner. These methods never grant execution trust.
+    suspend fun cloudStreamRepositories() = nativeMetadata.active()
+    suspend fun cloudStreamRepository(address: String) = nativeMetadata.get(address)
+    suspend fun addCloudStreamRepository(manifest: CloudStreamRepositoryManifest, expectedLifecycle: Long) = nativeMetadata.add(manifest, expectedLifecycle)
+    suspend fun refreshCloudStreamRepository(expected: NativeRepositoryState, manifest: CloudStreamRepositoryManifest) = nativeMetadata.refresh(expected, manifest)
+    suspend fun removeCloudStreamRepository(expected: NativeRepositoryState) = nativeMetadata.remove(expected)
+    suspend fun cloudStreamList(expected: NativeRepositoryState, address: String) = nativeMetadata.listState(expected, address)
+    suspend fun cacheCloudStreamOffers(expected: NativeRepositoryListState, offers: List<CloudStreamPluginOffer>) = nativeMetadata.replace(expected, offers)
+    suspend fun cloudStreamRefreshFailed(expected: NativeRepositoryState) = nativeMetadata.failed(expected)
+    suspend fun cloudStreamRefreshFailed(expected: NativeRepositoryListState) = nativeMetadata.failed(expected)
+    suspend fun cloudStreamOffers(address: String, offset: Int = 0, limit: Int = 50) = nativeMetadata.page(address, offset, limit)
 
     suspend fun repositories(): List<ExtensionRepositoryRecord> = database.registryTransaction {
         query("extension_repositories", null, "active=1", null, null, null, "last_synced_at DESC, base_url").use { rows ->
@@ -77,7 +90,7 @@ internal class ExtensionRepositoryRegistry(
                 readState(old)
                 if (old.active) old else old.copy(active = true, lifecycle = nextLifecycle(old)).also { save(it) }
             } else {
-                val count = rawQuery("SELECT COUNT(*) FROM extension_repositories", null).use { it.moveToFirst(); it.getInt(0) }
+                val count = rawQuery("SELECT (SELECT COUNT(*) FROM extension_repositories)+(SELECT COUNT(*) FROM extension_native_repositories)", null).use { it.moveToFirst(); it.getInt(0) }
                 require(count < 64) { "Repository authority history limit reached" }
                 ExtensionRepositoryRecord(approved, approved.repositoryId, null, true, 1, 0, null, null).also { save(it) }
             }
