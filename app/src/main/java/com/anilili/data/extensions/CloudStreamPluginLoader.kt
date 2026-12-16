@@ -30,11 +30,7 @@ import okhttp3.OkHttpClient
 internal class CloudStreamPluginLoader(
     private val files: NativeExtensionFiles,
     context: Context,
-    private val classLoader: (File, ClassLoader) -> ClassLoader = { archive, parent ->
-        val optimized = File(context.codeCacheDir.canonicalFile, "native-extensions").absoluteFile
-        check((optimized.isDirectory || optimized.mkdirs()) && optimized.canonicalFile == optimized)
-        DexClassLoader(archive.path, optimized.path, null, parent)
-    },
+    private val classLoader: ((File, ClassLoader) -> ClassLoader)? = null,
     private val resources: (Context, File) -> Resources = { owner, archive ->
         @Suppress("DEPRECATION")
         val info = requireNotNull(owner.packageManager.getPackageArchiveInfo(archive.path, 0)?.applicationInfo) {
@@ -43,6 +39,7 @@ internal class CloudStreamPluginLoader(
         info.sourceDir = archive.path; info.publicSourceDir = archive.path
         owner.packageManager.getResourcesForApplication(info)
     },
+    private val recovery: NativeRuntimeRecovery = NativeRuntimeRecovery(context),
 ) {
     internal class Loaded internal constructor(private val providers: List<MainAPI>) {
         /** Bundle identity plus all selector fields must match; never fall back to another name. */
@@ -60,7 +57,16 @@ internal class CloudStreamPluginLoader(
                 requireCurrent()
                 val file = files.verifiedFile(archive.artifact)
                 requireCurrent(); currentCoroutineContext().ensureActive()
-                val loader = classLoader(file, requireNotNull(Plugin::class.java.classLoader))
+                val load = if (classLoader == null) recovery.begin(packageOwner, archive.artifact) else null
+                val loader = try {
+                    requireCurrent(); currentCoroutineContext().ensureActive()
+                    val parent = requireNotNull(Plugin::class.java.classLoader)
+                    classLoader?.invoke(file, parent)
+                        ?: DexClassLoader(file.path, requireNotNull(load).optimizedDirectory.path, null, parent)
+                } catch (failure: Throwable) {
+                    try { load?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                    throw failure
+                }
                 val token = "$packageOwner:${UUID.randomUUID()}"
                 // The SDK registry is process-global; its host mutex serializes every managed load.
                 // Constructors can register SDK-owned classes before filename is assigned, and can
@@ -103,7 +109,7 @@ internal class CloudStreamPluginLoader(
                                 APIHolder.apis = AtomicList(beforeMapped)
                                 APIHolder.apiMap = beforeMap
                                 extractorApis.withLock { extractorApis.clear(); extractorApis.addAll(beforeExtractors) }
-                            } finally { (loader as? Closeable)?.close() }
+                            } finally { try { (loader as? Closeable)?.close() } finally { load?.close() } }
                         }
                     }
                 }
