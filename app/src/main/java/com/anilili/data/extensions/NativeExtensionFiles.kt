@@ -151,7 +151,7 @@ internal class NativeExtensionFiles(
                 require(damaged) { "Native code does not need repair" }
                 operation.ensureActive()
                 // POSIX rename replaces the owned directory entry without an absent-file window.
-                android.system.Os.rename(staged.file.path, destination.path)
+                check(staged.file.renameTo(destination)) { "Native code repair publication failed" }
                 staged.completed = true
                 synchronized(liveLock) { liveStages.remove(staged.file.absolutePath) }
                 destination
