@@ -18,8 +18,10 @@
       "gitBlob": "c522f129e25690716b02d7c336df8f6ca0ee7416",
       "sha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
       "destination": "host/CloudStreamApp.kt",
-      "currentSha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
-      "adaptations": []
+      "currentSha256": "c15fdef6471c9d13a999e3c231ab14fbf1439384fc8ee5efb470f686243058bb",
+      "adaptations": [
+        "2026-12-16: retain the existing binary settings API; serialize bound plugin contexts and restore the previous SDK context on success, failure or cancellation. Reject an unexpected global rebind before returning. Production still requires approved profile/package context, encrypted source settings and installation authority; this does not sandbox native code or enable an engine."
+      ]
     },
     {
       "node": "R1-6a4b651f6ab46172",

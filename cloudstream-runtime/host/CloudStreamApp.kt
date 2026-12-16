@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream3
 
 import android.content.Context
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Clean-room stand-in for CloudStream's app-module `CloudStreamApp`.
@@ -20,6 +22,7 @@ class CloudStreamApp {
     companion object {
         @Volatile
         private var appContext: Context? = null
+        private val sourceContext = Mutex()
 
         /** Set once at startup (see PluginHost) before any plugin loads. */
         fun setContext(context: Context) {
@@ -27,6 +30,21 @@ class CloudStreamApp {
         }
 
         fun getContext(): Context? = appContext
+
+        /**
+         * SDK globals permit one bound native call at a time. The caller supplies the approved
+         * profile/package context and rechecks installation authority before publishing results.
+         * This restores context on cancellation/failure; it does not sandbox trusted native code
+         * or make a plain application context suitable for production credential storage.
+         */
+        suspend fun <T> withPluginContext(context: Context, action: suspend () -> T): T = sourceContext.withLock {
+            val previous = appContext
+            val bound = context.applicationContext
+            appContext = bound
+            try {
+                action().also { check(appContext === bound) { "Native source context changed during execution" } }
+            } finally { appContext = previous }
+        }
 
         // Storage is delegated to DataStore so the value written here round-trips
         // with the plugins' inlined getKey (which reads via DataStore too).
