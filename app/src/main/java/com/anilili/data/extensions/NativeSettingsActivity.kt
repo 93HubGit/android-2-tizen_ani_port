@@ -75,6 +75,7 @@ class NativeSettingsActivity : Activity() {
                     Handler(Looper.getMainLooper()).post { requestClose() }
                 }).also { transport = it; client = it }
                 val launch = withContext(Dispatchers.IO) { NativeSettingsLaunch.decode(owner.descriptor()) }
+                configureNativeSettingsBrowser(this@NativeSettingsActivity, launch.browserDomain)
                 val context = NativeSettingsPrivateContext(this@NativeSettingsActivity, owner).also { remote = it; privateContext = it }
                 val files = NativeExtensionFiles(context)
                 val recovery = NativeRuntimeRecovery(context, launch.host, launch.abi)
@@ -93,6 +94,10 @@ class NativeSettingsActivity : Activity() {
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: NativeSettingsBrowserUnavailable) {
+                status.text = "This device cannot open private source settings. Your saved settings are unchanged."
+                dismissed.await()
+            }
             catch (_: Exception) {
                 status.text = "Source settings closed. Return to Sources to retry."
                 dismissed.await()

@@ -386,6 +386,9 @@ class NativePackageInstallerTest {
             val launch = NativeSettingsLaunch.decode(connection.descriptor())
             assertEquals(code.snapshotSha256, launch.code.snapshotSha256)
             assertEquals(owner, launch.source.ownerKey)
+            assertEquals(nativeSettingsBrowserDomain(profile, packageKey), launch.browserDomain)
+            assertNotEquals(launch.browserDomain, nativeSettingsBrowserDomain("another-viewer", packageKey))
+            assertNotEquals(launch.browserDomain, nativeSettingsBrowserDomain(profile, "f".repeat(64)))
             assertTrue(runCatching { NativeSettingsLaunch.decode(kotlinx.serialization.json.JsonObject(launch.encode() + ("token" to kotlinx.serialization.json.JsonPrimitive("forbidden")))) }.isFailure)
             val privateView = NativeSettingsPrivateContext(context, connection).also { remote = it }
             val prefs = privateView.getSharedPreferences("cs3_datastore", 0)

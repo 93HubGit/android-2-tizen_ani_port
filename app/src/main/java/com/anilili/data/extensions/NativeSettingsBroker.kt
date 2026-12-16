@@ -59,7 +59,8 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
         try {
             packages.withSettings(installed) { Unit }
             packages.recoverSettings(profile, installed.source.packageKey)
-            val launch = NativeSettingsLaunch(requireNotNull(installed.parent.currentCode), installed.source)
+            val launch = NativeSettingsLaunch(requireNotNull(installed.parent.currentCode), installed.source,
+                nativeSettingsBrowserDomain(profile, installed.source.packageKey))
             val retained = packages.pinRuntime(installed, files, launch.host, launch.abi, UUID.randomUUID().toString()).also { handle = it }
             val privateOwner = preferences.open(profile, launch.code.packageKey, NativePreferencePurpose.USER_SETTINGS).also { owner = it }
             val endpoint = NativeSettingsCheckedRpc(packages, installed, NativeSettingsPreferencesEndpoint(privateOwner) {})
