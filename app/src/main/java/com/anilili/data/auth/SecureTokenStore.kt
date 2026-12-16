@@ -34,6 +34,12 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             .getOrNull()
     }
 
+    /** Native private settings preserve damaged ciphertext for explicit recovery. */
+    internal fun loadStrict(): String? {
+        migrateLegacyToken()
+        return prefs.getString(slotKey, null)?.let(::decrypt)
+    }
+
     fun save(token: String) {
         write(encrypt(token))
     }
