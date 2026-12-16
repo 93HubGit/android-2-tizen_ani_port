@@ -52,6 +52,10 @@ internal class CloudStreamPluginLoader(
             requireOwned().let { describeCloudStreamSources(code, providers, settings, discriminators) }
         fun discover(code: NativePackageCode): NativeDiscoveryDraft = requireOwned().let { discoverCloudStreamSources(code, providers, settings) }
         suspend fun openSettings(activity: Activity) { requireOwned(); settingsAction(activity); requireOwned() }
+        fun settingsBrowserUrl(source: NativeSourceDescription): String? = requireOwned().let {
+            providers.singleOrNull { it.javaClass.name == source.selector.className && it.name == source.selector.name
+                && extensionSha256(it.mainUrl.toByteArray(Charsets.UTF_8)) == source.selector.mainUrlSha256 }?.mainUrl
+        }
         suspend fun video(source: NativeSourceDescription, arguments: JsonArray) = cloudStreamVideo(provider(source), arguments)
         suspend fun observeVideo(source: NativeSourceDescription, arguments: JsonArray, update: suspend (List<SourceVideoSource>) -> Unit) =
             cloudStreamVideos(provider(source), arguments).collect { update(it) }

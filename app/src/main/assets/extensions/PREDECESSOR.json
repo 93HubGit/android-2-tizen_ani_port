@@ -38,7 +38,7 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
-      "adaptedSha256": "8a6173f44d54d91d0b247c5528092adddf852e72772e3fdb9f79a71dad70e05c",
+      "adaptedSha256": "75d7bd16c43adeaf09186798b1fce98a36f7683d654ad5b15ec6c97ea2bf66e0",
       "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424 and settings opener lines425-534. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Invoke the current plugin settings opener with the actual Activity on the main dispatcher inside the owned scope; reject escaped use after unload. Raw callback routing requires a fresh verified dedicated settings process with one immutable profile/package owner. Require exact bundle/class/name/URL selection without the old display-name fallback. Encrypted settings, registry consent and the actual product settings/engine flow remain required; no native sandbox or whole-file parity claim."
     },
     {

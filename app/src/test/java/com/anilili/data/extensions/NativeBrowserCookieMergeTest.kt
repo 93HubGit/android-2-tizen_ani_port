@@ -7,6 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl
 import okhttp3.Request
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -111,7 +112,8 @@ class NativeBrowserCookieMergeTest {
         var partitioned = false
         val inspected = mutableListOf<HttpUrl>()
         override suspend fun set(url: HttpUrl, cookie: Cookie) {
-            cookies = cookies.filterNot { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path } + cookie
+            cookies = cookies.filterNot { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path } +
+                listOf(cookie).filter { it.expiresAt > System.currentTimeMillis() }
         }
         override fun info(url: HttpUrl): List<String> {
             inspected += url
@@ -147,6 +149,41 @@ class NativeBrowserCookieMergeTest {
         browser.cookies = listOf(cookie("late-login"))
         profile = "other"
         assertTrue(runCatching { bridge.finish() }.isFailure)
+        storage.open(profile, owner).use { assertTrue(NativeSourceCookies(it, now = { clock }).loadForRequest(url).isEmpty()) }
+    }
+
+    @Test fun settingsLoginSeedsCurrentHttpStateAndExportsOnCancelledCloseWithoutBumpingConfiguration() = runBlocking<Unit> {
+        jar.saveFromResponse(url, listOf(cookie("current-http")))
+        val browser = Browser().apply { cookies = listOf(cookie("stale-browser")) }
+        val closed = CancellationException("fixture settings close")
+        val result = runCatching {
+            NativeSettingsCookieVisit(privateOwner, browser).run(url.toString()) {
+                assertEquals("current-http", browser.cookies.single().value)
+                browser.cookies = listOf(cookie("new-browser-login"))
+                throw closed
+            }
+        }
+        assertSame(closed, result.exceptionOrNull())
+        assertEquals("new-browser-login", jar.loadForRequest(url).single().value)
+        assertEquals(0L, storage.configuration(profile, owner))
+        assertTrue(browser.inspected.all { it.query == null && it.fragment == null })
+    }
+
+    @Test fun aLoggedOutHttpOwnerCannotBeReloggedByStaleSettingsBrowserCookies() = runBlocking<Unit> {
+        val browser = Browser().apply { cookies = listOf(cookie("old-login")) }
+        NativeSettingsCookieVisit(privateOwner, browser).run(url.toString()) { assertTrue(browser.cookies.isEmpty()) }
+        assertTrue(jar.loadForRequest(url).isEmpty())
+    }
+
+    @Test fun failedSettingsActionRetainsItsFailureAndRevokedCleanupCannotImportIntoTheNextProfile() = runBlocking<Unit> {
+        val browser = Browser()
+        val failed = IllegalStateException("fixture settings action")
+        val result = runCatching {
+            NativeSettingsCookieVisit(privateOwner, browser).run(url.toString()) {
+                browser.cookies = listOf(cookie("late-login")); profile = "other"; throw failed
+            }
+        }
+        assertSame(failed, result.exceptionOrNull()); assertEquals(1, failed.suppressed.size)
         storage.open(profile, owner).use { assertTrue(NativeSourceCookies(it, now = { clock }).loadForRequest(url).isEmpty()) }
     }
 }

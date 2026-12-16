@@ -16,7 +16,8 @@ internal interface NativeBrowserCookieAccess {
 /** Bounded per-view reconciliation with the existing encrypted package/profile cookie owner.
  * Never reads the application's browser jar or infers missing cookie scope from a Cookie header.
  */
-internal class NativeBrowserCookieBridge(private val context: NativePrivateAccess, private val access: NativeBrowserCookieAccess) {
+internal class NativeBrowserCookieBridge(private val context: NativePrivateAccess, private val access: NativeBrowserCookieAccess,
+    private val preferHttpAtStart: Boolean = false) {
     private val jar = NativeSourceCookies(context)
     private val lock = Mutex()
     private var initial: List<Cookie>? = null
@@ -57,9 +58,22 @@ internal class NativeBrowserCookieBridge(private val context: NativePrivateAcces
         val current = withContext(Dispatchers.IO) { jar.browserSnapshot() }.filter { matchesHost(it, url.host) }
         val original = baseline.associateBy(::key)
         val browser = parsed(url).associateBy(::key)
-        current.filter { it.expiresAt > System.currentTimeMillis() }.forEach { cookie ->
+        val active = current.filter { it.expiresAt > System.currentTimeMillis() }
+        if (preferHttpAtStart) {
+            // A persistent settings browser must not resurrect a logged-out or rotated HTTP login.
+            val wanted = active.map(::key).toSet()
+            browser.filterKeys { it !in wanted }.values.forEach { cookie ->
+                val expired = Cookie.Builder().name(cookie.name).value("").path(cookie.path).expiresAt(0).apply {
+                    if (cookie.hostOnly) hostOnlyDomain(cookie.domain) else domain(cookie.domain)
+                    if (cookie.secure) secure()
+                    if (cookie.httpOnly) httpOnly()
+                }.build()
+                access.set(url, expired)
+            }
+        }
+        active.forEach { cookie ->
             // A browser login wins over its original seed; a newer HTTP refresh wins over both.
-            if (key(cookie) !in browser || cookie.toString() != original[key(cookie)]?.toString()) access.set(url, cookie)
+            if (preferHttpAtStart || key(cookie) !in browser || cookie.toString() != original[key(cookie)]?.toString()) access.set(url, cookie)
             if (probes.size < 128) probes += safe(url.newBuilder().encodedPath(cookie.path).build())
         }
         seededOrigins += origin

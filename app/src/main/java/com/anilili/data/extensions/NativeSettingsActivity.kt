@@ -93,9 +93,15 @@ class NativeSettingsActivity : ComponentActivity() {
                     loader.withPlugin(archive, launch.code.packageKey, this@NativeSettingsActivity,
                         requireCurrent = { context.requireCurrent() }, network = network.client, dedicatedSettings = true,
                         browser = NativeSourceBrowserFactory(context, settingsDirectory = true)) { loaded ->
-                        loaded.openSettings(this@NativeSettingsActivity)
-                        withContext(Dispatchers.Main.immediate) { status.text = launch.source.name }
-                        dismissed.await()
+                        withContext(Dispatchers.Main.immediate) {
+                            val visit = nativeSettingsCookieVisit(context, context)
+                            val show: suspend () -> Unit = {
+                                loaded.openSettings(this@NativeSettingsActivity)
+                                status.text = if (visit == null) "${launch.source.name} · Private browser login transfer is unavailable on this device." else launch.source.name
+                                dismissed.await()
+                            }
+                            if (visit == null) show() else visit.run(loaded.settingsBrowserUrl(launch.source), show)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }

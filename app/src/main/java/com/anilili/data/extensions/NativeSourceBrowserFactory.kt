@@ -1,11 +1,7 @@
 package com.anilili.data.extensions
 
-import android.app.ActivityManager
-import android.app.Application
 import android.content.Context
-import android.os.Build
 import android.os.Looper
-import android.os.Process
 import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.webkit.CookieManagerCompat
@@ -33,10 +29,7 @@ internal class NativeSourceBrowserFactory(private val owner: NativePrivateAccess
         val store: ProfileStore?
         val name: String?
         if (settingsDirectory) {
-            val process = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else
-                (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
-                    ?.singleOrNull { it.pid == Process.myPid() }?.processName
-            check(process == "${context.packageName}:native_settings")
+            requireNativeSettingsBrowser(context)
             check(WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) { "Private browser cookie metadata is unavailable" }
             // NativeSettingsActivity configured this profile/package directory before SDK load.
             store = null; name = null
@@ -60,23 +53,7 @@ internal class NativeSourceBrowserFactory(private val owner: NativePrivateAccess
             if (name != null) WebViewCompat.setProfile(browserView, name)
             val manager = if (name == null) CookieManager.getInstance() else WebViewCompat.getProfile(browserView).cookieManager
             browserView.settings.allowFileAccess = false; browserView.settings.allowContentAccess = false
-            val bridge = NativeBrowserCookieBridge(owner, object : NativeBrowserCookieAccess {
-                override suspend fun set(url: HttpUrl, cookie: Cookie) = withContext(Dispatchers.Main.immediate) {
-                    owner.requireCurrent()
-                    withTimeout(2000) { suspendCancellableCoroutine<Unit> { continuation ->
-                        manager.setCookie(url.toString(), cookie.toString()) { saved ->
-                            if (continuation.isActive) {
-                                if (saved) continuation.resume(Unit) else continuation.resumeWith(Result.failure(IllegalStateException("Private browser cookie was refused")))
-                            }
-                        }
-                    } }
-                }
-                override fun info(url: HttpUrl): List<String> {
-                    owner.requireCurrent()
-                    check(WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
-                    return CookieManagerCompat.getCookieInfo(manager, url.toString())
-                }
-            })
+            val bridge = NativeBrowserCookieBridge(owner, nativeBrowserCookieAccess(owner, manager))
             bridge.beforeRequest(request, relevant = true)
             owner.requireCurrent(); currentCoroutineContext().ensureActive()
             val result = object : PluginBrowserSession {
@@ -111,3 +88,22 @@ internal class NativeSourceBrowserFactory(private val owner: NativePrivateAccess
         val PROFILE = Regex("anilife_sdk_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }
 }
+
+internal fun nativeBrowserCookieAccess(owner: NativePrivateAccess, manager: CookieManager): NativeBrowserCookieAccess =
+    object : NativeBrowserCookieAccess {
+        override suspend fun set(url: HttpUrl, cookie: Cookie) = withContext(Dispatchers.Main.immediate) {
+            owner.requireCurrent()
+            withTimeout(2000) { suspendCancellableCoroutine<Unit> { continuation ->
+                manager.setCookie(url.toString(), cookie.toString()) { saved ->
+                    if (continuation.isActive) {
+                        if (saved) continuation.resume(Unit) else continuation.resumeWith(Result.failure(IllegalStateException("Private browser cookie was refused")))
+                    }
+                }
+            } }
+        }
+        override fun info(url: HttpUrl): List<String> {
+            owner.requireCurrent()
+            check(WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
+            return CookieManagerCompat.getCookieInfo(manager, url.toString())
+        }
+    }
