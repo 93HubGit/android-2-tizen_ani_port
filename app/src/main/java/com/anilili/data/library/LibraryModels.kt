@@ -1,6 +1,7 @@
 package com.anilili.data.library
 
 import com.anilili.data.model.MediaListEntry
+import java.math.BigDecimal
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +28,7 @@ data class EpisodeResume(
 
 /** Stable map key for an episode number: "7" for a whole one, "7.5" for a special. */
 internal fun episodeKey(number: Double): String =
-    if (number % 1.0 == 0.0) number.toInt().toString() else number.toString()
+    BigDecimal.valueOf(number).stripTrailingZeros().toPlainString()
 
 /** One "continue watching" record per anime — the last episode watched + resume position. */
 @Serializable
@@ -132,7 +133,7 @@ data class HistoryEntry(
  */
 fun HistoryEntry.resumeFor(episodeNumber: Double): EpisodeResume? {
     if (isEpisodeWatched(episodeNumber)) return null
-    resumePoints[episodeKey(episodeNumber)]?.let { stored ->
+    (resumePoints[episodeKey(episodeNumber)] ?: resumePoints.entries.firstOrNull { it.key.toDoubleOrNull() == episodeNumber }?.value)?.let { stored ->
         return stored.takeIf { it.positionMs > 0 }
     }
     if (episodeNumber != this.episodeNumber || positionMs <= 0) return null
@@ -152,10 +153,11 @@ internal fun HistoryEntry.withEpisodeProgress(
 ): HistoryEntry {
     if (isEpisodeWatched(episodeNumber)) return this
     val key = episodeKey(episodeNumber)
+    val otherPoints = resumePoints.filterKeys { it.toDoubleOrNull() != episodeNumber }
     val points = if (positionMs <= 0) {
-        resumePoints - key
+        otherPoints
     } else {
-        capResumePoints(resumePoints + (key to EpisodeResume(positionMs, durationMs)))
+        capResumePoints(otherPoints + (key to EpisodeResume(positionMs, durationMs)))
     }
     return if (episodeNumber == this.episodeNumber) {
         copy(positionMs = positionMs, durationMs = durationMs, resumePoints = points)

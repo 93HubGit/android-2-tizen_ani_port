@@ -2,7 +2,6 @@ package com.anilili.data.storage
 
 import com.anilili.data.library.*
 import com.anilili.data.model.legacyAndroidAnimeRef
-import java.math.BigDecimal
 import java.security.MessageDigest
 import kotlinx.serialization.json.*
 
@@ -95,6 +94,12 @@ private val LEGACY_SECTIONS = setOf("history", "watchlist", "local_watched", "cu
     "remote_statuses", "remote_scores", "dismissed_remote_history", "pending_saved_sync", "watch_activity_days")
 internal val legacyJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 private data class LegacyProjection(val entities: List<LocalEntity>, val listIds: JsonObject, val previousProgress: Map<String, LocalEntity>)
+
+/** Backup preflight reuses the exact original rich projection without writing migration/recovery markers. */
+internal fun projectLegacyBackup(profileId: String, snapshot: LegacyMediaSnapshot): List<LocalEntity> {
+    validateLocalId(profileId)
+    return legacyProjection(profileId, snapshot).entities
+}
 
 private fun legacyProjection(profileId: String, snapshot: LegacyMediaSnapshot): LegacyProjection {
     val library = linkedMapOf<Int, JsonObject>()
@@ -237,7 +242,7 @@ private fun setting(type: LocalCollection, key: String, value: JsonElement) =
     LocalEntity(type, buildJsonObject { put("key", key); put("value", value) })
 internal fun legacyOrdinal(number: Double): String {
     require(number.isFinite() && number >= 0)
-    return BigDecimal.valueOf(number).stripTrailingZeros().toPlainString().also { require(it.length <= 64) }
+    return episodeKey(number).also { require(it.length <= 64) }
 }
 private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it) }

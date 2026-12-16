@@ -30,7 +30,7 @@ internal class AccountScope internal constructor(internal val profileId: String,
     override fun toString() = "AccountScope"
 }
 
-internal class StaleAccountScopeException : IllegalStateException("Reading account is no longer active")
+internal open class StaleAccountScopeException : IllegalStateException("Reading account is no longer active")
 
 internal data class CloudBinding(val accountId: String, val remoteProfileId: String) {
     init { validateLocalId(accountId); validateLocalId(remoteProfileId) }
@@ -52,12 +52,14 @@ internal data class OutboxOperation(
 internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 private val ORDERED_COLLECTIONS = setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER, LocalCollection.LIST, LocalCollection.LIST_MEMBER)
-private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false)
+private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false,
+    val legacyProfile: String? = null, val forgetLegacyProfile: Boolean = false, val trackerReview: Boolean = false,
+    val trackerDelivery: Boolean = false, val physicalRestore: Boolean = false)
 internal class LibraryMembershipRow(val key: String, val parentId: String, val target: MediaTarget)
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 11,
+    context, name, null, 12,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -65,8 +67,16 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     val changes = _changes.asStateFlow()
     private val _libraryChanges = MutableStateFlow(0L)
     internal val libraryChanges = _libraryChanges.asStateFlow()
+    private val _legacyChanges = MutableStateFlow<Map<String, Long>>(emptyMap())
+    internal val legacyChanges = _legacyChanges.asStateFlow()
     private val _registryChanges = MutableStateFlow(0L)
     internal val registryChanges = _registryChanges.asStateFlow()
+    private val _trackerReviewChanges = MutableStateFlow(0L)
+    internal val trackerReviewChanges = _trackerReviewChanges.asStateFlow()
+    private val _trackerDeliveryChanges = MutableStateFlow(0L)
+    internal val trackerDeliveryChanges = _trackerDeliveryChanges.asStateFlow()
+    private val _physicalProgressChanges = MutableStateFlow(0L)
+    internal val physicalProgressChanges = _physicalProgressChanges.asStateFlow()
 
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -83,10 +93,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         db.execSQL("CREATE TABLE migration_state (profile_id TEXT NOT NULL, name TEXT NOT NULL, source_sha256 TEXT NOT NULL, completed_at INTEGER NOT NULL, PRIMARY KEY(profile_id, name))")
         createExtensionTables(db)
         createExtensionInstallationTables(db)
+        createTrackerWorkReviewTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..10 && newVersion == 11) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..11 && newVersion == 12) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
@@ -125,7 +136,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             createCollectionOrderIndex(db, collection)
         }
         if (oldVersion < 10) createCollection(db, LocalCollection.ANIME_LOCAL)
-        else {
+        else if (oldVersion < 11) {
             db.execSQL("ALTER TABLE anime_local ADD COLUMN resume_ordinal REAL")
             db.query("anime_local", arrayOf("profile_id", "scope", "entity_key", "payload"), null, null, null, null, null).use { rows ->
                 while (rows.moveToNext()) {
@@ -137,6 +148,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             createAnimeResumeIndex(db)
         }
+        createTrackerWorkReviewTable(db)
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
@@ -200,15 +212,63 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         return atomic { db ->
             val tx = Transaction(db, profileId, origin, expectedBinding)
             val value = tx.block()
-            AtomicChange(value, tx.changed, tx.libraryChanged)
+            AtomicChange(value, tx.changed, tx.libraryChanged, profileId.takeIf { tx.legacyChanged },
+                trackerReview = tx.trackerReviewChanged, trackerDelivery = tx.trackerDeliveryChanged, physicalRestore = tx.physicalRestoreChanged)
         }
     }
 
     suspend fun accountScope(profileId: String): AccountScope = transaction(profileId) { accountScope() }
 
+    /** Capture every historical byte owner BEFORE deleting the rows that identify it. */
+    internal suspend fun profileStorageScopes(profileId: String, activeProfile: () -> String?): Set<String> {
+        validateLocalId(profileId)
+        return atomic { db ->
+            check((activeProfile() ?: "default") != profileId) { "Switch away before removing this profile" }
+            val scopes = profileScopes(db, profileId)
+            check((activeProfile() ?: "default") != profileId) { "Profile became active" }
+            AtomicChange(scopes, false)
+        }
+    }
+
+    /** The caller retains its removal journal until private bytes/files and this purge finish. */
+    internal suspend fun purgeInactiveProfile(profileId: String, recordedScopes: Set<String>, activeProfile: () -> String?): Int {
+        validateLocalId(profileId)
+        recordedScopes.forEach { profileStorageAccount(profileId, it) }
+        return atomic { db ->
+            check((activeProfile() ?: "default") != profileId) { "Switch away before removing this profile" }
+            check(recordedScopes.containsAll(profileScopes(db, profileId))) { "Profile ownership changed; capture cleanup ownership again" }
+            var removed = 0
+            // All scopes, including device-local settings, claimed outbox and immutable recovery.
+            for (collection in LocalCollection.entries) removed += db.delete(collection.table, "profile_id=?", arrayOf(profileId))
+            for (table in listOf("sync_outbox", "entity_revisions", "sync_cursors", "legacy_sections", "migration_state", "profile_bindings")) {
+                removed += db.delete(table, "profile_id=?", arrayOf(profileId))
+            }
+            check((activeProfile() ?: "default") != profileId) { "Profile became active" }
+            val reviewRemoved = db.delete("tracker_work_review", "profile_id=?", arrayOf(profileId))
+            AtomicChange(removed + reviewRemoved, removed > 0, removed > 0, profileId,
+                forgetLegacyProfile = true, trackerReview = reviewRemoved > 0, trackerDelivery = removed > 0)
+        }
+    }
+
+    private fun profileScopes(db: SQLiteDatabase, profileId: String): Set<String> = linkedSetOf(GUEST, LOCAL_PROFILE).apply {
+        for (table in LocalCollection.entries.map { it.table } + listOf("sync_outbox", "entity_revisions", "sync_cursors", "legacy_sections")) {
+            db.query(true, table, arrayOf("scope"), "profile_id=?", arrayOf(profileId), null, null, null, null).use { rows ->
+                while (rows.moveToNext()) add(rows.getString(0))
+            }
+        }
+        db.query("profile_bindings", arrayOf("account_id", "remote_profile_id"), "profile_id=?", arrayOf(profileId), null, null, null).use { rows ->
+            while (rows.moveToNext()) add(CloudBinding(rows.getString(0), rows.getString(1)).scope)
+        }
+        forEach { profileStorageAccount(profileId, it) }
+    }
+
     /** Device-local source authority/cache never enters a profile's cloud outbox. */
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
         atomic(registryWrite = write) { db -> AtomicChange(db.block(), write) }
+
+    /** Recovery receipts are device-local, not library, cloud or extension-registry mutations. */
+    internal suspend fun <T> trackerReviewTransaction(block: SQLiteDatabase.() -> TrackerReviewChange<T>): T =
+        atomic { db -> block(db).let { AtomicChange(it.value, false, trackerReview = it.changed) } }
 
     private suspend fun <T> atomic(registryWrite: Boolean = false, block: (SQLiteDatabase) -> AtomicChange<T>): T = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -217,11 +277,21 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             var committed = false
             var changed = false
             var libraryChanged = false
+            var legacyProfile: String? = null
+            var forgetLegacyProfile = false
+            var trackerReviewChanged = false
+            var trackerDeliveryChanged = false
+            var physicalRestoreChanged = false
             var failure: Throwable? = null
             try {
                 val result = block(db)
                 changed = result.changed
                 libraryChanged = result.library
+                legacyProfile = result.legacyProfile
+                forgetLegacyProfile = result.forgetLegacyProfile
+                trackerReviewChanged = result.trackerReview
+                trackerDeliveryChanged = result.trackerDelivery
+                physicalRestoreChanged = result.physicalRestore
                 db.setTransactionSuccessful()
                 committed = true
                 result.value
@@ -238,8 +308,15 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 if (committed && changed) {
                     _changes.value += 1
                     if (libraryChanged) _libraryChanges.value += 1
+                    legacyProfile?.let { id ->
+                        _legacyChanges.value = if (forgetLegacyProfile) _legacyChanges.value - id
+                        else _legacyChanges.value + (id to ((_legacyChanges.value[id] ?: 0L) + 1L))
+                    }
                     if (registryWrite) _registryChanges.value += 1
                 }
+                if (committed && trackerReviewChanged) _trackerReviewChanges.value += 1
+                if (committed && trackerDeliveryChanged) _trackerDeliveryChanges.value += 1
+                if (committed && physicalRestoreChanged) _physicalProgressChanges.value += 1
             }
         }
     }
@@ -252,6 +329,27 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     ) {
         internal var changed = false
         internal var libraryChanged = false
+        internal var legacyChanged = false
+        internal var trackerDeliveryChanged = false
+        internal var trackerReviewChanged = false
+        internal var physicalRestoreChanged = false
+
+        internal fun transferTrackerWork(expected: TrackerWorkReview): Boolean {
+            requireLocalMutation()
+            require(expected.receipt.profile == null || expected.receipt.profile == profile)
+            return db.settleTrackerWork(expected, TrackerWorkReason.TRANSFERRED).also { if (it) trackerReviewChanged = true }
+        }
+        internal val legacyRevision: Long get() = this@MediaDatabase.legacyChanges.value[profile] ?: 0L
+
+        private fun affectsLegacyView(entity: LocalEntity): Boolean = when (entity.collection) {
+            LocalCollection.ANIME_LOCAL -> entity.value["role"]?.jsonPrimitive?.content in LEGACY_VIEW_ROLES
+            LocalCollection.LIBRARY, LocalCollection.PROGRESS -> entity.ref?.legacyFacadeIdOrNull() != null
+            LocalCollection.LIST, LocalCollection.LIST_MEMBER -> true
+            else -> false
+        }
+
+        private fun affectsTrackerDelivery(entity: LocalEntity): Boolean = entity.collection == LocalCollection.ANIME_LOCAL &&
+            entity.value["role"]?.jsonPrimitive?.content in setOf("progress-event", "progress-delivery", "tracker-intent")
 
         private fun affectsLibraryCounts(entity: LocalEntity, previous: LocalEntity?): Boolean = when (entity.collection) {
             LocalCollection.LIST, LocalCollection.LIST_MEMBER -> true
@@ -269,6 +367,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
 
         fun accountScope() = AccountScope(profile, binding)
+        internal val revision: Long get() = this@MediaDatabase.changes.value
         internal fun requireLocalMutation() { check(origin == MutationOrigin.LOCAL) { "This action requires a local transaction" } }
         fun requireAccountScope(expected: AccountScope) {
             if (accountScope() != expected) throw StaleAccountScopeException()
@@ -301,6 +400,18 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             return db.query("anime_local", arrayOf("payload"),
                 "profile_id=? AND scope=? AND kind=? AND media_key=? AND entity_key LIKE 'unit:%' AND entity_key>?",
                 arrayOf(profile, scope, ref.kind.name, ref.mediaKey, after.orEmpty()), null, null, "entity_key", "1000").use { rows ->
+                buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+            }
+        }
+
+        /** Indexed key range for one private queue role; never scans the whole library. */
+        fun animeLocalRoleRows(role: String, after: String? = null, limit: Int = 1000): List<LocalEntity> {
+            require(role.matches(Regex("[a-z-]{1,40}")) && limit in 1..1000)
+            val lower = "$role:"; val upper = "$role;"
+            require(after == null || after.length in 1..512 && after >= lower && after < upper)
+            return db.query("anime_local", arrayOf("payload"),
+                "profile_id=? AND scope=? AND entity_key>=? AND entity_key<?" + (if (after == null) "" else " AND entity_key>?"),
+                listOfNotNull(profile, scope, lower, upper, after).toTypedArray(), null, null, "entity_key", limit.toString()).use { rows ->
                 buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
             }
         }
@@ -480,6 +591,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (updated == 0) db.insertOrThrow(entity.collection.table, null, row)
             queue(entity.collection, entity.key, "upsert", entity.portableValueIfEligible(), entity.parentId)
             if (affectsLibraryCounts(entity, previous)) libraryChanged = true
+            if (affectsLegacyView(entity) || previous?.let(::affectsLegacyView) == true) legacyChanged = true
+            if (affectsTrackerDelivery(entity) || previous?.let(::affectsTrackerDelivery) == true) trackerDeliveryChanged = true
             changed = true
             return true
         }
@@ -499,6 +612,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, LOCAL_PROFILE, listKindsSettingKey(profile, scope, key)))
             queue(collection, key, "delete", null, previous.parentId)
             if (affectsLibraryCounts(previous, null)) libraryChanged = true
+            if (affectsLegacyView(previous)) legacyChanged = true
+            if (affectsTrackerDelivery(previous)) trackerDeliveryChanged = true
             changed = true
             return true
         }
@@ -515,7 +630,9 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }, SQLiteDatabase.CONFLICT_REPLACE)
             binding = next
             scope = next.scope
+            trackerDeliveryChanged = true
             libraryChanged = true
+            legacyChanged = true
             changed = true
         }
 
@@ -525,7 +642,9 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             db.update("profile_bindings", ContentValues().apply { put("active", 0) }, "profile_id=?", arrayOf(profile))
             binding = null
             scope = GUEST
+            trackerDeliveryChanged = true
             libraryChanged = true
+            legacyChanged = true
             changed = true
         }
 

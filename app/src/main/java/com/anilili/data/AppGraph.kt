@@ -28,12 +28,18 @@ import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
+import com.anilili.data.library.ApplicationStartup
+import com.anilili.data.library.LegacyLibraryRuntime
+import com.anilili.data.library.LegacyLibraryStartup
+import com.anilili.data.library.LibraryStore
+import com.anilili.data.library.LibraryStartupState
 import com.anilili.data.reading.*
 import com.anilili.data.model.ReadingDownload
 import com.anilili.data.model.withoutCleanupReceipt
 import com.anilili.data.model.ReadingDownloadFailure
 import com.anilili.data.model.MediaKind
 import com.anilili.data.storage.AccountScope
+import com.anilili.data.storage.requirePhysicalProgress
 import com.anilili.playback.PlaybackStatus
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -52,7 +58,61 @@ import java.util.concurrent.TimeUnit
  */
 object AppGraph {
     private lateinit var applicationContext: Context
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var startupConfigured = false
+    private var startupContext: Context? = null
+    internal val legacyLibraryRuntime by lazy {
+        LegacyLibraryRuntime(mediaDatabase, { Profiles.storageProfileId }, LibraryStore::acceptCommitted)
+    }
+    private val legacyLibraryStartup by lazy {
+        LegacyLibraryStartup(legacyLibraryRuntime, applicationScope,
+            rawLibrary = { applicationContext.getSharedPreferences("miruro_library", Context.MODE_PRIVATE).all },
+            rawLegacySettings = { applicationContext.getSharedPreferences("anilili_settings", Context.MODE_PRIVATE).all })
+    }
+    private val applicationStartup by lazy {
+        ApplicationStartup(applicationScope, bootstrap = { bootstrapApplication(checkNotNull(startupContext)) },
+            initializeSettings = { SettingsStore.init(checkNotNull(startupContext), it) })
+    }
+    internal val applicationStartupState get() = applicationStartup.state
+    internal fun startApplication(context: Context) {
+        startupContext = context.applicationContext
+        startupConfigured = true
+        applicationStartup.start()
+    }
+    internal fun retryApplicationStartup() = applicationStartup.retry()
+    internal fun hasStartupFailed() = applicationStartupState.value is LibraryStartupState.Failed
+
+    /** WorkManager may start before Application.onCreate; production must wait even then. */
+    internal suspend fun awaitApplicationReady(context: Context? = null) {
+        if (startupConfigured || context?.applicationContext is com.anilili.MiruroApp) applicationStartup.awaitReady()
+    }
+
+    internal suspend fun readyForBackgroundWork(context: Context): Boolean = try {
+        awaitApplicationReady(context)
+        true
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { false } // The existing work stays pending; failed startup owns recovery.
+
+    private suspend fun bootstrapApplication(context: Context): LegacyLibraryStartup = withContext(Dispatchers.IO) {
+        // No per-profile preference/cipher/DataStore is opened until the pending file switch lands.
+        Profiles.init(context)
+        com.anilili.data.privacy.IncognitoMode.init(context)
+        com.anilili.data.remote.CloudflareClearanceStore.init(context, applicationScope)
+        init(context)
+        com.anilili.data.auth.AuthManager.init(context)
+        com.anilili.data.auth.MalAuthManager.init(context, httpClient)
+        com.anilili.data.auth.SimklAuthManager.init(context, httpClient)
+        com.anilili.data.auth.OpenSubtitlesAuthManager.init(context, openSubtitles)
+        com.anilili.data.discord.DiscordAuthManager.init(context, httpClient)
+        LibraryStore.init(context, legacyLibraryRuntime)
+        com.anilili.data.library.SearchHistoryStore.init(context)
+        NetworkIdentity.init(context)
+        ProviderSpeed.init(context)
+        com.anilili.data.settings.SettingsSearchHistory.init(context)
+        legacyLibraryStartup
+    }
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
+    internal val trackerReview by lazy { com.anilili.data.library.TrackerReviewStore(mediaDatabase, legacyLibraryRuntime) }
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
     internal val sourceLibrary by lazy { com.anilili.data.library.SourceLibraryStore(applicationContext, mediaDatabase) }
@@ -60,30 +120,42 @@ object AppGraph {
     internal val sourceLists by lazy { com.anilili.data.library.SourceListStore(mediaDatabase) }
     private val sourceProgressScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private fun sourceProgressStamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
-    internal val sourceNovelProgress by lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
+    private val sourceNovelProgressHolder = lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {
             it.account?.let { account -> requireReadingAccount(account) }
             readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000, it.privateSession,
-                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history)
+                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history, origin = it.origin)
         }, failed = {}) }
-    internal val sourceImageProgress by lazy { ReadingProgressWriter<ImageProgressMark>(sourceProgressScope,
+    internal val sourceNovelProgress by sourceNovelProgressHolder
+    private val sourceImageProgressHolder = lazy { ReadingProgressWriter<ImageProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {
             requireReadingAccount(it.account)
             readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, it.privateSession,
-                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history)
+                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history, origin = it.origin)
         }, failed = {}) }
-    internal val sourceVideoPlayback by lazy { com.anilili.playback.SourceVideoPlayback(
+    internal val sourceImageProgress by sourceImageProgressHolder
+    private val sourceVideoPlaybackHolder = lazy { com.anilili.playback.SourceVideoPlayback(
         sourceProgressScope,
         stamp = ::sourceProgressStamp,
         verify = { video -> withContext(Dispatchers.Default) {
             sourceSessions.requireCurrent(video.result.authority)
             requireReadingAccount(video.account)
+            mediaDatabase.transaction(video.account.profileId) {
+                requireAccountScope(video.account)
+                requirePhysicalProgress(video.origin, video.unit.media.target)
+            }
             com.anilili.playback.LocalStreamProxy.checkSourceSession(video.media.session.key)
         } },
         save = { video, position, duration, privateSession ->
             requireReadingAccount(video.account)
-            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history)
+            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history, origin = video.origin)
         }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
+    internal val sourceVideoPlayback by sourceVideoPlaybackHolder
+
+    internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.capture()
+        com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+    }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
     internal val readerPreferences by lazy { com.anilili.data.reading.ReaderPreferencesStore(mediaDatabase) }
@@ -243,7 +315,7 @@ object AppGraph {
     var memoryClassMb: Int = 0
         private set
 
-    fun init(context: Context) {
+    @Synchronized fun init(context: Context) {
         if (::repository.isInitialized) return
         applicationContext = context.applicationContext
 
@@ -267,7 +339,7 @@ object AppGraph {
         // but the cache directory has to be known by the time the first lookup happens.
         AppDns.attach(context)
 
-        httpClient = OkHttpClient.Builder()
+        if (!::httpClient.isInitialized) httpClient = OkHttpClient.Builder()
             .addInterceptor(com.anilili.data.remote.MegaPlayCdnHealthInterceptor())
             .withLegacyTrustAnchors()
             .dns(AppDns)
@@ -280,31 +352,31 @@ object AppGraph {
             .retryOnConnectionFailure(true)
             .build()
 
-        openSubtitles = OpenSubtitlesClient(
+        if (!::openSubtitles.isInitialized) openSubtitles = OpenSubtitlesClient(
             client = httpClient,
             json = json,
             apiKey = BuildConfig.OPEN_SUBTITLES_API_KEY,
             userAgent = "Anilife v${BuildConfig.VERSION_NAME}",
         )
 
-        val aniList = AniListClient(httpClient, json).also { this.aniList = it }
-        val cache = AppCache(context, json).also { metadataCache = it }
+        val listClient = if (::aniList.isInitialized) aniList else AniListClient(httpClient, json).also { aniList = it }
+        val cache = if (::metadataCache.isInitialized) metadataCache else AppCache(context, json).also { metadataCache = it }
         // Hoisted out of the constructor call below because AnivexaClient needs it too: XFDM is
         // searched by Chinese name, and Konoha's per-title record is where those names live.
-        val konoha = KonohaClient(context, httpClient, json, cache).also { this.konoha = it }
-        DubIndex.refresh(context, konoha)
-        com.anilili.data.recs.Recommendations.attach(context, httpClient, konoha)
+        val konohaClient = if (::konoha.isInitialized) konoha else KonohaClient(context, httpClient, json, cache).also { konoha = it }
+        DubIndex.refresh(context, konohaClient)
+        com.anilili.data.recs.Recommendations.attach(context, httpClient, konohaClient)
         repository = MiruroRepository(
             // TMDB credentials belong to the server-side Media Index job and must never ship in
             // a recoverable APK. The static index remains available; live TMDB fallback is off.
             tmdb = TmdbClient(httpClient, json, cache, readToken = ""),
-            aniList = aniList,
+            aniList = listClient,
             pipe = PipeClient(json, MiruroEmbedResolver(httpClient, json)),
-            anivexa = AnivexaClient(context, httpClient, json, aniList, cache, konoha),
+            anivexa = AnivexaClient(context, httpClient, json, listClient, cache, konohaClient),
             jikan = JikanClient(httpClient, json),
             aniSkip = AniSkipClient(httpClient, json),
             mal = MalClient(httpClient, json),
-            konoha = konoha,
+            konoha = konohaClient,
             cache = cache,
             localCatalog = LocalCatalog(context, json),
             aniZip = AniZipClient(httpClient, json, cache),

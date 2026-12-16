@@ -24,9 +24,13 @@ private val legacyRoleFields = mapOf(
     "list-add" to animeFields + setOf("name", "position"),
     "list-remove" to animeFields + setOf("name", "position"),
     "activity" to setOf("day", "count"),
+    "tracker-owner" to setOf("identity"),
+    "progress-event" to animeFields + setOf("eventId", "unitId", "progress", "totalEpisodes", "createdAt"),
+    "progress-delivery" to setOf("eventId", "service", "identity", "attempts", "state"),
+    "tracker-intent" to animeFields + setOf("intentId", "service", "identity", "operation", "value", "createdAt", "attempts", "state"),
 ).mapValues { (_, fields) -> fields + "role" }
 
-internal val LEGACY_LOCAL_FIELDS = legacyRoleFields.values.flatten().toSet()
+internal val LEGACY_LOCAL_FIELDS = legacyRoleFields.values.flatten().toSet() + "origin"
 
 /** Local annotations contain no clocks; unit_progress remains their single authority. */
 internal fun legacyLocalRow(role: String, animeId: Int? = null, parentId: String? = null,
@@ -39,7 +43,8 @@ internal fun legacyLocalRow(role: String, animeId: Int? = null, parentId: String
 
 internal fun legacyLocalKey(value: JsonObject): String {
     val role = value.getValue("role").jsonPrimitive.let { require(it.isString); it.content }
-    require(value.keys == legacyRoleFields[role]) { "Invalid local anime fields" }
+    require(value.keys == legacyRoleFields[role] || role == "progress-event" &&
+        value.keys == legacyRoleFields.getValue(role) + "origin") { "Invalid local anime fields" }
     value["parentId"]?.jsonPrimitive?.let { require(it.isString); validateLocalId(it.content) }
     val id = value["animeId"]?.jsonPrimitive?.let {
         require(!it.isString)
@@ -73,6 +78,56 @@ internal fun legacyLocalKey(value: JsonObject): String {
         require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null)
     }
     return when (role) {
+        "tracker-owner" -> {
+            val identity = value.getValue("identity").jsonPrimitive
+            require(identity.isString && (identity.content == "guest" || TRACKER_OWNER_PATTERN.matches(identity.content)))
+            role
+        }
+        "progress-event" -> {
+            require(id != null && id > 0)
+            val eventId = value.getValue("eventId").jsonPrimitive
+            require(eventId.isString && PROGRESS_EVENT_PATTERN.matches(eventId.content))
+            val unit = value.getValue("unitId").jsonPrimitive
+            require(unit.isString && unit.content.startsWith("legacy-episode:"))
+            val ordinal = unit.content.removePrefix("legacy-episode:")
+            require(ordinal == legacyOrdinal(ordinal.toDouble()))
+            nonnegative("progress"); require(value.getValue("progress").jsonPrimitive.int > 0)
+            nonnegative("totalEpisodes", nullable = true)
+            val createdAt = value.getValue("createdAt").jsonPrimitive
+            require(!createdAt.isString && createdAt.longOrNull?.let { it >= 0 } == true)
+            value["origin"]?.jsonPrimitive?.let { require(it.isString && it.content in LegacyProgressOrigin.entries.map { entry -> entry.name }) }
+            "$role:${eventId.content}"
+        }
+        "progress-delivery" -> {
+            val eventId = value.getValue("eventId").jsonPrimitive
+            val service = value.getValue("service").jsonPrimitive
+            val identity = value.getValue("identity").jsonPrimitive
+            val state = value.getValue("state").jsonPrimitive
+            require(eventId.isString && PROGRESS_EVENT_PATTERN.matches(eventId.content))
+            require(service.isString && service.content in setOf("ANILIST", "MAL", "SIMKL"))
+            require(identity.isString && TRACKER_KEY_PATTERN.matches(identity.content))
+            nonnegative("attempts")
+            require(state.isString && state.content in setOf("PENDING", "UNMAPPED", "RECONNECT"))
+            "$role:${eventId.content}:${service.content}"
+        }
+        "tracker-intent" -> {
+            require(id != null && id > 0)
+            val intent = value.getValue("intentId").jsonPrimitive
+            val service = value.getValue("service").jsonPrimitive
+            val identity = value.getValue("identity").jsonPrimitive
+            val operation = value.getValue("operation").jsonPrimitive
+            val content = value.getValue("value").jsonPrimitive
+            val state = value.getValue("state").jsonPrimitive
+            val created = value.getValue("createdAt").jsonPrimitive
+            require(intent.isString && PROGRESS_EVENT_PATTERN.matches(intent.content))
+            require(service.isString && service.content in LegacyProgressService.entries.map { it.name })
+            require(identity.isString && TRACKER_KEY_PATTERN.matches(identity.content))
+            require(operation.isString && content.isString && validTrackerIntent(operation.content, content.content))
+            require(state.isString && state.content in LegacyIntentState.entries.map { it.name })
+            require(!created.isString && created.longOrNull?.let { it >= 0 } == true)
+            nonnegative("attempts")
+            "$role:${intent.content}"
+        }
         "member" -> "$role:${value.getValue("parentId").jsonPrimitive.content}:$id"
         "list-alias" -> "$role:${nameKey()}"
         "list-create", "list-delete" -> "$role:${nameKey()}"
@@ -98,3 +153,7 @@ internal fun legacyLocalKey(value: JsonObject): String {
         else -> "$role:$id"
     }
 }
+
+private val TRACKER_OWNER_PATTERN = Regex("(ANILIST|MAL):[0-9a-f]{64}")
+internal val TRACKER_KEY_PATTERN = Regex("[0-9a-f]{64}")
+private val PROGRESS_EVENT_PATTERN = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

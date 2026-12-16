@@ -383,6 +383,9 @@ class PlaybackService : MediaSessionService() {
                     startIndex: Int,
                     startPositionMs: Long,
                 ): com.google.common.util.concurrent.ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    return sleepTimerScope.startupMediaRequest(
+                        ready = { com.anilili.data.AppGraph.awaitApplicationReady(applicationContext) },
+                    ) {
                     val remote = castRoute?.player
                     if (remote != null && activePlayer === remote && mediaItems.isNotEmpty() &&
                         !CastStreamRouting.canCastQueue(mediaItems, activePlaylistKey, activeSourceProxyKey)
@@ -393,8 +396,18 @@ class PlaybackService : MediaSessionService() {
                         switchPlaybackPlayer(remote, player, localEpisodeAwarePlayer)
                         castRoute?.endSession()
                     }
-                    return super.onSetMediaItems(session, controllerInfo, mediaItems, startIndex, startPositionMs)
+                    super.onSetMediaItems(session, controllerInfo, mediaItems, startIndex, startPositionMs)
+                    }
                 }
+
+                override fun onAddMediaItems(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    mediaItems: List<MediaItem>,
+                ): com.google.common.util.concurrent.ListenableFuture<List<MediaItem>> =
+                    sleepTimerScope.startupMediaRequest(
+                        ready = { com.anilili.data.AppGraph.awaitApplicationReady(applicationContext) },
+                    ) { super.onAddMediaItems(session, controllerInfo, mediaItems) }
 
                 // A paused-but-loaded session normally resumes on any KEYCODE_MEDIA_PLAY —
                 // including ones a Bluetooth headset or car fires on reconnect, which made
@@ -1029,6 +1042,16 @@ class PlaybackService : MediaSessionService() {
             activeSourceProxyKey == key
         }?.let { player -> player.currentMediaItem?.mediaId?.let { Triple(it,
             player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L)) } }
+
+        /** Main-thread final sample; never borrow the clock of a newly selected stream. */
+        internal fun positionForStream(url: String): Pair<Long, Long>? = activePlayer?.takeIf {
+            it.currentMediaItem?.mediaId == url
+        }?.let { it.currentPosition.coerceAtLeast(0L) to it.duration.coerceAtLeast(0L) }
+
+        internal fun pauseForProfileSwitch() {
+            suppressMediaButtonResume = true
+            activePlayer?.pause() // A profile restart must also settle a cast route.
+        }
 
         internal fun stopSourcePlayback(key: String) {
             if (activeSourceProxyKey == key) {

@@ -35,6 +35,8 @@ import com.anilili.data.model.WatchedFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.cancel
@@ -42,7 +44,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -733,7 +737,13 @@ internal fun holdToSpeedSeed(stored: Boolean?, legacyPlayerGestures: Boolean?): 
 /** Transactional DataStore preferences shared by playback and the Library settings UI. */
 object SettingsStore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val acceptedWrites = ProfileSettingsWrites(scope) { error ->
+        DiagnosticsLog.throwable("Settings change remains unsaved", error)
+    }
+    private lateinit var profileStore: ProfileSettingsDataStore
     private lateinit var store: DataStore<Preferences>
+
+    private fun launchWrite(write: suspend () -> Unit) { acceptedWrites.enqueue(write) }
 
     /** Held only to re-ask the television question once the persisted half of it has been read. */
     @Volatile private var appContext: Context? = null
@@ -800,6 +810,16 @@ object SettingsStore {
 
     private val _autoSyncAniList = MutableStateFlow(true)
     val autoSyncAniList = _autoSyncAniList.asStateFlow()
+
+    private val _aniListCompletion = MutableStateFlow(false)
+    val aniListCompletion = _aniListCompletion.asStateFlow()
+    private val _malCompletion = MutableStateFlow(false)
+    val malCompletion = _malCompletion.asStateFlow()
+
+    internal fun completionEnabled(service: com.anilili.data.auth.AccountService): Boolean = autoSyncAniList.value && when (service) {
+        com.anilili.data.auth.AccountService.ANILIST -> aniListCompletion.value
+        com.anilili.data.auth.AccountService.MAL -> malCompletion.value
+    }
 
     private val _preferDub = MutableStateFlow(false)
     val preferDub = _preferDub.asStateFlow()
@@ -1306,7 +1326,7 @@ object SettingsStore {
     fun setHiddenMalTags(value: Set<String>) {
         val normalized = value.map(String::trim).filterTo(sortedSetOf()) { it.isNotEmpty() }
         _hiddenMalTags.value = normalized
-        scope.launch { store.edit { it[HIDDEN_MAL_TAGS] = normalized.joinToString(",") } }
+        launchWrite { store.edit { it[HIDDEN_MAL_TAGS] = normalized.joinToString(",") } }
     }
 
     /** Empty keeps every discovered language visible; otherwise only this shortlist gets chips. */
@@ -1331,6 +1351,8 @@ object SettingsStore {
     val libraryViewNames = _libraryViewNames.asStateFlow()
     private val _contentSelection = MutableStateFlow(ContentSelection())
     internal val contentSelection = _contentSelection.asStateFlow()
+    private val _contentAvailability = MutableStateFlow(ContentAvailability())
+    internal val contentAvailability = _contentAvailability.asStateFlow()
     private val _hiddenLibraryCustomListKeys = MutableStateFlow("")
     val hiddenLibraryCustomListKeys = _hiddenLibraryCustomListKeys.asStateFlow()
 
@@ -1345,35 +1367,93 @@ object SettingsStore {
     private val _preferredProvider = MutableStateFlow(DEFAULT_PREFERRED_PROVIDER)
     val preferredProvider = _preferredProvider.asStateFlow()
     private val loaded = MutableStateFlow(false)
+    private var initializationJob: Job? = null
+    private var actorJob: Job? = null
+    private var startupHooks: SettingsStartupHooks? = null
+    private var captureGate: CaptureBeforeWritesDataStore? = null
+    @Volatile private var pendingLeanbackLaunch = false
+    private val restoreMutex = Mutex()
+    private val appliedWriteBarrier = MutableStateFlow<String?>(null)
+    private val initializationFailure = MutableStateFlow<Throwable?>(null)
 
-    fun init(context: Context) {
+    fun init(context: Context) = init(context, null)
+
+    @Synchronized internal fun init(context: Context, hooks: SettingsStartupHooks?) {
+        check(actorJob?.isActive != true) { "Settings actor is already initialized; retry the existing actor" }
+        acceptedWrites.beginActor()
         val app = context.applicationContext
         appContext = app
         conservativeMemory = hasConservativeMemoryBudget(app)
-        store = PreferenceDataStoreFactory.create(
-            scope = scope,
+        val owner = SupervisorJob(scope.coroutineContext[Job])
+        val actor = try { PreferenceDataStoreFactory.create(
+            scope = CoroutineScope(scope.coroutineContext + owner),
             produceFile = { app.preferencesDataStoreFile("anilili_settings") },
-        )
-        scope.launch {
+        ) } catch (error: Throwable) { owner.cancel(); throw error }
+        actorJob = owner
+        startupHooks = hooks
+        captureGate = if (hooks == null) null else CaptureBeforeWritesDataStore(actor)
+        profileStore = ProfileSettingsDataStore(captureGate ?: actor)
+        store = profileStore
+        if (hooks != null) loaded.value = false
+        startInitialization()
+    }
+
+    /** Retry the failed pipeline, not a second DataStore factory for the same file. */
+    internal fun retryInitialization() {
+        check(startupHooks != null) { "Native settings startup is not configured" }
+        loaded.value = false
+        startInitialization()
+    }
+
+    private fun startInitialization() {
+        initializationJob?.cancel()
+        initializationFailure.value = null
+        val context = checkNotNull(appContext) { "Settings context is not initialized" }
+        val hooks = startupHooks
+        val gate = captureGate
+        initializationJob = scope.launch {
+          try {
+            hooks?.beforeMigrations?.invoke { store.data.first() }
+            gate?.allowWrites()
+            suspend fun step(name: String, action: suspend () -> Unit) {
+                try { action() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Throwable) {
+                    if (hooks != null) throw error
+                    CrashReporter.logNonFatal(name, error)
+                }
+            }
             // Before the first read is applied, so a switched-to profile never shows the previous
             // profile's copy of these for a frame.
             com.anilili.data.profiles.Profiles.outgoingSettingsFile?.let { outgoing ->
-                runCatching { carryDeviceSettings(outgoing) }
-                    .onFailure { CrashReporter.logNonFatal("Device settings carry-over failed", it) }
+                step("Device settings carry-over failed") { carryDeviceSettings(outgoing) }
             }
-            runCatching { migrateLegacyPreferences(app) }
-                .onFailure { CrashReporter.logNonFatal("Settings migration failed", it) }
-            runCatching { store.edit(::migrateLayoutPreferences) }
-                .onFailure { CrashReporter.logNonFatal("Layout migration failed", it) }
-            runCatching { seedHoldToSpeedFromLegacyGestures() }
-                .onFailure { CrashReporter.logNonFatal("Hold-to-speed seed failed", it) }
+            if (pendingLeanbackLaunch) step("TV launcher observation could not be saved") {
+                store.edit { it[LEANBACK_LAUNCHER_SEEN] = true }
+            }
+            step("Settings migration failed") { migrateLegacyPreferences(context) }
+            step("Layout migration failed") { store.edit(::migrateLayoutPreferences) }
+            step("Content availability migration failed") { store.edit(::normalizeContentSelection) }
+            step("Tracker completion preferences migration failed") { store.edit { migrateTrackerCompletionPreferences(it) } }
+            step("Hold-to-speed seed failed") { seedHoldToSpeedFromLegacyGestures() }
+            var announcedReady = false
             store.data
                 .catch { error ->
-                    // A settings read must never take the process down; fall back to defaults.
+                    if (hooks != null) throw error
                     if (error !is IOException) CrashReporter.logNonFatal("Settings read failed", error)
                     emit(emptyPreferences())
                 }
-                .collect(::applyPreferences)
+                .collect { preferences ->
+                    applyPreferences(preferences, announceLoaded = hooks == null)
+                    if (!announcedReady) { announcedReady = true; hooks?.ready?.invoke() }
+                    if (hooks != null) loaded.value = true
+                }
+          } catch (cancelled: CancellationException) { throw cancelled }
+          catch (error: Throwable) {
+              initializationFailure.value = error
+              if (hooks != null) hooks.failed(error)
+              else CrashReporter.logNonFatal("Settings initialization failed", error)
+          }
         }
     }
 
@@ -1386,10 +1466,29 @@ object SettingsStore {
 
     fun setBrowseHideWatched(value: WatchedFilter) {
         _browseHideWatched.value = value
-        scope.launch { store.edit { it[BROWSE_HIDE_WATCHED] = value.storedValue } }
+        launchWrite { store.edit { it[BROWSE_HIDE_WATCHED] = value.storedValue } }
     }
     fun setPauseDetailsOverlay(value: Boolean) = save(PAUSE_DETAILS_OVERLAY, value, _pauseDetailsOverlay)
     fun setAutoSyncAniList(value: Boolean) = save(AUTO_SYNC, value, _autoSyncAniList)
+
+    internal suspend fun setTrackerCompletion(service: com.anilili.data.auth.AccountService, enabled: Boolean, expectedProfile: String) {
+        awaitLoaded()
+        val barrier = java.util.UUID.randomUUID().toString()
+        store.edit { prefs ->
+            check(expectedProfile == com.anilili.data.profiles.Profiles.storageProfileId) { "Tracker settings profile changed" }
+            prefs[if (service == com.anilili.data.auth.AccountService.ANILIST) ANILIST_COMPLETION else MAL_COMPLETION] = enabled
+            prefs[SETTINGS_WRITE_BARRIER] = barrier
+        }
+        awaitAppliedBarrier(barrier)
+        if (enabled) com.anilili.data.library.LibraryStore.resumePendingProgress()
+    }
+
+    /** Preserve the old primary's consent once; a newly linked second provider starts disabled. */
+    internal fun migrateTrackerCompletionPreferences(prefs: MutablePreferences,
+        legacyPrimary: com.anilili.data.auth.AccountService? = com.anilili.data.auth.AccountService.active) {
+        if (prefs[ANILIST_COMPLETION] == null) prefs[ANILIST_COMPLETION] = legacyPrimary == com.anilili.data.auth.AccountService.ANILIST
+        if (prefs[MAL_COMPLETION] == null) prefs[MAL_COMPLETION] = legacyPrimary == com.anilili.data.auth.AccountService.MAL
+    }
     fun setPreferDub(value: Boolean) = save(PREFER_DUB, value, _preferDub)
     fun setReleaseNotifications(value: Boolean) = save(RELEASE_NOTIFICATIONS, value, _releaseNotifications)
     fun setExtensionAutoUpdates(value: Boolean) = save(EXTENSION_AUTO_UPDATES, value, _extensionAutoUpdates)
@@ -1402,23 +1501,23 @@ object SettingsStore {
     fun setSkipButtonSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(SKIP_BUTTON_MIN_SECONDS, SKIP_BUTTON_MAX_SECONDS)
         _skipButtonSeconds.value = clamped
-        scope.launch { store.edit { it[SKIP_BUTTON_SECONDS] = clamped } }
+        launchWrite { store.edit { it[SKIP_BUTTON_SECONDS] = clamped } }
     }
     fun setWatchedThresholdPercent(percent: Int) {
         val clamped = percent.coerceIn(WATCHED_THRESHOLD_MIN_PERCENT, WATCHED_THRESHOLD_MAX_PERCENT)
         _watchedThresholdPercent.value = clamped
-        scope.launch { store.edit { it[WATCHED_THRESHOLD_PERCENT] = clamped } }
+        launchWrite { store.edit { it[WATCHED_THRESHOLD_PERCENT] = clamped } }
     }
     fun setDefaultPlaybackSpeed(speed: Float) {
         val clamped = coercePlaybackSpeed(speed)
         _defaultPlaybackSpeed.value = clamped
-        scope.launch { store.edit { it[DEFAULT_PLAYBACK_SPEED_KEY] = clamped } }
+        launchWrite { store.edit { it[DEFAULT_PLAYBACK_SPEED_KEY] = clamped } }
     }
     fun setHoldToSpeedEnabled(value: Boolean) = save(HOLD_TO_SPEED_ENABLED, value, _holdToSpeedEnabled)
     fun setHoldPlaybackSpeed(speed: Float) {
         val clamped = coercePlaybackSpeed(speed)
         _holdPlaybackSpeed.value = clamped
-        scope.launch { store.edit { it[HOLD_PLAYBACK_SPEED] = clamped } }
+        launchWrite { store.edit { it[HOLD_PLAYBACK_SPEED] = clamped } }
     }
     fun setHideAdultContent(value: Boolean) = save(HIDE_ADULT_CONTENT, value, _hideAdultContent)
     fun setBlurEpisodeImages(value: Boolean) = save(BLUR_EPISODE_IMAGES, value, _blurEpisodeImages)
@@ -1427,12 +1526,12 @@ object SettingsStore {
     fun setShowSeriesLogos(value: Boolean) = save(SHOW_SERIES_LOGOS, value, _showSeriesLogos)
     fun setSecondaryAudioLanguage(value: PreferredAudioLanguage) {
         _secondaryAudioLanguage.value = value
-        scope.launch { store.edit { it[SECONDARY_AUDIO_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[SECONDARY_AUDIO_LANGUAGE] = value.storedValue } }
     }
 
     fun setSecondarySubtitleLanguage(value: PreferredSubtitleLanguage) {
         _secondarySubtitleLanguage.value = value
-        scope.launch { store.edit { it[SECONDARY_SUBTITLE_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[SECONDARY_SUBTITLE_LANGUAGE] = value.storedValue } }
     }
 
     fun setShowLoadingOverlay(value: Boolean) = save(SHOW_LOADING_OVERLAY, value, _showLoadingOverlay)
@@ -1455,7 +1554,7 @@ object SettingsStore {
         }
         _subtitlesByDefault.value = subtitlesByDefault
         _subtitlesWithDub.value = subtitlesWithDub
-        scope.launch {
+        launchWrite {
             store.edit { prefs ->
                 prefs[SUBTITLES_BY_DEFAULT] = subtitlesByDefault
                 prefs[SUBTITLES_WITH_DUB] = subtitlesWithDub
@@ -1469,7 +1568,7 @@ object SettingsStore {
     fun setDiagnosticDetail(value: DiagnosticDetail) {
         _diagnosticDetail.value = value
         DiagnosticsLog.setCaptureMode(value.storedValue)
-        scope.launch { store.edit { it[DIAGNOSTIC_DETAIL] = value.storedValue } }
+        launchWrite { store.edit { it[DIAGNOSTIC_DETAIL] = value.storedValue } }
     }
     fun setStaticAppChrome(value: Boolean) = save(STATIC_APP_CHROME, value, _staticAppChrome)
     fun setGlass(section: GlassSection, value: Boolean) =
@@ -1478,7 +1577,7 @@ object SettingsStore {
     /** Every [GlassSection] at once, in one write, for the section's master switch. */
     fun setAllGlass(value: Boolean) {
         _glass.values.forEach { it.value = value }
-        scope.launch { store.edit { prefs -> GLASS_KEYS.values.forEach { prefs[it] = value } } }
+        launchWrite { store.edit { prefs -> GLASS_KEYS.values.forEach { prefs[it] = value } } }
     }
     fun setSearchAsYouType(value: Boolean) = save(SEARCH_AS_YOU_TYPE, value, _searchAsYouType)
     fun setVideoLaunchIntro(value: Boolean) = save(VIDEO_LAUNCH_INTRO, value, _videoLaunchIntro)
@@ -1487,7 +1586,7 @@ object SettingsStore {
 
     fun setDiscordStatus(value: DiscordStatus) {
         _discordStatus.value = value
-        scope.launch { store.edit { it[DISCORD_STATUS] = value.storedValue } }
+        launchWrite { store.edit { it[DISCORD_STATUS] = value.storedValue } }
     }
 
     fun setCaptionBackgroundOpacity(percent: Int) =
@@ -1555,7 +1654,7 @@ object SettingsStore {
             else put(animeId, delayMs.coerceIn(-MAX_CAPTION_DELAY_MS, MAX_CAPTION_DELAY_MS))
         }.toMap()
         _persistentCaptionDelays.value = next
-        scope.launch { store.edit { it[PERSISTENT_CAPTION_DELAYS] = encodePersistentCaptionDelays(next) } }
+        launchWrite { store.edit { it[PERSISTENT_CAPTION_DELAYS] = encodePersistentCaptionDelays(next) } }
     }
 
     fun setScheduleCalendarView(value: Boolean) =
@@ -1563,75 +1662,75 @@ object SettingsStore {
 
     fun setHomeTab(value: String) {
         _homeTab.value = value
-        scope.launch { store.edit { it[HOME_TAB] = value } }
+        launchWrite { store.edit { it[HOME_TAB] = value } }
     }
 
     fun setDefaultQuality(value: DefaultQuality) {
         _defaultQuality.value = value
-        scope.launch { store.edit { it[DEFAULT_QUALITY] = value.storedValue } }
+        launchWrite { store.edit { it[DEFAULT_QUALITY] = value.storedValue } }
     }
 
     fun setPreferredAudioLanguage(value: PreferredAudioLanguage) {
         _preferredAudioLanguage.value = value
-        scope.launch { store.edit { it[PREFERRED_AUDIO_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[PREFERRED_AUDIO_LANGUAGE] = value.storedValue } }
     }
 
     fun setPreferredSubtitleLanguage(value: PreferredSubtitleLanguage) {
         _preferredSubtitleLanguage.value = value
-        scope.launch { store.edit { it[PREFERRED_SUBTITLE_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[PREFERRED_SUBTITLE_LANGUAGE] = value.storedValue } }
     }
 
     /** Blank restores "follow the device"; anything else is normalised the way the API wants it. */
     fun setSubtitleSearchLanguages(value: String) {
         val normalized = normalizeSubtitleLanguages(value)
         _subtitleSearchLanguages.value = normalized
-        scope.launch { store.edit { it[SUBTITLE_SEARCH_LANGUAGES] = normalized } }
+        launchWrite { store.edit { it[SUBTITLE_SEARCH_LANGUAGES] = normalized } }
     }
 
     fun setPlayerContentScale(value: PlayerContentScale) {
         _playerContentScale.value = value
-        scope.launch { store.edit { it[PLAYER_CONTENT_SCALE] = value.storedValue } }
+        launchWrite { store.edit { it[PLAYER_CONTENT_SCALE] = value.storedValue } }
     }
 
     fun setPlaybackBufferSize(value: PlaybackBufferSize) {
         _playbackBufferSize.value = value
-        scope.launch { store.edit { it[PLAYBACK_BUFFER_SIZE] = value.storedValue } }
+        launchWrite { store.edit { it[PLAYBACK_BUFFER_SIZE] = value.storedValue } }
     }
 
     fun setVideoCacheSize(value: VideoCacheSize) {
         _videoCacheSize.value = value
-        scope.launch { store.edit { it[VIDEO_CACHE_SIZE] = value.storedValue } }
+        launchWrite { store.edit { it[VIDEO_CACHE_SIZE] = value.storedValue } }
     }
 
     fun setUiScale(value: UiScale) {
         _uiScale.value = value
-        scope.launch { store.edit { it[UI_SCALE] = value.storedValue } }
+        launchWrite { store.edit { it[UI_SCALE] = value.storedValue } }
     }
 
     fun setTvOverscanPercent(value: Int) {
         val clamped = value.coerceIn(0, MAX_TV_OVERSCAN_PERCENT)
         _tvOverscanPercent.value = clamped
-        scope.launch { store.edit { it[TV_OVERSCAN_PERCENT] = clamped } }
+        launchWrite { store.edit { it[TV_OVERSCAN_PERCENT] = clamped } }
     }
 
     fun setThemeBackground(value: ThemeBackground) {
         _themeBackground.value = value
-        scope.launch { store.edit { it[THEME_BACKGROUND] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_BACKGROUND] = value.storedValue } }
     }
 
     fun setThemeAccent(value: ThemeAccent) {
         _themeAccent.value = value
-        scope.launch { store.edit { it[THEME_ACCENT] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_ACCENT] = value.storedValue } }
     }
 
     fun setThemeStyle(value: ThemeStyle) {
         _themeStyle.value = value
-        scope.launch { store.edit { it[THEME_STYLE] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_STYLE] = value.storedValue } }
     }
 
     fun setThemeContrast(value: ThemeContrast) {
         _themeContrast.value = value
-        scope.launch { store.edit { it[THEME_CONTRAST] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_CONTRAST] = value.storedValue } }
     }
 
     fun setPlayerAccent(value: Boolean) = save(PLAYER_ACCENT, value, _playerAccent)
@@ -1641,7 +1740,7 @@ object SettingsStore {
     /** Chooses which kind of background is drawn; the stored anime and image are left as they are. */
     fun setAppBackdropSource(value: AppBackdropSource) {
         _appBackdropSource.value = value
-        scope.launch { store.edit { it[APP_BACKDROP_SOURCE] = value.storedValue } }
+        launchWrite { store.edit { it[APP_BACKDROP_SOURCE] = value.storedValue } }
     }
 
     /** Stores [url] (one of [title]'s backdrops) and makes the anime backdrop the background. */
@@ -1649,7 +1748,7 @@ object SettingsStore {
         _appBackdropAnimeUrl.value = url
         _appBackdropAnimeTitle.value = title
         _appBackdropSource.value = AppBackdropSource.ANIME
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[APP_BACKDROP_ANIME_URL] = url
                 if (title == null) it.remove(APP_BACKDROP_ANIME_TITLE) else it[APP_BACKDROP_ANIME_TITLE] = title
@@ -1662,7 +1761,7 @@ object SettingsStore {
     fun setAppBackdropImage(url: String) {
         _appBackdropImage.value = url
         _appBackdropSource.value = AppBackdropSource.IMAGE
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[APP_BACKDROP_IMAGE] = url
                 it[APP_BACKDROP_SOURCE] = AppBackdropSource.IMAGE.storedValue
@@ -1672,7 +1771,7 @@ object SettingsStore {
 
     fun setAppBackdropDim(value: AppBackdropDim) {
         _appBackdropDim.value = value
-        scope.launch { store.edit { it[APP_BACKDROP_DIM] = value.storedValue } }
+        launchWrite { store.edit { it[APP_BACKDROP_DIM] = value.storedValue } }
     }
 
     fun setAppBackdropBlur(value: Boolean) = save(APP_BACKDROP_BLUR, value, _appBackdropBlur)
@@ -1718,7 +1817,7 @@ object SettingsStore {
         val opaque = argb or 0xFF000000.toInt()
         _themeCustomSeed.value = opaque
         _themeAccent.value = ThemeAccent.CUSTOM
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[THEME_CUSTOM_SEED] = opaque
                 it[THEME_ACCENT] = ThemeAccent.CUSTOM.storedValue
@@ -1735,7 +1834,7 @@ object SettingsStore {
         _themeAccent.value = preset.accent
         _themeStyle.value = preset.style
         _themeContrast.value = preset.contrast
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[THEME_BACKGROUND] = preset.background.storedValue
                 it[THEME_ACCENT] = preset.accent.storedValue
@@ -1752,7 +1851,7 @@ object SettingsStore {
         _themeStyle.value = ThemeStyle.VIVID
         _themeContrast.value = ThemeContrast.STANDARD
         _playerAccent.value = false
-        scope.launch {
+        launchWrite {
             store.edit {
                 it.remove(THEME_BACKGROUND)
                 it.remove(THEME_ACCENT)
@@ -1765,12 +1864,12 @@ object SettingsStore {
 
     fun setFormFactorPreference(value: FormFactorPreference) {
         _formFactorPreference.value = value
-        scope.launch { store.edit { it[FORM_FACTOR_PREFERENCE] = value.storedValue } }
+        launchWrite { store.edit { it[FORM_FACTOR_PREFERENCE] = value.storedValue } }
     }
 
     fun setAppLayoutMode(value: AppLayoutMode) {
         _appLayoutMode.value = value
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[APP_LAYOUT_MODE] = value.storedValue
                 it[APP_LAYOUT_MIGRATION_VERSION] = 1
@@ -1790,6 +1889,8 @@ object SettingsStore {
         inherited -= CONTENT_MODE
         inherited -= CONTENT_STREAMING_KIND
         inherited -= CONTENT_COMIC_FORMAT
+        inherited -= CONTENT_MOVIES_TV_ENABLED
+        inherited -= CONTENT_COMICS_ENABLED
         migrateLayoutPreferences(inherited)
         to.parentFile?.mkdirs()
         val staged = File(to.parentFile, "${to.name}.new-profile")
@@ -1807,6 +1908,30 @@ object SettingsStore {
         }
     }
 
+    /** Writes only an inactive recovery profile's file. No second DataStore is created. */
+    internal suspend fun writeInactiveBackupSettings(to: File, values: JsonObject) = withContext(Dispatchers.IO) {
+        validateBackupSettings(values)
+        val expected = emptyPreferences().toMutablePreferences()
+        applyRestoredSettings(expected, values)
+        expected[MIGRATED] = true
+        if (to.exists()) {
+            val actual = to.source().buffer().use { androidx.datastore.preferences.core.PreferencesSerializer.readFrom(it) }
+            require(actual == expected) { "Recovery settings differ from the prepared backup" }
+            return@withContext
+        }
+        check(to.parentFile?.isDirectory == true) { "Recovery profile directory is unavailable" }
+        val staged = File(to.parentFile, "${to.name}.new")
+        try {
+            FileOutputStream(staged).use { stream -> stream.sink().buffer().use { sink ->
+                androidx.datastore.preferences.core.PreferencesSerializer.writeTo(expected, sink)
+                sink.flush(); stream.fd.sync()
+            } }
+            val readback = staged.source().buffer().use { androidx.datastore.preferences.core.PreferencesSerializer.readFrom(it) }
+            check(readback == expected) { "Recovery settings readback differs" }
+            if (!staged.renameTo(to)) throw IOException("Recovery settings could not be saved")
+        } finally { staged.delete() }
+    }
+
     internal fun migrateLayoutPreferences(prefs: MutablePreferences) {
         if ((prefs[APP_LAYOUT_MIGRATION_VERSION] ?: 0) >= 1) return
         prefs[APP_LAYOUT_MODE] = AppLayoutMode.LEGACY.storedValue
@@ -1817,6 +1942,7 @@ object SettingsStore {
         awaitLoaded()
         store.edit { prefs ->
             check(expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Content profile changed" }
+            check(contentAvailability(prefs).allows(value.mode)) { "Enable this content mode in Settings first" }
             prefs[CONTENT_MODE] = value.mode.storedValue
             if (value.streamingKind == null) prefs -= CONTENT_STREAMING_KIND
             else prefs[CONTENT_STREAMING_KIND] = value.streamingKind.name
@@ -1825,21 +1951,45 @@ object SettingsStore {
         }
     }
 
+    private fun contentAvailability(prefs: Preferences) = ContentAvailability(
+        moviesAndTv = prefs[CONTENT_MOVIES_TV_ENABLED] ?: false,
+        comics = prefs[CONTENT_COMICS_ENABLED] ?: false,
+    )
+
+    private fun normalizeContentSelection(prefs: MutablePreferences) {
+        val selected = ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT])
+        if (!contentAvailability(prefs).allows(selected.mode)) {
+            prefs[CONTENT_MODE] = ContentMode.ANIME.storedValue
+            prefs -= CONTENT_STREAMING_KIND
+            prefs -= CONTENT_COMIC_FORMAT
+        }
+    }
+
+    internal suspend fun setContentModeEnabled(mode: ContentMode, enabled: Boolean, expectedProfileId: String) {
+        require(mode != ContentMode.ANIME) { "Anime is always enabled" }
+        awaitLoaded()
+        store.edit { prefs ->
+            check(expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Content profile changed" }
+            prefs[if (mode == ContentMode.MOVIE_TV) CONTENT_MOVIES_TV_ENABLED else CONTENT_COMICS_ENABLED] = enabled
+            normalizeContentSelection(prefs)
+        }
+    }
+
     fun setLibraryViewNames(value: String) {
         _libraryViewNames.value = value
-        scope.launch { store.edit { it[LIBRARY_VIEW_NAMES] = value } }
+        launchWrite { store.edit { it[LIBRARY_VIEW_NAMES] = value } }
     }
 
     fun setHiddenLibraryCustomListKeys(value: String) {
         _hiddenLibraryCustomListKeys.value = value
-        scope.launch { store.edit { it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = value } }
+        launchWrite { store.edit { it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = value } }
     }
 
     fun renameHiddenLibraryList(fromKey: String, toKey: String? = null) {
         _hiddenLibraryCustomListKeys.value = updatedHiddenLibraryListKeys(
             _hiddenLibraryCustomListKeys.value, fromKey, toKey,
         )
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = updatedHiddenLibraryListKeys(
                     it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty(), fromKey, toKey,
@@ -1857,7 +2007,7 @@ object SettingsStore {
     fun setDohProvider(value: DohProvider) {
         _dohProvider.value = value
         AppDns.select(value)
-        scope.launch { store.edit { it[DOH_PROVIDER] = value.storedValue } }
+        launchWrite { store.edit { it[DOH_PROVIDER] = value.storedValue } }
     }
 
     /**
@@ -1867,55 +2017,56 @@ object SettingsStore {
      */
     fun recordLeanbackLaunch() {
         if (_leanbackLauncherSeen.value) return
+        pendingLeanbackLaunch = true
         _leanbackLauncherSeen.value = true
-        scope.launch { store.edit { it[LEANBACK_LAUNCHER_SEEN] = true } }
+        if (::store.isInitialized && initializationJob?.isActive == true) launchWrite { store.edit { it[LEANBACK_LAUNCHER_SEEN] = true } }
     }
 
     fun setDownloadHardSubsOnly(value: Boolean) = save(DOWNLOAD_HARD_SUBS_ONLY, value, _downloadHardSubsOnly)
 
     fun setDownloadQuality(value: DownloadQuality) {
         _downloadQuality.value = value
-        scope.launch { store.edit { it[DOWNLOAD_QUALITY] = value.storedValue } }
+        launchWrite { store.edit { it[DOWNLOAD_QUALITY] = value.storedValue } }
     }
 
     fun setExternalPlayerPackage(value: String) {
         _externalPlayerPackage.value = value
-        scope.launch { store.edit { it[EXTERNAL_PLAYER_PACKAGE] = value } }
+        launchWrite { store.edit { it[EXTERNAL_PLAYER_PACKAGE] = value } }
     }
 
     fun setDownloadDestination(value: DownloadDestination) {
         _downloadDestination.value = value
-        scope.launch { store.edit { it[DOWNLOAD_DESTINATION] = value.storedValue } }
+        launchWrite { store.edit { it[DOWNLOAD_DESTINATION] = value.storedValue } }
     }
 
     fun setEpisodeLayout(value: EpisodeLayout) {
         _episodeLayout.value = value
-        scope.launch { store.edit { it[EPISODE_LAYOUT] = value.storedValue } }
+        launchWrite { store.edit { it[EPISODE_LAYOUT] = value.storedValue } }
     }
 
     fun setEpisodeOrder(value: EpisodeOrder) {
         _episodeOrder.value = value
-        scope.launch { store.edit { it[EPISODE_ORDER] = value.storedValue } }
+        launchWrite { store.edit { it[EPISODE_ORDER] = value.storedValue } }
     }
 
     fun setRelatedLayout(value: RelatedLayout) {
         _relatedLayout.value = value
-        scope.launch { store.edit { it[RELATED_LAYOUT] = value.storedValue } }
+        launchWrite { store.edit { it[RELATED_LAYOUT] = value.storedValue } }
     }
 
     fun setEpisodeDrawerLayout(value: EpisodeLayout) {
         _episodeDrawerLayout.value = value
-        scope.launch { store.edit { it[EPISODE_DRAWER_LAYOUT] = value.storedValue } }
+        launchWrite { store.edit { it[EPISODE_DRAWER_LAYOUT] = value.storedValue } }
     }
 
     fun setMenuLanguage(value: MenuLanguage) {
         _menuLanguage.value = value
-        scope.launch { store.edit { it[MENU_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[MENU_LANGUAGE] = value.storedValue } }
     }
 
     fun setClockFormat(value: ClockFormat) {
         _clockFormat.value = value
-        scope.launch { store.edit { it[CLOCK_FORMAT] = value.storedValue } }
+        launchWrite { store.edit { it[CLOCK_FORMAT] = value.storedValue } }
     }
     /** Normalises, de-duplicates and caps a priority list, then mirrors the head into [preferredProvider]. */
     private fun applyServerPriority(value: List<String>) {
@@ -1936,12 +2087,12 @@ object SettingsStore {
 
     fun setPlayerGestures(value: Boolean) {
         _playerGestures.value = value
-        scope.launch { store.edit { it[PLAYER_GESTURES] = value } }
+        launchWrite { store.edit { it[PLAYER_GESTURES] = value } }
     }
 
     fun setPlayerSeekGesture(value: Boolean) {
         _playerSeekGesture.value = value
-        scope.launch { store.edit { it[PLAYER_SEEK_GESTURE] = value } }
+        launchWrite { store.edit { it[PLAYER_SEEK_GESTURE] = value } }
     }
 
     /**
@@ -1951,34 +2102,34 @@ object SettingsStore {
     fun setPlayerBrightness(value: Float) {
         val clamped = coercePlayerBrightness(value)
         _playerBrightness.value = clamped
-        scope.launch { store.edit { it[PLAYER_BRIGHTNESS] = clamped } }
+        launchWrite { store.edit { it[PLAYER_BRIGHTNESS] = clamped } }
     }
 
     fun setPlayerStatusBar(value: Boolean) {
         _playerStatusBar.value = value
-        scope.launch { store.edit { it[PLAYER_STATUS_BAR] = value } }
+        launchWrite { store.edit { it[PLAYER_STATUS_BAR] = value } }
     }
 
     fun setPlayerClock(value: Boolean) {
         _playerClock.value = value
-        scope.launch { store.edit { it[PLAYER_CLOCK] = value } }
+        launchWrite { store.edit { it[PLAYER_CLOCK] = value } }
     }
 
     fun setTvDoubleBackToExit(value: Boolean) {
         _tvDoubleBackToExit.value = value
-        scope.launch { store.edit { it[TV_DOUBLE_BACK_TO_EXIT] = value } }
+        launchWrite { store.edit { it[TV_DOUBLE_BACK_TO_EXIT] = value } }
     }
 
     fun setLastWorkingPipeOrigin(value: String) {
         if (_lastWorkingPipeOrigin.value == value) return
         _lastWorkingPipeOrigin.value = value
-        scope.launch { store.edit { it[LAST_PIPE_ORIGIN] = value } }
+        launchWrite { store.edit { it[LAST_PIPE_ORIGIN] = value } }
     }
 
     fun setServerPriority(value: List<String>) {
         applyServerPriority(value)
         val stored = _serverPriority.value.joinToString(",")
-        scope.launch { store.edit { it[SERVER_PRIORITY] = stored } }
+        launchWrite { store.edit { it[SERVER_PRIORITY] = stored } }
     }
 
     /**
@@ -1998,7 +2149,7 @@ object SettingsStore {
         applyServerPriority(_serverPriority.value.filterNot { it in disabled })
         val storedDisabled = disabled.joinToString(",")
         val storedPriority = _serverPriority.value.joinToString(",")
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[DISABLED_PROVIDERS] = storedDisabled
                 it[SERVER_PRIORITY] = storedPriority
@@ -2010,21 +2161,21 @@ object SettingsStore {
         val normalized = SourceFilterLanguage.entries.filterTo(linkedSetOf()) { it in value }
         _preferredSourceLanguages.value = normalized
         val stored = encodeSourceFilterLanguages(normalized)
-        scope.launch { store.edit { it[PREFERRED_SOURCE_LANGUAGES] = stored } }
+        launchWrite { store.edit { it[PREFERRED_SOURCE_LANGUAGES] = stored } }
     }
 
     fun setHiddenPosterElements(value: Set<PosterElement>) {
         val normalized = PosterElement.entries.filterTo(linkedSetOf()) { it in value }
         _hiddenPosterElements.value = normalized
         val stored = encodeHiddenPosterElements(normalized)
-        scope.launch { store.edit { it[HIDDEN_POSTER_ELEMENTS] = stored } }
+        launchWrite { store.edit { it[HIDDEN_POSTER_ELEMENTS] = stored } }
     }
 
     /** Null resets Home to the app's default order, and keeps following it. */
     fun setHomeLayout(value: String?) {
         val normalized = value?.takeIf(String::isNotBlank)
         _homeLayout.value = normalized
-        scope.launch {
+        launchWrite {
             store.edit { if (normalized == null) it.remove(HOME_LAYOUT) else it[HOME_LAYOUT] = normalized }
         }
     }
@@ -2046,6 +2197,30 @@ object SettingsStore {
     /** Guarantees cold-start consumers see the persisted preference instead of the in-memory default. */
     suspend fun awaitLoaded() {
         loaded.first { it }
+    }
+
+    internal suspend fun quiesceForProfileSwitch() = restoreMutex.withLock {
+        awaitLoaded()
+        acceptedWrites.quiesce()
+        try {
+            val barrier = java.util.UUID.randomUUID().toString()
+            profileStore.quiesce { before -> before.toMutablePreferences().apply { this[SETTINGS_WRITE_BARRIER] = barrier } }
+            awaitAppliedBarrier(barrier)
+        } catch (error: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { profileStore.resume(); acceptedWrites.resume() }
+            throw error
+        }
+    }
+
+    internal suspend fun resumeAfterFailedProfileSwitch() {
+        profileStore.resume()
+        acceptedWrites.resume()
+    }
+
+    private suspend fun awaitAppliedBarrier(barrier: String) {
+        val result = combine(appliedWriteBarrier, initializationFailure) { marker, failure -> marker to failure }
+            .first { (marker, failure) -> marker == barrier || failure != null }
+        result.second?.let { throw it }
     }
 
     internal suspend fun isExtensionSourceEnabled(ownerKey: String): Boolean {
@@ -2132,6 +2307,31 @@ object SettingsStore {
         }
     }
 
+    /** Exact supported safe fields only; private/device-specific settings keep their current owner. */
+    internal fun captureLegacySnapshot(preferences: Preferences, library: Map<String, *>, legacySettings: Map<String, *>) =
+        com.anilili.data.storage.captureLegacyMedia(library, buildJsonObject {
+            fun boolean(key: Preferences.Key<Boolean>, legacyName: String? = null): Boolean? = preferences[key]
+                ?: legacyName?.let { name -> legacySettings[name]?.let { require(it is Boolean); it } }
+            boolean(AUTOPLAY, "autoplay")?.let { put("autoPlayNext", JsonPrimitive(it)) }
+            boolean(PREFER_DUB, "prefer_dub")?.let { put("defaultAudioMode", JsonPrimitive(if (it) "DUB" else "SUB")) }
+            boolean(AUTO_SKIP_FILLER)?.let { put("skipFiller", JsonPrimitive(it)) }
+            boolean(SHOW_SKIP_BUTTON)?.let { put("showSkipButton", JsonPrimitive(it)) }
+            boolean(HIDE_ADULT_CONTENT)?.let { put("hideAdultContent", JsonPrimitive(it)) }
+            boolean(SUBTITLES_WITH_DUB)?.let { put("subtitlesOnDub", JsonPrimitive(it)) }
+            boolean(SUBTITLES_BY_DEFAULT)?.let { put("showSubtitlesByDefault", JsonPrimitive(it)) }
+            preferences[SKIP_BUTTON_SECONDS]?.let { put("skipSeconds", JsonPrimitive(it)) }
+            preferences[WATCHED_THRESHOLD_PERCENT]?.let { put("watchedThreshold", JsonPrimitive(it)) }
+            val quality = when (preferences[DEFAULT_QUALITY]) {
+                "auto" -> "auto"
+                "360" -> "360p"
+                "480" -> "480p"
+                "720" -> "720p"
+                "1080" -> "1080p"
+                else -> null // Highest is an Android-only choice; never turn it into Auto.
+            }
+            quality?.let { put("defaultQuality", JsonPrimitive(it)) }
+        }, preferences[LIBRARY_VIEW_NAMES], preferences[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS])
+
     /**
      * Make this device's settings the ones in [values], and report how many landed.
      *
@@ -2145,17 +2345,47 @@ object SettingsStore {
      * under a Boolean key, and every later read of it would throw. Values that are the right type
      * but out of range are left to [applyPreferences], which already clamps them.
      */
-    suspend fun restoreSettings(values: JsonObject): Int {
+    suspend fun restoreSettings(values: JsonObject): Int = restoreMutex.withLock {
         var applied = 0
-        store.edit { prefs -> applied = applyRestoredSettings(prefs, values) }
-        return applied
+        val barrier = java.util.UUID.randomUUID().toString()
+        store.edit { prefs ->
+            applied = applyRestoredSettings(prefs, values)
+            prefs[SETTINGS_WRITE_BARRIER] = barrier
+        }
+        // The same actor/collector applies every restored setting before tracker/login follow-ups.
+        // Later ordinary edits retain the marker, so StateFlow conflation cannot strand this wait.
+        awaitAppliedBarrier(barrier)
+        applied
+    }
+
+    /** Whole-document restore preflight; historical unknown keys remain forward-compatible. */
+    internal fun validateBackupSettings(values: JsonObject) {
+        BACKUP_BOOLEAN_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "Invalid backup switch" }
+        } }
+        BACKUP_INT_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && !it.isString && it.intOrNull != null) { "Invalid backup number" }
+        } }
+        BACKUP_FLOAT_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && !it.isString && it.floatOrNull?.isFinite() == true) { "Invalid backup number" }
+        } }
+        BACKUP_STRING_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && it.isString) { "Invalid backup text preference" }
+        } }
+    }
+
+    /** Unknown historical/future fields may be ignored on read, never staged as recovery credentials. */
+    internal fun approvedBackupSettings(values: JsonObject): JsonObject {
+        validateBackupSettings(values)
+        val allowed = backupKeys.mapTo(mutableSetOf()) { it.name }
+        return JsonObject(values.filterKeys { it in allowed })
     }
 
     internal fun applyRestoredSettings(prefs: MutablePreferences, values: JsonObject): Int {
         var applied = 0
         backupKeys.forEach { prefs -= it }
         BACKUP_BOOLEAN_KEYS.forEach { key ->
-            val value = values.primitive(key.name)?.booleanOrNull ?: return@forEach
+            val value = values.primitive(key.name)?.takeUnless { it.isString }?.booleanOrNull ?: return@forEach
             prefs[key] = value
             applied++
         }
@@ -2176,6 +2406,7 @@ object SettingsStore {
             applied++
         }
         migrateLayoutPreferences(prefs)
+        normalizeContentSelection(prefs)
         return applied
     }
 
@@ -2183,13 +2414,13 @@ object SettingsStore {
 
     private fun save(key: Preferences.Key<Boolean>, value: Boolean, state: MutableStateFlow<Boolean>) {
         state.value = value
-        scope.launch { store.edit { it[key] = value } }
+        launchWrite { store.edit { it[key] = value } }
     }
 
     private fun editCaptionStyle(transform: (CaptionStyle) -> CaptionStyle) {
         val next = transform(_captionStyle.value)
         _captionStyle.value = next
-        scope.launch {
+        launchWrite {
             store.edit { prefs ->
                 prefs[CAPTION_BACKGROUND_OPACITY] = next.backgroundOpacityPercent
                 prefs[CAPTION_BACKGROUND_COLOR] = next.backgroundColor.storedValue
@@ -2226,7 +2457,7 @@ object SettingsStore {
         edgeStyle = CaptionEdgeStyle.fromStored(prefs[CAPTION_EDGE_STYLE]),
     )
 
-    private fun applyPreferences(prefs: Preferences) {
+    private fun applyPreferences(prefs: Preferences, announceLoaded: Boolean = true) {
         _autoplay.value = prefs[AUTOPLAY] ?: true
         _playOnOpen.value = prefs[PLAY_ON_OPEN] ?: true
         _openEpisodesInExternalPlayer.value = prefs[OPEN_EPISODES_IN_EXTERNAL_PLAYER] ?: false
@@ -2234,6 +2465,8 @@ object SettingsStore {
         _pictureInPicture.value = prefs[PICTURE_IN_PICTURE] ?: true
         _pauseDetailsOverlay.value = prefs[PAUSE_DETAILS_OVERLAY] ?: true
         _autoSyncAniList.value = prefs[AUTO_SYNC] ?: true
+        _aniListCompletion.value = prefs[ANILIST_COMPLETION] ?: false
+        _malCompletion.value = prefs[MAL_COMPLETION] ?: false
         _preferDub.value = prefs[PREFER_DUB] ?: false
         _releaseNotifications.value = prefs[RELEASE_NOTIFICATIONS] ?: true
         _extensionAutoUpdates.value = prefs[EXTENSION_AUTO_UPDATES] ?: true
@@ -2308,7 +2541,9 @@ object SettingsStore {
             AppLayoutMode.fromStored(prefs[APP_LAYOUT_MODE])
         } else AppLayoutMode.LEGACY
         _libraryViewNames.value = prefs[LIBRARY_VIEW_NAMES]
-        _contentSelection.value = ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT])
+        val availability = contentAvailability(prefs)
+        _contentSelection.value = availability.effective(ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT]))
+        _contentAvailability.value = availability
         _hiddenLibraryCustomListKeys.value = prefs[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty()
         _leanbackLauncherSeen.value = prefs[LEANBACK_LAUNCHER_SEEN] ?: false
         // Both of the above feed AppGraph.isTv, which was seeded from the device's signals alone on
@@ -2353,7 +2588,8 @@ object SettingsStore {
         _playerClock.value = prefs[PLAYER_CLOCK] ?: true
         _tvDoubleBackToExit.value = prefs[TV_DOUBLE_BACK_TO_EXIT] ?: true
         _lastWorkingPipeOrigin.value = prefs[LAST_PIPE_ORIGIN].orEmpty()
-        loaded.value = true
+        if (announceLoaded) loaded.value = true
+        appliedWriteBarrier.value = prefs[SETTINGS_WRITE_BARRIER]
     }
 
     /** Copies [DEVICE_KEYS] from the profile just switched away from into the live file. */
@@ -2382,15 +2618,16 @@ object SettingsStore {
         if (current[MIGRATED] == true) return
         val legacy = context.getSharedPreferences("anilili_settings", Context.MODE_PRIVATE)
         store.edit { prefs ->
-            prefs[AUTOPLAY] = legacy.getBoolean("autoplay", true)
-            prefs[AUTO_SYNC] = legacy.getBoolean("auto_sync_anilist", true)
-            prefs[PREFER_DUB] = legacy.getBoolean("prefer_dub", false)
-            prefs[RELEASE_NOTIFICATIONS] = true
-            prefs[SYNC_SAVED_TO_ANILIST] = true
-            prefs[AUTO_SKIP_INTRO_OUTRO] = false
+            if (prefs[AUTOPLAY] == null) prefs[AUTOPLAY] = legacy.getBoolean("autoplay", true)
+            if (prefs[AUTO_SYNC] == null) prefs[AUTO_SYNC] = legacy.getBoolean("auto_sync_anilist", true)
+            if (prefs[PREFER_DUB] == null) prefs[PREFER_DUB] = legacy.getBoolean("prefer_dub", false)
+            if (prefs[RELEASE_NOTIFICATIONS] == null) prefs[RELEASE_NOTIFICATIONS] = true
+            if (prefs[SYNC_SAVED_TO_ANILIST] == null) prefs[SYNC_SAVED_TO_ANILIST] = true
+            if (prefs[AUTO_SKIP_INTRO_OUTRO] == null) prefs[AUTO_SKIP_INTRO_OUTRO] = false
             prefs[MIGRATED] = true
         }
-        legacy.edit().clear().apply()
+        // Only these three values were consumed; unrelated legacy input is not ours to erase.
+        legacy.edit().remove("autoplay").remove("auto_sync_anilist").remove("prefer_dub").apply()
     }
 
     /**
@@ -2413,6 +2650,8 @@ object SettingsStore {
     private val PICTURE_IN_PICTURE = booleanPreferencesKey("picture_in_picture")
     private val PAUSE_DETAILS_OVERLAY = booleanPreferencesKey("pause_details_overlay")
     private val AUTO_SYNC = booleanPreferencesKey("auto_sync_anilist")
+    private val ANILIST_COMPLETION = booleanPreferencesKey("anilist_completion_enabled")
+    private val MAL_COMPLETION = booleanPreferencesKey("mal_completion_enabled")
     private val PREFER_DUB = booleanPreferencesKey("prefer_dub")
     private val RELEASE_NOTIFICATIONS = booleanPreferencesKey("release_notifications")
     private val EXTENSION_AUTO_UPDATES = booleanPreferencesKey("extension_auto_updates_v1")
@@ -2494,6 +2733,8 @@ object SettingsStore {
     private val CONTENT_MODE = stringPreferencesKey("content_mode")
     private val CONTENT_STREAMING_KIND = stringPreferencesKey("content_streaming_kind")
     private val CONTENT_COMIC_FORMAT = stringPreferencesKey("content_comic_format")
+    private val CONTENT_MOVIES_TV_ENABLED = booleanPreferencesKey("content_movies_tv_enabled")
+    private val CONTENT_COMICS_ENABLED = booleanPreferencesKey("content_comics_enabled")
     private val HIDDEN_LIBRARY_CUSTOM_LIST_KEYS = stringPreferencesKey("hidden_library_custom_list_keys")
     private val LEANBACK_LAUNCHER_SEEN = booleanPreferencesKey("leanback_launcher_seen")
     private val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
@@ -2523,6 +2764,7 @@ object SettingsStore {
     private val PLAYER_CLOCK = booleanPreferencesKey("player_clock")
     private val TV_DOUBLE_BACK_TO_EXIT = booleanPreferencesKey("tv_double_back_to_exit")
     private val MIGRATED = booleanPreferencesKey("migrated_from_shared_preferences")
+    private val SETTINGS_WRITE_BARRIER = stringPreferencesKey("settings_write_barrier")
 
     /**
      * Settings that describe the television rather than whoever is watching it. Every other setting
@@ -2554,6 +2796,8 @@ object SettingsStore {
     // Boolean from an Int, and guessing from the JSON is how a String ends up under a Boolean key.
 
     private val BACKUP_BOOLEAN_KEYS = listOf(
+        CONTENT_MOVIES_TV_ENABLED,
+        CONTENT_COMICS_ENABLED,
         AUTOPLAY,
         BROWSE_HEADER_COLLAPSED,
         PLAY_ON_OPEN,
@@ -2561,6 +2805,8 @@ object SettingsStore {
         PICTURE_IN_PICTURE,
         PAUSE_DETAILS_OVERLAY,
         AUTO_SYNC,
+        ANILIST_COMPLETION,
+        MAL_COMPLETION,
         PREFER_DUB,
         RELEASE_NOTIFICATIONS,
         EXTENSION_AUTO_UPDATES,
@@ -2735,6 +2981,7 @@ object SettingsStore {
         APP_BACKDROP_IMAGE,
         LAST_PIPE_ORIGIN,
         MIGRATED,
+        SETTINGS_WRITE_BARRIER,
         PREFERRED_PROVIDER,
         FORM_FACTOR_PREFERENCE,
         LEANBACK_LAUNCHER_SEEN,

@@ -911,7 +911,14 @@ class AniListClient(
         }
         val text = post(gql, vars, authenticated = true)
         update.repeat?.let { requested -> checkConfirmedRepeat(text, requested) }
-        update
+        val confirmed = json.parseToJsonElement(text).jsonObject["data"]?.jsonObject
+            ?.get("SaveMediaListEntry") as? JsonObject
+        val confirmedProgress = confirmed?.get("progress")?.jsonPrimitive?.takeUnless { it.isString }?.intOrNull
+        check(confirmedProgress != null && confirmedProgress >= update.progress) { "AniList did not confirm episode progress" }
+        if (update.status != null) check(confirmed?.get("status")?.jsonPrimitive?.contentOrNull == update.status) {
+            "AniList did not confirm the episode status"
+        }
+        update.copy(progress = confirmedProgress)
     }
 
     /**
@@ -1301,6 +1308,15 @@ class AniListClient(
      */
     private suspend fun post(query: String, variables: JsonObject, authenticated: Boolean = false): String {
         val payload = json.encodeToString(GraphQLRequest.serializer(), GraphQLRequest(query, variables))
+        val context = currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]
+        context?.requireCurrent()
+        val origin = if (authenticated || context?.session?.service == AccountService.ANILIST) {
+            val session = if (context != null) context.session else AccountService.captureSession(AccountService.ANILIST)
+            if (session?.service != AccountService.ANILIST) {
+                AnililiError.ACCOUNT_SESSION_EXPIRED.raise(AccountService.ANILIST.label)
+            }
+            requireNotNull(session).also { it.requireCurrent() }
+        } else null
         var attempt = 0
         while (true) {
             val builder = Request.Builder()
@@ -1317,7 +1333,11 @@ class AniListClient(
                 // to be nothing else; sending anilist.co here would be a lie told to no purpose,
                 // because the filter cannot tell the difference.
                 .header("Referer", REFERER)
-            val token = AuthManager.current()
+            val token = when {
+                origin != null -> AuthManager.currentForSession(origin)
+                context != null -> null
+                else -> AuthManager.current()
+            }
             if (authenticated && token == null) {
                 AnililiError.ACCOUNT_SESSION_EXPIRED.raise(
                     AccountService.ANILIST.label,
@@ -1335,6 +1355,8 @@ class AniListClient(
             val response = try {
                 requestGate.withPermit {
                     awaitRateSlot()
+                    context?.requireCurrent()
+                    origin?.requireCurrent()
                     client.newCall(builder.build()).awaitResponse().also { resp ->
                         recordRateHeaders(
                             resp.header("X-RateLimit-Limit"),
@@ -1361,6 +1383,8 @@ class AniListClient(
                 )
             }
             response.use { resp ->
+                context?.requireCurrent()
+                origin?.requireCurrent()
                 if (resp.code == 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
                     val seconds = (resp.header("Retry-After")?.toLongOrNull() ?: DEFAULT_RETRY_AFTER_SECONDS)
                         .coerceAtLeast(1)
