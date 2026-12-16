@@ -32,12 +32,13 @@ internal class CloudStreamPluginOffer(
     val metadataSha256: String,
 ) {
     // Keep the native identity (including its labelled legacy fallback), never a version/path.
-    val packageKey: String = identity("cloudstream-package-v1", repositoryUrl, internalName)
+    val packageKey: String = cloudStreamPackageKey(repositoryUrl, internalName)
     val offerKey: String = identity("cloudstream-offer-v1", repositoryUrl, listUrl, internalName, metadataSha256)
     override fun toString(): String = "CloudStreamPluginOffer"
 }
 
 private fun identity(vararg values: String): String = extensionSha256(extensionCanonical(JsonArray(values.map(::JsonPrimitive))))
+internal fun cloudStreamPackageKey(repository: String, nativeId: String): String = identity("cloudstream-package-v1", repository, nativeId)
 
 /** Parser only: no downloads, package caching, native code or trust changes during inventory. */
 internal object CloudStreamRepositoryFormat {
