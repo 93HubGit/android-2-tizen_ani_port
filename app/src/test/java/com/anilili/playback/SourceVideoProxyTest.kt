@@ -31,8 +31,8 @@ class SourceVideoProxyTest {
     private val player = OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(3, TimeUnit.SECONDS).build()
     @Before fun start() { LocalStreamProxy.shutdown(); server = MockWebServer().apply { start() } }
     @After fun stop() { sessions.forEach { it.close() }; LocalStreamProxy.shutdown(); player.connectionPool.evictAll(); player.dispatcher.executorService.shutdownNow(); server.shutdown() }
-    private fun session(skew: Double? = null, after: Double? = null, verify: suspend () -> Unit = {}): LocalStreamProxy.SourceSession {
-        val source = SourceVideoSource("https://video.example/master?token=private", null, null, SourceVideoContainer.HLS,
+    private fun session(skew: Double? = null, after: Double? = null, container: SourceVideoContainer = SourceVideoContainer.HLS, verify: suspend () -> Unit = {}): LocalStreamProxy.SourceSession {
+        val source = SourceVideoSource("https://video.example/master?token=private", null, null, container,
             Headers.Builder().add("Cookie", "private-cookie").build(), SourceVideoAudio.SUB, "ja", emptyList(), skew, after)
         val fixture = OkHttpClient.Builder().addInterceptor { chain ->
             val original = chain.request()
@@ -41,7 +41,7 @@ class SourceVideoProxyTest {
             chain.proceed(original.newBuilder().url(local).build()).newBuilder().request(original).build()
         }.build()
         val transport = SourceVideoTransport(source, verify, fixture)
-        return LocalStreamProxy.publishSource(source.url, SourceVideoResource.MANIFEST, transport).also(sessions::add)
+        return LocalStreamProxy.publishSource(source.url, if (container == SourceVideoContainer.DASH) SourceVideoResource.DASH_MANIFEST else SourceVideoResource.MANIFEST, transport).also(sessions::add)
     }
     private fun get(url: String): String = player.newCall(Request.Builder().url(url).build()).execute().use {
         assertEquals(200, it.code); it.body!!.string()
@@ -239,5 +239,36 @@ class SourceVideoProxyTest {
             calls.newCall(Request.Builder().url(source.url).build()).execute().use { assertTrue(it.body!!.string().contains("#EXTM3U")) }
             assertEquals(2, server.requestCount)
         } finally { call.cancel(); executor.shutdownNow() }
+    }
+
+    @Test fun actualNativeDashManifestAndTemplatedSegmentStayInsideTheOwningGuardedFactory() {
+        val source = session(container = SourceVideoContainer.DASH)
+        val calls = LocalStreamProxy.sourceCalls(source.key)
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/dash+xml").setBody("""<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet><SegmentTemplate media="segments/${'$'}Number%05d${'$'}.m4s?auth=private-segment"/><Representation id="v"/></AdaptationSet></Period></MPD>"""))
+        val xml = calls.newCall(Request.Builder().url(source.url).build()).execute().use { it.body!!.string() }
+        assertFalse(xml.contains("video.example")); assertFalse(xml.contains("private-segment"))
+        val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(java.io.ByteArrayInputStream(xml.toByteArray()))
+        val base = document.getElementsByTagNameNS("*", "BaseURL").item(0).textContent
+        val pattern = (document.getElementsByTagNameNS("*", "SegmentTemplate").item(0) as org.w3c.dom.Element).getAttribute("media")
+        val segment = base + pattern.replace("${'$'}Number%05d${'$'}", "00007")
+        assertTrue(LocalStreamProxy.ownsSourceUri(source.key, segment))
+        val other = session(); assertFalse(LocalStreamProxy.ownsSourceUri(other.key, segment))
+        server.enqueue(MockResponse().setBody("segment-fixture"))
+        calls.newCall(Request.Builder().url(segment).header("Range", "bytes=0-15").build()).execute().use { assertEquals("segment-fixture", it.body!!.string()) }
+        assertEquals(SourceVideoResource.DASH_MANIFEST, roles["/master"]); assertEquals(SourceVideoResource.MEDIA, roles["/segments/00007.m4s"])
+        val manifestRequest = server.takeRequest(2, TimeUnit.SECONDS)!!; val segmentRequest = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("bytes=0-", manifestRequest.getHeader("Range")); assertEquals("bytes=0-15", segmentRequest.getHeader("Range"))
+        assertEquals("private-cookie", segmentRequest.getHeader("Cookie"))
+        source.close(); assertFalse(LocalStreamProxy.ownsSourceUri(source.key, segment))
+        blocked { calls.newCall(Request.Builder().url(segment).build()).execute().close() }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun rejectedDashXmlDoesNotPublishPartialSessionReferences() {
+        val source = session(container = SourceVideoContainer.DASH); val before = source.references
+        server.enqueue(MockResponse().setBody("""<MPD><BaseURL>https://cdn.example/</BaseURL><Period><ContentProtection/></Period></MPD>"""))
+        blocked { LocalStreamProxy.sourceCalls(source.key).newCall(Request.Builder().url(source.url).build()).execute().close() }
+        assertEquals(before, source.references); assertEquals(1, server.requestCount)
     }
 }

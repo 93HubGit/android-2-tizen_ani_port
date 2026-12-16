@@ -70,11 +70,11 @@ internal suspend fun cloudStreamCall(api: MainAPI, source: NativeSourceDescripti
                 JsonArray(links.map { link ->
                     // Rich native links require the typed native transport; JSON cannot mint its privileges.
                     require(link !is DrmExtractorLink && link !is ExtractorLinkPlayList && link.audioTracks.isEmpty()
-                        && link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.VIDEO)) { "Native stream requires typed transport" }
+                        && link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.DASH, ExtractorLinkType.VIDEO)) { "Native stream requires typed transport" }
                     buildJsonObject {
                         put("url", link.url); put("label", link.name); put("kind", audio)
                         if (link.quality > 0 && link.quality != 400) put("quality", "${link.quality}p")
-                        put("container", if (link.type == ExtractorLinkType.M3U8) "hls" else "mp4")
+                        put("container", when (link.type) { ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "mp4" })
                         put("headers", headers(link.getAllHeaders()))
                         put("subtitles", JsonArray(subtitles.map { buildJsonObject { put("url", it.url); put("lang", it.lang) } }))
                     }

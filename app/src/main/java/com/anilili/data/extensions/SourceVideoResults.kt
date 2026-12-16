@@ -8,7 +8,7 @@ import kotlinx.serialization.json.*
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
-internal enum class SourceVideoContainer { HLS, MP4, TORRENT, UNKNOWN }
+internal enum class SourceVideoContainer { HLS, DASH, MP4, TORRENT, UNKNOWN }
 internal enum class SourceVideoAudio { SUB, DUB, RAW, UNKNOWN }
 
 internal class SourceVideoSubtitle(val url: String, val language: String, val label: String?, val providerName: String?,
@@ -37,7 +37,7 @@ internal suspend fun decodeSourceVideoSources(value: JsonElement): List<SourceVi
         value.extensionArray(500).map { item ->
             val row = item as? JsonObject ?: error("Invalid source video")
             val container = when (row.sourceText("container", 64)) {
-                "hls" -> SourceVideoContainer.HLS; "mp4" -> SourceVideoContainer.MP4; "torrent" -> SourceVideoContainer.TORRENT
+                "hls" -> SourceVideoContainer.HLS; "dash" -> SourceVideoContainer.DASH; "mp4" -> SourceVideoContainer.MP4; "torrent" -> SourceVideoContainer.TORRENT
                 else -> SourceVideoContainer.UNKNOWN
             }
             val url = requireNotNull(row.sourceText("url", 8192))

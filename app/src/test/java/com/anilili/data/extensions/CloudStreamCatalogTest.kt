@@ -115,14 +115,14 @@ class CloudStreamCatalogTest {
         assertTrue(result.all { it.subtitles.single().language == "English" })
     }
 
-    @Test fun typedNativeDashIsNotMislabelledAsOrdinaryMp4AndCancellationPropagates() = runBlocking<Unit> {
+    @Test fun nativeDashRetainsItsContainerAndCancellationPropagates() = runBlocking<Unit> {
         val api = object : MainAPI() {
             override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
                 callback(newExtractorLink("fixture", "DASH", "https://video.example/manifest.mpd", ExtractorLinkType.DASH)); return true
             }
         }
         val args = buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }
-        assertTrue(runCatching { cloudStreamCall(api, source, SourceMethod.STREAMS, args) }.isFailure)
+        assertEquals(SourceVideoContainer.DASH, decodeSourceVideoSources(cloudStreamCall(api, source, SourceMethod.STREAMS, args)).single().container)
         val entered = CompletableDeferred<Unit>()
         val pending = object : MainAPI() {
             override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
@@ -133,5 +133,18 @@ class CloudStreamCatalogTest {
         entered.await(); task.cancelAndJoin(); assertTrue(task.isCancelled)
         assertTrue(runCatching { CloudStreamLocator.encodeUnit("x".repeat(8192)) }.isFailure)
         assertTrue(runCatching { CloudStreamLocator.unit(locator()) }.isFailure)
+    }
+
+    @Test fun sdkDrmCannotBecomeAnUnprivilegedJsonVideoByLosingItsKeys() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                callback(newDrmExtractorLink("fixture", "Protected", "https://video.example/manifest.mpd", ExtractorLinkType.DASH,
+                    androidx.media3.common.C.CLEARKEY_UUID) { kid = "a".repeat(32); key = "b".repeat(32) })
+                return true
+            }
+        }
+        val failure = runCatching { cloudStreamCall(api, source, SourceMethod.STREAMS, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }) }.exceptionOrNull()
+        assertEquals("Native stream requires typed transport", failure?.message)
+        assertFalse(failure.toString().contains("a".repeat(32)))
     }
 }

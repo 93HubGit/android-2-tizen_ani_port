@@ -81,6 +81,10 @@ internal object LocalStreamProxy {
         @Volatile internal var retired = false
         internal var references = 0
         internal var characters = 0L
+        internal val dash = SourceDashReferences(this, { count, weight ->
+            check(!retired && count <= 10000 - references && characters + weight <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
+            references += count; characters += weight
+        })
         internal val subtitles = mutableSetOf<String>()
         internal val responses = Collections.newSetFromMap(ConcurrentHashMap<ResponseBody, Boolean>())
         internal val nativePending = ConcurrentHashMap<okhttp3.Call, okhttp3.Call>()
@@ -105,6 +109,7 @@ internal object LocalStreamProxy {
                 retired = true
                 sourceSessions.remove(key, this)
                 subtitles.clear()
+                dash.clear()
                 nativePending.values.toList().forEach { it.cancel() }
                 responses.toList().forEach { runCatching { it.close() } }
                 if (nativeClient.isInitialized()) {
@@ -183,13 +188,15 @@ internal object LocalStreamProxy {
     @Synchronized
     fun publishSource(url: String, resource: SourceVideoResource, transport: SourceVideoTransport): SourceSession {
         try {
-            require(resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST))
+            require(resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST, SourceVideoResource.DASH_MANIFEST))
             requireSourceUrl(url.toHttpUrl())
             return SourceSession(url, resource, transport, ensureRunning()).also { sourceSessions[it.key] = it }
         } catch (_: Exception) { transport.close(); throw IOException("Source playback relay unavailable") }
     }
 
     private fun sourceEntry(key: String, address: String): Entry? {
+        val owner = sourceSessions[key]?.takeUnless { it.retired } ?: return null
+        owner.dash.resolve(address)?.let { return Entry(it.url.toString(), emptyMap(), owner, it.resource) }
         val uri = runCatching { URI(address) }.getOrNull() ?: return null
         if (uri.scheme != "http" || uri.host != "127.0.0.1" || uri.port != port || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
         val token = uri.rawPath?.removePrefix("/")?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return null
@@ -229,7 +236,7 @@ internal object LocalStreamProxy {
             val entry = sourceEntry(key, request.url.toString()) ?: throw IOException()
             val source = requireNotNull(entry.source)
             source.upstream.requireCurrent()
-            val whole = entry.adjustSubtitleTiming || entry.resource in setOf(SourceVideoResource.MANIFEST, SourceVideoResource.SUBTITLE_MANIFEST)
+            val whole = entry.adjustSubtitleTiming || entry.resource in setOf(SourceVideoResource.MANIFEST, SourceVideoResource.DASH_MANIFEST, SourceVideoResource.SUBTITLE_MANIFEST)
             val builder = Request.Builder().url(entry.url)
             if (whole) builder.header("Range", "bytes=0-") else {
                 request.headers.forEach { (name, value) -> if (name.lowercase() in FORWARDABLE) builder.header(name, value) }
@@ -251,6 +258,11 @@ internal object LocalStreamProxy {
                 rewritten = materializeSubtitleSkew(bytes.decodeToString(throwOnInvalidSequence = true),
                     source.upstream.subtitleSkewSeconds, source.upstream.subtitleSkewAfterSeconds).encodeToByteArray()
                 require(rewritten.size.toLong() <= SourceVideoResource.SUBTITLES.limit)
+            } else if (entry.resource == SourceVideoResource.DASH_MANIFEST) {
+                val buffered = body.byteStream().readBody(ByteArray(0), MAX_PLAYLIST_BYTES)
+                require(buffered.complete)
+                if (remote.code == 206) require(remote.header("Content-Range") == "bytes 0-${buffered.bytes.size - 1}/${buffered.bytes.size}")
+                rewritten = rewriteSourceDashManifest(buffered.bytes.decodeToString(throwOnInvalidSequence = true), remote.request.url.toString(), source.dash).encodeToByteArray()
             } else if (request.method != "HEAD" || whole) {
                 val hls = entry.resource !in setOf(SourceVideoResource.KEY, SourceVideoResource.SUBTITLES) &&
                     looksLikeHlsPlaylist(remote.header("Content-Type"), remote.peekBody(PLAYLIST_SNIFF_BYTES.toLong()).bytes())

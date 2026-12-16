@@ -20,7 +20,7 @@ import okio.ForwardingSource
 import okio.buffer
 
 internal enum class SourceVideoResource(val limit: Long) {
-    MEDIA(Long.MAX_VALUE), MANIFEST(4L * 1024 * 1024), SUBTITLE_MANIFEST(4L * 1024 * 1024), SUBTITLES(8L * 1024 * 1024), KEY(64)
+    MEDIA(Long.MAX_VALUE), MANIFEST(4L * 1024 * 1024), DASH_MANIFEST(4L * 1024 * 1024), CLOCK(8192), SUBTITLE_MANIFEST(4L * 1024 * 1024), SUBTITLES(8L * 1024 * 1024), KEY(64)
 }
 
 /** Source-owned streaming only; never give a generic player the original URL or this client's builder. */

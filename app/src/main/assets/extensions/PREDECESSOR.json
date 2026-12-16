@@ -14,7 +14,7 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamCatalog.kt",
-      "adaptedSha256": "f735283cfdd4478d85baa0a3f6901dcceae4ba90f7bf58078175e6e8e06c2ee5",
+      "adaptedSha256": "0f354022fb8bc46d1f4aedb9508844f26a10dd2aff2cf0bdab9ca5c490245a4a",
       "adaptation": "Partial typed SDK conversion from reviewed search/detail/link/mappers lines744-1144. Retain original fields and sub/dub counts while using current paginated search first, explicit failure/cancellation, bounded native title/unit locator envelopes, anime-film kind, stable redirect identity and ordinary HLS/video headers/quality/subtitles. Do not copy name fallback, broad error swallowing, cross-category substitution, global cookie enrichment or unmanaged background link scope. Progressive sessions, full home/categories, cast/relations/verified tracker mapping, richer typed transport/large locators and actual product dispatch remain separate unfinished integration."
     },
     {
@@ -381,7 +381,7 @@
       "upstreamBlob": "2031b8763f5ee44147714896661a0a3636fe95c6",
       "originalSha256": "6441c441b6d960fc9981a96d653cae31c212baabbe5f21e3083af02c55b85910",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceVideoResults.kt",
-      "adaptedSha256": "c4ea0bd8705490714f2549be4ca763afdd98b194265e27e3f10007404a817701"
+      "adaptedSha256": "bdf8024b18cb29dfb6364ab580ccdb31b59052570ce3cd15802a54e382d1ce7c"
     }
   ],
   "readingTranslationPorts": [

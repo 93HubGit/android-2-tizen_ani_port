@@ -9,7 +9,7 @@ import com.anilili.ui.watch.declaredVideoHeight
 import java.io.IOException
 
 internal fun sourceVideoSupported(source: SourceVideoSource): Boolean =
-    source.container in setOf(SourceVideoContainer.HLS, SourceVideoContainer.MP4) &&
+    source.container in setOf(SourceVideoContainer.HLS, SourceVideoContainer.DASH, SourceVideoContainer.MP4) &&
         source.subtitles.all { subtitle -> sourceSubtitleMime(subtitle)?.let { mime ->
             kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) < .05 || mime in setOf("text/vtt", "application/x-subrip")
         } == true }
@@ -38,8 +38,8 @@ internal fun sourceVideoMedia(source: SourceVideoSource, transport: SourceVideoT
     try {
         require(sourceVideoSupported(source))
         transport.requireCurrent()
-        val type = if (source.container == SourceVideoContainer.HLS) "hls" else "mp4"
-        val role = if (source.container == SourceVideoContainer.HLS) SourceVideoResource.MANIFEST else SourceVideoResource.MEDIA
+        val type = when (source.container) { SourceVideoContainer.HLS -> "hls"; SourceVideoContainer.DASH -> "dash"; else -> "mp4" }
+        val role = when (source.container) { SourceVideoContainer.HLS -> SourceVideoResource.MANIFEST; SourceVideoContainer.DASH -> SourceVideoResource.DASH_MANIFEST; else -> SourceVideoResource.MEDIA }
         val relay = LocalStreamProxy.publishSource(source.url, role, transport).also { session = it }
         val tracks = source.subtitles.sortedByDescending { it.isDefault }.map { subtitle ->
             val mime = requireNotNull(sourceSubtitleMime(subtitle))
