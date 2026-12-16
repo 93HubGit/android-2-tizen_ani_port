@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.*
 internal data class SourcesState(
     val items: List<SourceInventoryItem> = emptyList(),
     val repositories: List<ExtensionRepositoryRecord> = emptyList(),
+    val nativeRepositories: List<NativeRepositoryState> = emptyList(),
+    val inventoryRevision: Long = 0,
     val loading: Boolean = true,
     val message: String? = null,
 )
@@ -27,6 +29,7 @@ internal class SourcesViewModel(
     val busy = combine(_busy, installer.active) { actions, installs -> actions + installs }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     private val verified = mutableMapOf<String, CachedExtensionRepository>()
+    private val nativeInventory = NativeRepositoryInventory(registry)
     private var test: Job? = null
 
     init {
@@ -36,6 +39,7 @@ internal class SourcesViewModel(
                 withContext(Dispatchers.IO) {
                     try {
                         val repositories = registry.repositories()
+                        val nativeRepositories = registry.cloudStreamRepositories()
                         val installed = registry.installedSources()
                         val aliases = registry.reviewedSourceAliases()
                         verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
@@ -53,7 +57,8 @@ internal class SourcesViewModel(
                         val now = System.currentTimeMillis() / 1000
                         val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
                         val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value)
-                        _state.update { it.copy(items = items, repositories = repositories, loading = false,
+                        _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories,
+                            inventoryRevision = registry.changes.value, loading = false,
                             message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
@@ -76,6 +81,23 @@ internal class SourcesViewModel(
     }
 
     fun clearMessage() { _state.update { it.copy(message = null) } }
+
+    suspend fun reviewNativeRepository(address: String) = nativeInventory.review(address)
+    suspend fun nativeOffers(address: String, offset: Int) = registry.cloudStreamOffers(address, offset)
+
+    fun addNativeRepository(proposal: NativeRepositoryProposal) = action(proposal.manifest.url,
+        "Repository changed during review or could not be saved. Review it again.") { nativeInventory.add(proposal) }
+
+    fun refreshNativeRepository(repository: NativeRepositoryState) = action(repository.manifest.url,
+        "Refresh failed. Previously cached packages remain available.") { nativeInventory.refresh(repository) }
+
+    fun refreshNativeList(repository: NativeRepositoryState, address: String) = action(address,
+        "Package list refresh failed or its repository changed. Previous package metadata is preserved.") {
+        nativeInventory.refreshList(repository, address)
+    }
+
+    fun removeNativeRepository(repository: NativeRepositoryState) = action(repository.manifest.url,
+        "Repository changed before removal. Refresh and try again.") { registry.removeCloudStreamRepository(repository) }
 
     fun add(trust: ExtensionRepositoryTrust) = action(trust.baseUrl, "Repository could not be added or verified. Check its URL, publisher ID and signing key; existing trust is never reset.") {
         registry.add(trust)

@@ -37,6 +37,9 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     var filters by rememberSaveable { mutableStateOf(false) }
     var repositories by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var addingNative by rememberSaveable { mutableStateOf(false) }
+    var nativePackages by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingNative by remember { mutableStateOf<NativeRepositoryState?>(null) }
     var install by remember { mutableStateOf<SourceOffer?>(null) }
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
@@ -171,11 +174,32 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
                     MidnightQuietAction("Signing keys", { repositories = false; approvingRepository = repository }, enabled = repository.trust.baseUrl !in busy)
                 }
             }
+            state.nativeRepositories.forEach { repository ->
+                Text(repository.manifest.name, style = MaterialTheme.typography.titleMedium)
+                Text(repository.manifest.url, style = MaterialTheme.typography.bodySmall)
+                Text(if (repository.refreshFailed) "Unverified native repository. Last refresh failed; cached metadata retained."
+                    else "Unverified native repository", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MidnightQuietAction("Refresh", { vm.refreshNativeRepository(repository) }, enabled = repository.manifest.url !in busy)
+                    MidnightQuietAction("Remove", { removingNative = repository }, enabled = repository.manifest.url !in busy)
+                }
+                MidnightQuietAction("Package lists", { repositories = false; nativePackages = repository.manifest.url })
+            }
         }
         MidnightQuietAction("Add repository", { repositories = false; adding = true })
+        MidnightQuietAction("Add native repository", { repositories = false; addingNative = true })
         MidnightFilledAction("Done", { repositories = false })
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
+    if (addingNative) AddNativeRepositoryDialog(vm, { addingNative = false })
+    nativePackages?.let { address ->
+        val repository = state.nativeRepositories.firstOrNull { it.manifest.url == address }
+        if (repository != null) NativeRepositoryPackagesDialog(repository, state.inventoryRevision, busy, vm, { nativePackages = null })
+        else LaunchedEffect(address, state.loading) { if (!state.loading) nativePackages = null }
+    }
+    removingNative?.let { repository -> MidnightConfirmDialog(onDismiss = { removingNative = null }, kicker = "Native repository",
+        title = "Remove ${repository.manifest.name}?", body = "Cached package lists are removed. Saved media and progress remain.",
+        confirmText = "Remove", onConfirm = { removingNative = null; vm.removeNativeRepository(repository) }) }
     configuring?.let { source -> key(source.ownerKey, source.lifecycle) { SourceSettingsDialog(source, { configuring = null }) } }
     browsing?.let { source -> key(source.ownerKey, source.lifecycle) {
         SourceBrowseDialog(source, { browsingOwner = null }, onVideoReady = onVideo)
