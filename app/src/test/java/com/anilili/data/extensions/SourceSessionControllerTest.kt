@@ -283,7 +283,9 @@ class SourceSessionControllerTest {
         val observed = mutableListOf<SourceVideoResult>()
         catalogue.observeStreams(video.ownerKey, "video-observe", unit, "dub") { observed += it }
         assertEquals(1, observed.size)
-        assertEquals("stream-2", observed.single().sources.single().label)
+        // The final request reference retires its script host; observation gets one fresh session.
+        assertEquals(before + 2, created.get())
+        assertEquals("stream-1", observed.single().sources.single().label)
         runtime.requireCurrent(observed.single().authority)
         try { catalogue.streams(second.ownerKey, "video", unit, "dub"); fail("Video locator sent to another source") } catch (_: IllegalArgumentException) { }
         configurations[video.baseUrl] = buildJsonObject { put("token", "private-new-video-account") }
