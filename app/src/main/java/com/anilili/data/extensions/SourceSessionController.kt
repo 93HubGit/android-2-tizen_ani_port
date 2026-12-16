@@ -97,6 +97,13 @@ internal class SourceSessionController(
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000): JsonElement =
         callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).value
 
+    suspend fun observeVideoWithReceipt(ownerKey: String, route: String, arguments: JsonArray,
+        expectedMedia: com.anilili.data.model.MediaRef, expectedProfile: String, expectedConfiguration: String,
+        onUpdate: suspend (SourceCallResult) -> Unit) {
+        callWithReceipt(ownerKey, route, SourceMethod.STREAMS, arguments, timeoutMillis = 60_000,
+            expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration, onVideo = onUpdate)
+    }
+
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
     /** Streaming gets a fresh private native lease; SDK discovery/resolve handles have already closed. */
@@ -123,10 +130,12 @@ internal class SourceSessionController(
 
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
-        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null): SourceCallResult =
+        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
+        onVideo: (suspend (SourceCallResult) -> Unit)? = null): SourceCallResult =
         withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
+            require(onVideo == null || method == SourceMethod.STREAMS)
             // Bound caller-owned payloads before admitting a waiting request.
             require(extensionCanonical(arguments).size <= 1024 * 1024)
             coroutineScope {
@@ -165,16 +174,24 @@ internal class SourceSessionController(
                                 && configuration(configurationValues(installed.installation)) == binding.configuration) { "Source changed during preparation" }
                             ensureActive()
                             if (background && playing.value) throw SourceWorkCancelled()
-                            val invocation = requireNotNull(entry.session).invoke(method, arguments, timeoutMillis)
-                            check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {
-                                "Typed native resources require installed native execution"
+                            suspend fun accept(invocation: SourceInvocation): SourceCallResult {
+                                check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {
+                                    "Typed native resources require installed native execution"
+                                }
+                                val result = SourceCallResult(installed.installation, installed.source, request.key.first,
+                                    installed.authoritySha256, binding.configuration, (invocation as? SourceInvocation.Json)?.value ?: JsonNull,
+                                    (invocation as? SourceInvocation.NativeVideo)?.sources)
+                                requireCurrent(result); ensureActive()
+                                onVideo?.invoke(result)
+                                ensureActive()
+                                return result
                             }
-                            val result = SourceCallResult(installed.installation, installed.source, request.key.first,
-                                installed.authoritySha256, binding.configuration, (invocation as? SourceInvocation.Json)?.value ?: JsonNull,
-                                (invocation as? SourceInvocation.NativeVideo)?.sources)
-                            requireCurrent(result)
-                            ensureActive()
-                            result
+                            val session = requireNotNull(entry.session)
+                            if (onVideo == null) accept(session.invoke(method, arguments, timeoutMillis)) else {
+                                var last: SourceCallResult? = null
+                                session.observeVideo(arguments, timeoutMillis).collect { last = accept(it) }
+                                requireNotNull(last) { "Source resolver returned no snapshot" }
+                            }
                         }
                     }
                 } finally { release(request) }

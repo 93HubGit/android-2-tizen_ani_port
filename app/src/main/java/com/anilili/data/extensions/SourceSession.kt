@@ -3,6 +3,8 @@ package com.anilili.data.extensions
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 internal enum class SourceMethod(val function: String, val fallback: String? = null) {
     INFO("getInfo"), SETTINGS("getSettings"), HOME("getHome"), HOME_PAGE("getHomePage"),
@@ -30,7 +32,7 @@ internal sealed class SourceInvocation {
     class Json(val value: JsonElement) : SourceInvocation()
     class NativeVideo(sources: List<SourceVideoSource>) : SourceInvocation() {
         val sources = sources.toList()
-        init { require(this.sources.size <= 500 && this.sources.sumOf { it.subtitles.size.toLong() } <= 2000) }
+        init { require(this.sources.size <= 500 && this.sources.sumOf { it.subtitles.size.toLong() + it.parts.size + it.audioTracks.size } <= 2000) }
         override fun toString() = "NativeVideoInvocation"
     }
 }
@@ -38,6 +40,7 @@ internal sealed class SourceInvocation {
 internal interface SourceSession {
     suspend fun call(method: SourceMethod, arguments: JsonArray = JsonArray(emptyList()), timeoutMillis: Int = 15_000): JsonElement
     suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation = SourceInvocation.Json(call(method, arguments, timeoutMillis))
+    fun observeVideo(arguments: JsonArray, timeoutMillis: Int): Flow<SourceInvocation> = flow { emit(invoke(SourceMethod.STREAMS, arguments, timeoutMillis)) }
     suspend fun close()
 }
 

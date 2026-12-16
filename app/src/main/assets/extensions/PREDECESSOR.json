@@ -14,8 +14,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamVideo.kt",
-      "adaptedSha256": "74549da6c65ef757519c1fabc980c18669fca7fd198783cc162ce86c69b65610",
-      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1144, reshaped for installed native invocation and guarded relay. Snapshot values and bound metadata; retain subtitle headers, typed DRM, known-duration split video and external audio outside script JSON. Normalize Kotlin UUID at the Media3 boundary. Audio follows resolved anime unit provenance. Do not copy global cookie enrichment or unmanaged jobs. Progressive resolution, unknown-duration parts, unlabelled extensionless adaptive audio and conflicting DRM delivery remain unfinished; no whole-file parity claim."
+      "adaptedSha256": "f3690d7fa01eb8b9790996e298a8da58c8756034aa8ce654066141d52d3f423a",
+      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1193, reshaped for installed native invocation and guarded relay. Snapshot values and bound metadata; retain subtitle headers, typed DRM, known-duration split video and external audio outside script JSON. Normalize Kotlin UUID at the Media3 boundary. Audio follows resolved anime unit provenance. Progressive snapshots stay in the original controller and SDK scope, with process-owned early playback, late quality/captions, manual selection and exact progress. Do not copy global cookie enrichment or unmanaged jobs. Unknown-duration parts, unlabelled extensionless adaptive audio and conflicting DRM delivery remain unfinished; no whole-file parity claim."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
@@ -38,7 +38,7 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
-      "adaptedSha256": "48a2aad3b789780a87d973f142366b2bdf6819a50aa01cdf2f25c906a332dee6",
+      "adaptedSha256": "5e21937aa1f8502f4ab32da5217d6c2d7eafee4b6edc52acbd30118f8cd89457",
       "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Require exact bundle/class/name/URL selection without the old display-name fallback. Caller-owned encrypted settings/registry consent and product engine routing remain required; no native sandbox or whole-file parity claim."
     },
     {
@@ -109,7 +109,7 @@
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "f12d6b6d6f7c0df7e2c68cab33a826474c6442f5f248c60115aaa745e9f84f0e"
+      "adaptedSha256": "384c34192b47026e7ca4591a14fc606e9d4dced7f2d9baaa268b5447d5e9031a"
     }
   ],
   "compatibilityPorts": [
@@ -389,7 +389,7 @@
       "upstreamBlob": "2031b8763f5ee44147714896661a0a3636fe95c6",
       "originalSha256": "6441c441b6d960fc9981a96d653cae31c212baabbe5f21e3083af02c55b85910",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceVideoResults.kt",
-      "adaptedSha256": "a82dfc0687a19884805ba8daa0752b0982d916faf1e45c3235855facf4de1f3e"
+      "adaptedSha256": "9f871580b044e8bd942184bb1f69c5c2ccba32db98cd4ac19d6089a58a181202"
     }
   ],
   "readingTranslationPorts": [
@@ -736,7 +736,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "eebab7c477baebf0a0532e28a8d43a06fe0f3eda3d51cf4da72fb08fe7965ff3"
+      "adaptedSha256": "e271a5d55aeab57dcfe28f3ac852cbda4d8f21ea1bc9885e7692893e045d5176"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",

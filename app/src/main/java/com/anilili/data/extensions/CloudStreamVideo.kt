@@ -8,13 +8,39 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkPlayList
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 private class NativeVideoLink(val value: JsonObject, val drm: SourceVideoDrm?, val parts: List<SourceVideoPart>, val audio: List<SourceVideoAudioTrack>)
+private class NativeVideoSnapshot(val values: JsonArray, val subtitles: List<SourceVideoSubtitle>, val links: List<NativeVideoLink>) {
+    val revision get() = subtitles.size + links.size
+}
 
 /** Typed SDK conversion retains subtitle headers outside the script JSON contract. */
-internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<SourceVideoSource> {
+internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<SourceVideoSource> = decodeNativeVideo(resolveNativeVideo(api, arguments))
+
+/** Resolver and decoder children stay in the original host scope; only one pending snapshot survives. */
+internal fun cloudStreamVideos(api: MainAPI, arguments: JsonArray): Flow<List<SourceVideoSource>> = channelFlow {
+    val pending = Channel<NativeVideoSnapshot>(Channel.CONFLATED)
+    val decoder = launch(start = CoroutineStart.UNDISPATCHED) {
+        var revision = -1
+        for (snapshot in pending) if (snapshot.revision != revision) {
+            send(decodeNativeVideo(snapshot)); revision = snapshot.revision
+        }
+    }
+    try {
+        val last = resolveNativeVideo(api, arguments) { pending.trySend(it).getOrThrow() }
+        pending.send(last)
+    } finally { pending.close(); decoder.join() }
+}.buffer(Channel.CONFLATED)
+
+private suspend fun resolveNativeVideo(api: MainAPI, arguments: JsonArray, update: ((NativeVideoSnapshot) -> Unit)? = null): NativeVideoSnapshot {
     require(arguments.size in 1..2)
     val locator = arguments[0].extensionString(8192)
     val data = CloudStreamLocator.unit(locator)
@@ -32,7 +58,12 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
         bytes += extensionCanonical(value).size
         require(bytes <= 4L * 1024 * 1024) { "Native video metadata limit" }
     }
-    val ok = api.loadLinks(data, false, { subtitle -> synchronized(lock) {
+    fun snapshot(): NativeVideoSnapshot {
+        require(links.size.toLong() * subtitles.size + links.sumOf { it.parts.size.toLong() + it.audio.size } <= 2000) { "Native video reference limit" }
+        return NativeVideoSnapshot(JsonArray(links.map { it.value }), subtitles.toList(), links.toList())
+    }
+    fun publish() { if (links.isNotEmpty() && update != null) update(snapshot()) }
+    val ok = try { api.loadLinks(data, false, { subtitle -> synchronized(lock) {
         operation.ensureActive(); check(!finished); require(subtitles.size < 256)
         val url = subtitle.url.also { require(it.length <= 8192); requireSourceUrl(it.toHttpUrl()) }
         val language = JsonPrimitive(subtitle.lang).extensionString(128)
@@ -40,6 +71,7 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
         val headers = sourceRequestHeaders(rawHeaders)
         account(buildJsonObject { put("url", url); put("lang", language); put("headers", rawHeaders) })
         subtitles += SourceVideoSubtitle(url, language, null, null, null, false, headers)
+        publish()
     } }, { link -> synchronized(lock) {
         operation.ensureActive(); check(!finished); require(links.size < 500)
         val drm = (link as? DrmExtractorLink)?.let {
@@ -74,17 +106,18 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
         }
         account(row); bytes += drm?.metadataBytes ?: 0L; require(bytes <= 4L * 1024 * 1024) { "Native video metadata limit" }
         links += NativeVideoLink(row, drm, parts, audioTracks)
-    } })
+        publish()
+    } }) } finally { synchronized(lock) { finished = true } }
     operation.ensureActive()
-    val snapshot = synchronized(lock) {
-        finished = true
+    return synchronized(lock) {
         check(ok || links.isNotEmpty()) { "Native source could not resolve playback" }
-        require(links.size.toLong() * subtitles.size + links.sumOf { it.parts.size.toLong() + it.audio.size } <= 2000) { "Native video reference limit" }
-        Triple(JsonArray(links.map { it.value }), subtitles.toList(), links.toList())
-    }
-    return decodeSourceVideoSources(snapshot.first).mapIndexed { index, video ->
-        SourceVideoSource(video.url, video.quality, video.label, video.container, video.headers, video.audio,
-            video.audioLanguage, snapshot.second, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds,
-            snapshot.third[index].drm, snapshot.third[index].parts, snapshot.third[index].audio)
+        snapshot()
     }
 }
+
+private suspend fun decodeNativeVideo(snapshot: NativeVideoSnapshot): List<SourceVideoSource> =
+    decodeSourceVideoSources(snapshot.values).mapIndexed { index, video ->
+        SourceVideoSource(video.url, video.quality, video.label, video.container, video.headers, video.audio,
+            video.audioLanguage, snapshot.subtitles, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds,
+            snapshot.links[index].drm, snapshot.links[index].parts, snapshot.links[index].audio)
+    }

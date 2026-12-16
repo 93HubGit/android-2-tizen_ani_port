@@ -12,7 +12,7 @@ import java.io.File
 import java.net.URLClassLoader
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -90,6 +90,8 @@ class NativePackageInstallerTest {
         offer = registry.reviewCloudStreamOffer(repository, entries.single().offerKey)
     }
     @After fun close() {
+        com.anilili.data.extensions.fixture.NativeFixtureCapture.videoGate = null
+        com.anilili.data.extensions.fixture.NativeFixtureCapture.videoDrained = false
         preferences.pause(); database.close(); context.deleteDatabase("native-installer.db")
         val root = File(context.noBackupFilesDir, "native-extensions")
         root.listFiles()?.forEach { check(it.delete()) }; if (root.exists()) check(root.delete())
@@ -289,5 +291,41 @@ class NativePackageInstallerTest {
             assertTrue(runCatching { controller.requireCurrent(video.authority) }.isFailure)
             assertTrue(runCatching { catalogue.search(owner, "fixture-route", "catalogue-query", 1) }.isFailure)
         } finally { playback?.close(); controller.close() }
+    }
+
+    @Test fun approvedNativeObservationEmitsBeforeResolutionEndsAndUninstallDrainsItsOriginalScope() = runBlocking<Unit> {
+        val review = installer.review(offer)
+        val owner = source(review.code, "First").ownerKey
+        val parent = installer.approve(review)
+        val controller = SourceSessionController(registry, true, 7, 22, "armeabi-v7a",
+            profileId = { profile }, isEnabled = { true }, settings = { error("Native used JS settings") },
+            preferenceChanges = MutableStateFlow(0), playing = MutableStateFlow(false), bootstrap = { error("Native used JS bootstrap") },
+            host = { error("Native used JS host") }, nativeRuntime = NativeSourceRuntime(packages, preferences, files, loader))
+        val capture = com.anilili.data.extensions.fixture.NativeFixtureCapture
+        try {
+            val catalogue = SourceCatalogRepository(controller)
+            val item = catalogue.search(owner, "progressive", "catalogue-query", 1).items.single()
+            val unit = catalogue.units(owner, "progressive", item).single()
+            val first = CompletableDeferred<SourceVideoResult>()
+            val gate = CompletableDeferred<Unit>().also { capture.videoGate = it }
+            val snapshots = mutableListOf<SourceVideoResult>()
+            val work = async { catalogue.observeStreams(owner, "progressive", unit) { snapshots += it; first.complete(it) } }
+            val initial = withTimeout(5000) { first.await() }
+            assertEquals("720p", initial.sources.single().quality)
+            assertFalse(work.isCompleted); controller.requireCurrent(initial.authority)
+            gate.complete(Unit); withTimeout(5000) { work.await() }
+            assertEquals(listOf("720p", "1080p"), snapshots.last().sources.map { it.quality })
+            assertEquals("native-subtitle-fixture", snapshots.last().sources[0].subtitles.single().headers["Cookie"])
+            assertTrue(capture.videoDrained)
+            capture.videoDrained = false
+            capture.videoGate = CompletableDeferred()
+            val again = CompletableDeferred<Unit>()
+            val cancelled = async { runCatching { catalogue.observeStreams(owner, "progressive", unit) { again.complete(Unit) } } }
+            withTimeout(5000) { again.await() }
+            packages.uninstall(parent)
+            assertTrue(withTimeout(5000) { cancelled.await() }.isFailure)
+            assertTrue(capture.videoDrained)
+            assertTrue(runCatching { controller.requireCurrent(initial.authority) }.isFailure)
+        } finally { controller.close(); capture.videoGate = null }
     }
 }

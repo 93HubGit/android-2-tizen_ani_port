@@ -1049,6 +1049,10 @@ class PlaybackService : MediaSessionService() {
         }?.let { player -> player.currentMediaItem?.mediaId?.let { Triple(it,
             player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L)) } }
 
+        internal fun sourcePlayIntent(key: String): Boolean? = activePlayer?.takeIf {
+            activeSourceProxyKey == key && it.currentMediaItem != null
+        }?.playWhenReady
+
         /** Main-thread final sample; never borrow the clock of a newly selected stream. */
         internal fun positionForStream(url: String): Pair<Long, Long>? = activePlayer?.takeIf {
             it.currentMediaItem?.mediaId == url

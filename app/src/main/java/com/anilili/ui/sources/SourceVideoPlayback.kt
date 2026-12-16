@@ -54,16 +54,22 @@ internal fun sourceVideoMedia(source: SourceVideoSource, transport: SourceVideoT
             }
             relay.configureComposition(SourcePlayerComposition(parts, audio))
         }
-        val tracks = source.subtitles.sortedByDescending { it.isDefault }.map { subtitle ->
-            val mime = requireNotNull(sourceSubtitleMime(subtitle))
-            SubtitleItem(relay.registerReference(subtitle.url, SourceVideoResource.SUBTITLES,
-                adjustSubtitleTiming = kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) >= .05, headers = subtitle.headers), subtitle.displayLabel,
-                subtitle.language, mimeType = mime)
-        }
+        val tracks = sourceVideoCaptions(source, relay)
         return SourceVideoMedia(relay, StreamItem(relay.url, type, source.quality,
-            source.audioLanguage ?: source.audio.name.lowercase(), null, true, null, sourceVideoHeight(source)), tracks)
+            source.audioLanguage ?: source.audio.name.lowercase(), null, true, null, sourceVideoHeight(source)), tracks, source.subtitles.size)
             .also { transferred = true }
     } catch (_: Exception) {
         throw IOException("Source playback unavailable")
     } finally { if (!transferred) { session?.close(); transport.close() } }
+}
+
+/** Late captions reuse the same guarded relay; PlayerSurface retains current position on reprepare. */
+internal fun sourceVideoCaptions(source: SourceVideoSource, relay: LocalStreamProxy.SourceSession): List<SubtitleItem> {
+    relay.upstream.requireCurrent()
+    return source.subtitles.sortedByDescending { it.isDefault }.map { subtitle ->
+        val mime = requireNotNull(sourceSubtitleMime(subtitle))
+        SubtitleItem(relay.registerReference(subtitle.url, SourceVideoResource.SUBTITLES,
+            adjustSubtitleTiming = kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) >= .05, headers = subtitle.headers), subtitle.displayLabel,
+            subtitle.language, mimeType = mime)
+    }
 }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.json.JsonArray
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -47,6 +48,8 @@ internal class CloudStreamPluginLoader(
             describeCloudStreamSources(code, providers, settings, discriminators)
         fun discover(code: NativePackageCode): NativeDiscoveryDraft = discoverCloudStreamSources(code, providers, settings)
         suspend fun video(source: NativeSourceDescription, arguments: JsonArray) = cloudStreamVideo(provider(source), arguments)
+        suspend fun observeVideo(source: NativeSourceDescription, arguments: JsonArray, update: suspend (List<SourceVideoSource>) -> Unit) =
+            cloudStreamVideos(provider(source), arguments).collect { update(it) }
         suspend fun call(source: NativeSourceDescription, method: SourceMethod, arguments: JsonArray) = cloudStreamCall(
             provider(source), source, method, arguments)
         private fun provider(source: NativeSourceDescription) = requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == source.selector.className && provider.name == source.selector.name

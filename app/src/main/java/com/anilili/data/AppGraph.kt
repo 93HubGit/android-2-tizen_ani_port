@@ -150,7 +150,26 @@ object AppGraph {
         save = { video, position, duration, privateSession ->
             requireReadingAccount(video.account)
             videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history, origin = video.origin)
-        }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
+        }, incognito = { com.anilili.data.privacy.IncognitoMode.on },
+        playable = { result -> result.sources.any { com.anilili.ui.sources.sourceVideoSupported(it) } },
+        preferred = { video -> com.anilili.ui.sources.initialSourceVideo(video.result.sources, video.requestedQuality, video.preferredDub) },
+        prepareVariant = { video, index ->
+            var prepared: com.anilili.playback.SourceVideoMedia? = null
+            try {
+                val media = withContext(Dispatchers.IO) {
+                    val source = video.result.sources[index]
+                    com.anilili.ui.sources.sourceVideoMedia(source, sourceSessions.videoTransport(video.result, index) {
+                        requireReadingAccount(video.account)
+                    }).also { prepared = it }
+                }
+                prepared = null
+                media
+            } finally { prepared?.close() }
+        },
+        captions = { video -> withContext(Dispatchers.IO) {
+            requireReadingAccount(video.account)
+            com.anilili.ui.sources.sourceVideoCaptions(video.result.sources[video.selected], video.media.session)
+        } }) }
     internal val sourceVideoPlayback by sourceVideoPlaybackHolder
 
     internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {

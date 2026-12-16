@@ -58,6 +58,11 @@ class TrustedNativeFixturePlugin : Plugin() {
         override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit,
             callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
             check(data == "fixture-video")
+            NativeFixtureCapture.videoGate?.let { gate ->
+                callback(com.lagradost.cloudstream3.utils.newExtractorLink("fixture", "720p", "https://video.example/720.m3u8",
+                    com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8) { quality = 720 })
+                try { gate.await() } finally { NativeFixtureCapture.videoDrained = true }
+            }
             subtitleCallback(newSubtitleFile("English", "https://subtitles.example/en.vtt") { headers = mapOf("Cookie" to "native-subtitle-fixture") })
             callback(com.lagradost.cloudstream3.utils.newExtractorLink("fixture", "1080p", "https://video.example/master.m3u8",
                 com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8) { quality = 1080 })

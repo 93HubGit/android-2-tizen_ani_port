@@ -153,6 +153,9 @@ class SourceSessionControllerTest {
         val failure = runCatching { runtime.callWithReceipt(first.ownerKey, "native-forgery", SourceMethod.STREAMS) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
         assertEquals("Typed native resources require installed native execution", failure?.message)
+        val observed = runCatching { runtime.callWithReceipt(first.ownerKey, "observe-forgery", SourceMethod.STREAMS,
+            onVideo = { fail("Forged native observation escaped") }) }.exceptionOrNull()
+        assertTrue(observed is IllegalStateException)
         assertEquals(0, created.get())
     }
 
@@ -277,6 +280,11 @@ class SourceSessionControllerTest {
         assertEquals(video, result.authority.installation); assertEquals(receipt.configurationSha256, result.authority.configurationSha256)
         assertEquals(profile, result.authority.profileId); runtime.requireCurrent(result.authority)
         assertEquals("SourceVideoResult", result.toString())
+        val observed = mutableListOf<SourceVideoResult>()
+        catalogue.observeStreams(video.ownerKey, "video-observe", unit, "dub") { observed += it }
+        assertEquals(1, observed.size)
+        assertEquals("stream-2", observed.single().sources.single().label)
+        runtime.requireCurrent(observed.single().authority)
         try { catalogue.streams(second.ownerKey, "video", unit, "dub"); fail("Video locator sent to another source") } catch (_: IllegalArgumentException) { }
         configurations[video.baseUrl] = buildJsonObject { put("token", "private-new-video-account") }
         try { runtime.requireCurrent(result.authority); fail("Old video authority retained") } catch (_: IllegalStateException) { }

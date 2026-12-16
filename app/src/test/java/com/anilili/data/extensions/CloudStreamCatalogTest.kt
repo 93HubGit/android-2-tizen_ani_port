@@ -7,6 +7,8 @@ import com.anilili.data.model.MediaKind
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,6 +26,38 @@ class CloudStreamCatalogTest {
     private fun locator(url: String = "https://source.example/title") = CloudStreamLocator.encodeTitle(titleId, url)
     private fun detailArguments(locator: String = locator(), category: String = "sub") = buildJsonArray {
         add(locator); add(buildJsonObject { put("category", category) })
+    }
+
+    @Test fun progressiveSdkSnapshotsAreEarlyBoundedAndFrozenAfterCancellation() = runBlocking<Unit> {
+        var late: ((ExtractorLink) -> Unit)? = null
+        var drained = false
+        val proceed = CompletableDeferred<Unit>()
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                late = callback
+                callback(newExtractorLink("fixture", "First", "https://video.example/720.mp4", ExtractorLinkType.VIDEO) { quality = 720 })
+                try { proceed.await() } finally { drained = true }
+                subtitleCallback(newSubtitleFile("English", "https://captions.example/en.vtt") { headers = mapOf("Cookie" to "private-caption") })
+                callback(newExtractorLink("fixture", "Late", "https://video.example/1080.mp4", ExtractorLinkType.VIDEO) { quality = 1080 })
+                awaitCancellation()
+            }
+        }
+        val snapshots = Channel<List<SourceVideoSource>>(Channel.UNLIMITED)
+        val work = launch { cloudStreamVideos(api, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }).collect { snapshots.send(it) } }
+        try {
+            val first = withTimeout(5000) { snapshots.receive() }
+            assertEquals("720p", first.single().quality)
+            assertFalse(drained)
+            proceed.complete(Unit)
+            val last = withTimeout(5000) {
+                var next = snapshots.receive()
+                while (next.size != 2) next = snapshots.receive()
+                next
+            }
+            assertEquals(listOf("720p", "1080p"), last.map { it.quality })
+            assertEquals("private-caption", last[0].subtitles.single().headers["Cookie"])
+        } finally { work.cancelAndJoin() }
+        assertTrue(runCatching { late!!.invoke(newExtractorLink("late", "Late", "https://video.example/late.mp4", ExtractorLinkType.VIDEO)) }.isFailure)
     }
 
     @Test fun paginatedNativeSearchRetainsPagingAndAnimeFilmClassification() = runBlocking<Unit> {

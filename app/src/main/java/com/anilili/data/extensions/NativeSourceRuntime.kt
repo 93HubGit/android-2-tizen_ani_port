@@ -2,6 +2,10 @@ package com.anilili.data.extensions
 
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
 
 /** Native dispatch reuses the registry, private owner and controller; preparation does not load code. */
 internal class NativeSourceRuntime(private val packages: NativePackageStore, private val preferences: NativeSourcePreferences,
@@ -54,6 +58,12 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                 SourceInvocation.NativeVideo(loaded.video(installed.source, arguments))
             } else SourceInvocation.Json(call(method, arguments, timeoutMillis))
 
+        override fun observeVideo(arguments: JsonArray, timeoutMillis: Int): Flow<SourceInvocation> = channelFlow {
+            invokeOwned(SourceMethod.STREAMS, arguments, timeoutMillis) { loaded ->
+                loaded.observeVideo(installed.source, arguments) { send(SourceInvocation.NativeVideo(it)) }
+            }
+        }.buffer(Channel.CONFLATED)
+
         private suspend fun <T> invokeOwned(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
             action: suspend (CloudStreamPluginLoader.Loaded) -> T): T = coroutineScope {
             require(timeoutMillis in 1..60000 && extensionCanonical(arguments).size <= 1024 * 1024)
@@ -78,6 +88,10 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                         }
                     }
                 }
+            } catch (_: NotImplementedError) {
+                throw SourceMethodUnavailable(method)
+            } catch (_: LinkageError) {
+                throw IllegalStateException("Native source requires an incompatible API")
             } finally {
                 try { context?.close() } finally { synchronized(lock) { work.remove(job) } }
             }

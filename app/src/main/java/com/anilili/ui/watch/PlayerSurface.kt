@@ -338,6 +338,8 @@ fun PlayerSurface(
     fillerSkip: PlayerFillerSkip? = null,
     sourceProxyKey: String? = null,
     onShowEpisodePicker: (() -> Unit)? = null,
+    /** Preserve explicit play/pause intent when a source mirror changes within one episode. */
+    initialPlayWhenReady: Boolean? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
@@ -983,6 +985,7 @@ fun PlayerSurface(
             // item on screen, only decide how the next one opens.
             playOnOpen = SettingsStore.playOnOpen.value,
             autoAdvanced = autoAdvanced,
+            requestedPlayWhenReady = initialPlayWhenReady,
         )
         // A fresh surface meeting an item the service still holds: the viewer has come back to an
         // episode they left, not attached subtitles to one already on screen. Only this case may

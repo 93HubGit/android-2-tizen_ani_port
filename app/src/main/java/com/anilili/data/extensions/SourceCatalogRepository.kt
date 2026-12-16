@@ -62,6 +62,19 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         return SourceVideoResult(sources, result.resources)
     }
 
+    suspend fun observeStreams(owner: String, route: String, unit: SourceMediaUnit, category: String = "sub",
+        onUpdate: suspend (SourceVideoResult) -> Unit) {
+        require(unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null && category in setOf("sub", "dub"))
+        sessions.observeVideoWithReceipt(owner, route,
+            buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
+            unit.media, unit.profileId, requireNotNull(unit.configurationSha256)) { result ->
+            SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
+            val sources = result.nativeVideo ?: decodeSourceVideoSources(result.value)
+            sessions.requireCurrent(result)
+            onUpdate(SourceVideoResult(sources, result.resources))
+        }
+    }
+
     suspend fun text(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): SourceChapterText {
         require(unit.media.kind == MediaKind.NOVEL)
         return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background) { origin, value ->
