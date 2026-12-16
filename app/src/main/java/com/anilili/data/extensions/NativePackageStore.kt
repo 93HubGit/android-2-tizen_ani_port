@@ -8,6 +8,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 internal class NativeParentState(val packageKey: String, val repositoryUrl: String, val nativeId: String,
@@ -39,7 +41,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
 
     suspend fun review(context: NativeSourcePreferences.NativePreferenceContext, offer: NativeRepositoryOfferState,
         code: NativePackageCode): NativeCodeReview {
-        require(preferences.owns(context)); val stamp = context.stamp()
+        require(preferences.owns(context) && context.isStaged()); val stamp = context.stamp()
         require(stamp.packageKey == code.packageKey && code.packageKey == offer.offer.packageKey
             && code.repositoryUrl == offer.offer.repositoryUrl && code.nativeId == offer.offer.internalName
             && code.explicitIdentity == offer.offer.explicitPackageIdentity)
@@ -88,7 +90,11 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         require(checked.profileId == review.stamp.profileId && checked.configurationRevision == review.stamp.configurationRevision
             && checked.code.snapshotSha256 == review.code.snapshotSha256)
         val operation = currentCoroutineContext()
-        return database.registryTransaction(write = true) {
+        val before = database.registryTransaction { pending(consent); bindingProof(review.stamp.profileId, review.code.packageKey) }
+        val journal = preferences.prepareCommit(review.context, before, NativeBindingProof(next(before.revision), review.code.snapshotSha256))
+        var failure: Throwable? = null
+        var result: NativeParentState? = null
+        try { result = database.registryTransaction(write = true) {
             pending(consent); operation.ensureActive()
             val before = parentRow(checked.code.packageKey)
             val changed = before?.active != true || before.currentCode?.snapshotSha256 != checked.code.snapshotSha256
@@ -126,10 +132,26 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
             }, SQLiteDatabase.CONFLICT_IGNORE)
             requireCapacity()
             pruneCode()
-            review.context.requireStamp(review.stamp); operation.ensureActive()
+            review.context.requireStamp(review.stamp); journal.apply(); operation.ensureActive()
             delete("extension_native_pending_approvals", "nonce=?", arrayOf(review.nonce))
             state
+        } } catch (error: Throwable) { failure = error; throw error }
+        finally {
+            try { withContext(NonCancellable) {
+                val actual = database.registryTransaction { bindingProof(review.stamp.profileId, review.code.packageKey) }
+                journal.settle(actual)
+            } } catch (recovery: Throwable) {
+                if (failure != null) failure.addSuppressed(recovery)
+                else throw IllegalStateException("Native package committed; source settings need interrupted-update recovery")
+            }
         }
+        return requireNotNull(result)
+    }
+
+    suspend fun recoverSettings(profile: String, packageKey: String): Boolean {
+        preferences.requireActiveProfile(profile)
+        val proof = database.registryTransaction { bindingProof(profile, packageKey) }
+        return preferences.recover(profile, packageKey, proof)
     }
 
     suspend fun load(profile: String, ownerKey: String): NativeInstalledPackage {
@@ -220,6 +242,10 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     }
     private fun SQLiteDatabase.bindingRevision(profile: String, key: String): Long = query("extension_native_profile_bindings", arrayOf("revision"),
         "profile_id=? AND package_key=?", arrayOf(profile, key), null, null, null).use { if (it.moveToFirst()) it.number("revision") else 0 }
+    private fun SQLiteDatabase.bindingProof(profile: String, key: String): NativeBindingProof = query("extension_native_profile_bindings", arrayOf("revision", "code_sha256"),
+        "profile_id=? AND package_key=?", arrayOf(profile, key), null, null, null).use {
+        if (it.moveToFirst()) NativeBindingProof(it.number("revision"), it.text("code_sha256")) else NativeBindingProof(0, null)
+    }
     private fun SQLiteDatabase.saveCode(code: NativePackageCode) {
         val bytes = extensionCanonical(NativePackageCodec.code(code)); require(bytes.size <= 65536)
         insertWithOnConflict("extension_native_code_snapshots", null, ContentValues().apply {

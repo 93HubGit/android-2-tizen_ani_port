@@ -57,7 +57,7 @@ class NativePackageStoreTest {
     }
     private suspend fun install(code: NativePackageCode = code(), count: Int = 2, title: String = "Source"): NativeParentState {
         val offer = offer(code)
-        return preferences.open(profile, code.packageKey).use { context ->
+        return preferences.openStaged(profile, code.packageKey).use { context ->
             val review = store.review(context, offer, code); val consent = store.approve(review)
             store.requireConsent(consent)
             store.commit(consent, NativeProfileDiscovery(profile, code, review.stamp.configurationRevision, sources(code, count, title)))
@@ -66,7 +66,7 @@ class NativePackageStoreTest {
 
     @Test fun metadataReviewAndForgedConsentNeverCreateInstalledCodeAuthority() = runBlocking<Unit> {
         val code = code(); val offer = offer(code)
-        preferences.open(profile, code.packageKey).use { context ->
+        preferences.openStaged(profile, code.packageKey).use { context ->
             val before = database.registryChanges.value; val review = store.review(context, offer, code)
             assertEquals(before, database.registryChanges.value); assertNull(store.parent(code.packageKey))
             assertTrue(runCatching { store.requireConsent(NativeCodeConsent(review, "0".repeat(64))) }.isFailure)
@@ -91,7 +91,7 @@ class NativePackageStoreTest {
 
     @Test fun approvalIsOneUseExpiresAndRejectsChangedOffersOrClosedConfiguration() = runBlocking<Unit> {
         val code = code(); val offer = offer(code)
-        preferences.open(profile, code.packageKey).use { context ->
+        preferences.openStaged(profile, code.packageKey).use { context ->
             val review = store.review(context, offer, code); val consent = store.approve(review)
             assertTrue(runCatching { store.approve(review) }.isFailure)
             clock += 601
@@ -99,10 +99,10 @@ class NativePackageStoreTest {
             store.cancel(consent)
         }
         val current = metadata.offer(repository, offer.offer.offerKey)
-        val context = preferences.open(profile, code.packageKey)
+        val context = preferences.openStaged(profile, code.packageKey)
         val review = store.review(context, current, code); context.close()
         assertTrue(runCatching { store.approve(review) }.isFailure)
-        preferences.open(profile, code.packageKey).use { private ->
+        preferences.openStaged(profile, code.packageKey).use { private ->
             val pending = store.approve(store.review(private, current, code))
             metadata.replace(metadata.listState(repository, list), listOf(current.offer))
             assertTrue(runCatching { store.requireConsent(pending) }.isFailure)
@@ -128,11 +128,14 @@ class NativePackageStoreTest {
     }
 
     @Test fun failedGroupCommitRollsBackParentChildrenGrantAndPendingApprovalRemainsRetryable() = runBlocking<Unit> {
+        val key = code().packageKey
+        preferences.open(profile, key).use { it.getSharedPreferences("sdk", 0).edit().putString("token", "working-private-fixture").apply() }
         val old = code(); val first = install(old)
         val source = store.load(profile, sources(old).first().ownerKey)
         val updated = code(8); val offer = offer(updated)
-        preferences.open(profile, updated.packageKey).use { context ->
+        preferences.openStaged(profile, updated.packageKey).use { context ->
             val consent = store.approve(store.review(context, offer, updated))
+            context.getSharedPreferences("sdk", 0).edit().putString("token", "staged-private-fixture").apply()
             database.registryTransaction { execSQL("CREATE TRIGGER reject_native_group BEFORE UPDATE ON extension_native_children BEGIN SELECT RAISE(ABORT,'fixture'); END") }
             try {
                 try { store.commit(consent, NativeProfileDiscovery(profile, updated, 0, sources(updated))); fail("Partial native group committed") }
@@ -140,8 +143,10 @@ class NativePackageStoreTest {
             } finally { database.registryTransaction { execSQL("DROP TRIGGER reject_native_group") } }
             assertEquals(first.lifecycle, store.parent(old.packageKey)!!.lifecycle)
             assertEquals(source.authoritySha256, store.load(profile, source.installation.ownerKey).authoritySha256)
+            preferences.open(profile, key).use { assertEquals("working-private-fixture", it.getSharedPreferences("sdk", 0).getString("token", null)) }
             store.requireConsent(consent)
             store.commit(consent, NativeProfileDiscovery(profile, updated, 0, sources(updated)))
+            preferences.open(profile, key).use { assertEquals("staged-private-fixture", it.getSharedPreferences("sdk", 0).getString("token", null)) }
             assertTrue(runCatching { store.requireConsent(consent) }.isFailure)
         }
     }
@@ -165,7 +170,7 @@ class NativePackageStoreTest {
         val firstCode = code(bytes = MAX_NATIVE_EXTENSION_BYTES); val first = install(firstCode)
         val secondCode = code(id = "Other", bytes = MAX_NATIVE_EXTENSION_BYTES); install(secondCode)
         val thirdCode = code(id = "Overflow", bytes = 1); val offer = offer(thirdCode)
-        preferences.open(profile, thirdCode.packageKey).use { context ->
+        preferences.openStaged(profile, thirdCode.packageKey).use { context ->
             val consent = store.approve(store.review(context, offer, thirdCode))
             assertTrue(runCatching { store.commit(consent, NativeProfileDiscovery(profile, thirdCode, 0, sources(thirdCode))) }.isFailure)
             assertNull(store.parent(thirdCode.packageKey)); store.cancel(consent)
@@ -208,7 +213,7 @@ class NativePackageStoreTest {
     @Test fun configurationChangesRetirePendingConsentAndDamagedBindingsCannotLoad() = runBlocking<Unit> {
         val original = code(); val before = install(original)
         val update = code(8); val offer = offer(update)
-        preferences.open(profile, update.packageKey).use { context ->
+        preferences.openStaged(profile, update.packageKey).use { context ->
             val consent = store.approve(store.review(context, offer, update))
             preferences.open(profile, update.packageKey, NativePreferencePurpose.USER_SETTINGS).use {
                 it.getSharedPreferences("sdk", 0).edit().putBoolean("choice", true).apply()
@@ -229,7 +234,7 @@ class NativePackageStoreTest {
         val reviewed = metadata.offer(repository, metadata.page(repo).first().offerKey)
         metadata.remove(repository)
         assertEquals(before.authoritySha256, store.load(profile, owner).authoritySha256)
-        preferences.open(profile, code.packageKey).use { context ->
+        preferences.openStaged(profile, code.packageKey).use { context ->
             assertTrue(runCatching { store.review(context, reviewed, code) }.isFailure)
         }
     }
@@ -237,7 +242,7 @@ class NativePackageStoreTest {
     @Test fun sourceAdmissionCountsWholeBundlesAcrossParentsRatherThanOnlyPackageCount() = runBlocking<Unit> {
         val first = code(); install(first, 128)
         val additional = code(id = "Additional"); val offer = offer(additional)
-        preferences.open(profile, additional.packageKey).use { context ->
+        preferences.openStaged(profile, additional.packageKey).use { context ->
             val consent = store.approve(store.review(context, offer, additional))
             assertTrue(runCatching { store.commit(consent, NativeProfileDiscovery(profile, additional, 0, sources(additional, 1))) }.isFailure)
             assertNull(store.parent(additional.packageKey)); store.cancel(consent)

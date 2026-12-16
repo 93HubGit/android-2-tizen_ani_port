@@ -39,6 +39,7 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
         migrateLegacyToken()
         return prefs.getString(slotKey, null)?.let(::decrypt)
     }
+    internal fun isPresent(): Boolean = prefs.contains(slotKey)
 
     fun save(token: String) {
         write(encrypt(token))
