@@ -1,17 +1,14 @@
 package com.anilili.playback
 
-import androidx.media3.common.Format
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.source.*
-import androidx.media3.extractor.ExtractorsFactory
-import androidx.media3.extractor.text.DefaultSubtitleParserFactory
-import androidx.media3.extractor.text.SubtitleExtractor
 
 /** Reuse the existing player/data-source/DRM owners for typed split video and external audio. */
 @UnstableApi
+@Suppress("DEPRECATION")
 internal class SourceMediaSourceFactory(private val delegate: MediaSource.Factory, private val dataSource: DataSource.Factory,
     private val activeSource: () -> String?) : MediaSource.Factory by delegate {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
@@ -34,17 +31,10 @@ internal class SourceMediaSourceFactory(private val delegate: MediaSource.Factor
             sources += delegate.createMediaSource(item)
         }
         local.subtitleConfigurations.forEach { subtitle ->
-            val format = Format.Builder().setSampleMimeType(subtitle.mimeType).setLanguage(subtitle.language)
-                .setLabel(subtitle.label).setSelectionFlags(subtitle.selectionFlags).setRoleFlags(subtitle.roleFlags).setId(subtitle.id).build()
-            val parsers = DefaultSubtitleParserFactory()
-            require(parsers.supportsFormat(format)) { "Source subtitle format unavailable" }
-            val cues = format.buildUpon().setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES).setCodecs(format.sampleMimeType)
-                .setCueReplacementBehavior(parsers.getCueReplacementBehavior(format)).build()
-            val extractors = ExtractorsFactory { arrayOf(SubtitleExtractor(parsers.create(format), null)) }
-            sources += ProgressiveMediaSource.Factory(dataSource, extractors)
-                .enableLazyLoadingWithSingleTrack(SubtitleExtractor.TRACK_ID, cues)
-                .setLoadErrorHandlingPolicy(StreamRefusalLoadErrorPolicy())
-                .createMediaSource(MediaItem.fromUri(subtitle.uri))
+            // Public Media3 path advertises tracks without downloading every language at prepare.
+            // The existing text renderer explicitly accepts both this format and modern cue tracks.
+            sources += SingleSampleMediaSource.Factory(dataSource).setLoadErrorHandlingPolicy(StreamRefusalLoadErrorPolicy())
+                .createMediaSource(subtitle, C.TIME_UNSET)
         }
         return if (sources.size == 1) main else MergingMediaSource(true, false, *sources.toTypedArray())
     }
