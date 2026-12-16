@@ -26,6 +26,7 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     val state by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
     val installing by vm.installing.collectAsState()
+    val nativeInstall by vm.nativeInstallState.collectAsState()
     val choices by SettingsStore.extensionSourceChoices.collectAsState()
     val disabledBuiltIns by SettingsStore.disabledProviders.collectAsState()
     val autoUpdates by SettingsStore.extensionAutoUpdates.collectAsState()
@@ -39,6 +40,7 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     var adding by rememberSaveable { mutableStateOf(false) }
     var addingNative by rememberSaveable { mutableStateOf(false) }
     var nativePackages by rememberSaveable { mutableStateOf<String?>(null) }
+    var installedNative by rememberSaveable { mutableStateOf(false) }
     var removingNative by remember { mutableStateOf<NativeRepositoryState?>(null) }
     var install by remember { mutableStateOf<SourceOffer?>(null) }
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
@@ -56,7 +58,7 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     val visible by produceState<List<SourceInventoryItem>>(emptyList(), state.items, category, query, installedOnly, language) {
         value = withContext(Dispatchers.Default) { state.items.filter { it.matches(category, query, installedOnly, language) } }
     }
-    DisposableEffect(vm) { onDispose { vm.stopTests() } }
+    DisposableEffect(vm) { onDispose { vm.stopTests(); vm.leaveNative() } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -188,6 +190,7 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
         }
         MidnightQuietAction("Add repository", { repositories = false; adding = true })
         MidnightQuietAction("Add native repository", { repositories = false; addingNative = true })
+        MidnightQuietAction("Installed native packages", { repositories = false; installedNative = true })
         MidnightFilledAction("Done", { repositories = false })
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
@@ -252,6 +255,10 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
                         description = if (primary.installation == null) "Choose the already installed source as the owner to keep." else "Saved media and source choices remain.")
                 }
             })
+    }
+    if (installedNative) NativeInstalledPackagesDialog(state.inventoryRevision, busy, vm, { installedNative = false })
+    if (nativeInstall.working || nativeInstall.review != null || nativeInstall.discovery != null || nativeInstall.message != null) {
+        NativeSourceInstallDialog(nativeInstall, vm)
     }
 }
 @Composable

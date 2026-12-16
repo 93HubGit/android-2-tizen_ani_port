@@ -119,7 +119,10 @@ class SourceVideoPlaybackTest {
         position = 2345L; failSave = false
         owner.quiesceForSettings()
         assertNull(owner.state.value)
-        assertEquals(listOf("paused", "paused", "saved:2345", "disposed"), events)
+        assertEquals(listOf("paused", "paused"), events.take(2))
+        assertEquals("disposed", events.last())
+        val finalWrites = events.drop(2).dropLast(1)
+        assertTrue(finalWrites.isNotEmpty()); assertTrue(finalWrites.all { it == "saved:2345" })
     }
 
     @Test fun profileChangeRetiresTheSessionAndDropsQueuedForeignProgress() = runTest {

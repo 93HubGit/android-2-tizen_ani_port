@@ -53,6 +53,8 @@ class NativePackageInstallerTest {
             .body(bytes.toResponseBody()).build()
     }.build()
     @Before fun open() = runBlocking<Unit> {
+        // Give this in-process Binder fixture the positive caller PID required by the real host.
+        org.robolectric.shadows.ShadowProcess.setPid(202)
         context.deleteDatabase("native-installer.db")
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         database = MediaDatabase(context, "native-installer.db")
@@ -468,5 +470,88 @@ class NativePackageInstallerTest {
             withTimeout(5000) { visit.awaitClosed() }
             assertTrue(packages.runtimeLeases().isEmpty())
         } finally { present.set(false); connection?.close(); lifetime.coroutineContext.job.cancelAndJoin() }
+    }
+
+    @Test fun installFlowSeparatesByteReviewCodeConsentAndFinalPublicationAndIgnoresOldDismissals() = runBlocking<Unit> {
+        val flow = NativeSourceInstallFlow(installer) { profile }
+        flow.reviewOffer(offer)
+        val first = flow.state.value
+        assertNotNull(first.review); assertEquals(0, loads); assertNull(packages.parent(packageKey))
+        flow.cancel(first.ticket)
+        assertNull(flow.state.value.review)
+        assertTrue(File(context.noBackupFilesDir, "native-extensions").listFiles()!!.isEmpty())
+        flow.reviewOffer(offer)
+        val next = flow.state.value
+        assertTrue(next.ticket > first.ticket)
+        flow.cancel(first.ticket)
+        assertSame(next.review, flow.state.value.review)
+        flow.discover(next.ticket)
+        assertEquals(1, loads); assertNull(packages.parent(packageKey))
+        val discovery = requireNotNull(flow.state.value.discovery)
+        assertEquals(2, discovery.discovery.sources.size)
+        flow.commit(next.ticket, mapOf("unreviewed-selector" to "identity"))
+        assertSame(discovery, flow.state.value.discovery); assertNotNull(flow.state.value.message)
+        assertFalse(flow.state.value.working); assertNull(packages.parent(packageKey))
+        flow.commit(next.ticket, emptyMap())
+        assertNull(flow.state.value.discovery); assertTrue(packages.parent(packageKey)!!.active)
+        assertEquals(2, packages.installedSources(profile).size)
+        assertNotNull(sdkLogin())
+        val originalOwners = packages.installedSources(profile).map { it.source.ownerKey }.toSet()
+        val beforeDownloads = downloads
+        flow.reviewInstalled(requireNotNull(packages.parent(packageKey)), reuseApproval = true)
+        assertTrue(flow.state.value.reuseApproval)
+        flow.discover(flow.state.value.ticket, existingGrant = true)
+        flow.commit(flow.state.value.ticket, emptyMap())
+        assertEquals(beforeDownloads, downloads)
+        assertEquals(originalOwners, packages.installedSources(profile).map { it.source.ownerKey }.toSet())
+    }
+
+    @Test fun installFlowCannotSubstituteRediscoveryForInitialCodeApproval() = runBlocking<Unit> {
+        val flow = NativeSourceInstallFlow(installer) { profile }
+        flow.reviewOffer(offer)
+        val ticket = flow.state.value.ticket
+        flow.discover(ticket, existingGrant = true)
+        assertEquals(0, loads); assertNull(packages.parent(packageKey))
+        assertNull(flow.state.value.review); assertNull(flow.state.value.discovery)
+        assertNotNull(flow.state.value.message); assertFalse(flow.state.value.working)
+    }
+
+    @Test fun cancellingInstallFlowWaitsForOwnedDiscoveryAndRetiresTheOriginalReview() = runBlocking<Unit> {
+        val flow = NativeSourceInstallFlow(installer) { profile }
+        flow.reviewOffer(offer)
+        val ticket = flow.state.value.ticket
+        val capture = com.anilili.data.extensions.fixture.NativeFixtureCapture
+        val entered = java.util.concurrent.CountDownLatch(1); val gate = java.util.concurrent.CountDownLatch(1)
+        capture.loadEntered = entered; capture.loadGate = gate
+        val discovery = async(Dispatchers.Default) { flow.discover(ticket) }
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val cancelled = async(Dispatchers.Default) { flow.cancel(ticket) }
+            assertNull(withTimeoutOrNull(100) { cancelled.await() })
+            assertTrue(flow.state.value.working)
+            gate.countDown()
+            withTimeout(5000) { cancelled.await(); discovery.join() }
+            assertTrue(discovery.isCancelled)
+            assertNull(flow.state.value.review); assertNull(flow.state.value.discovery); assertFalse(flow.state.value.working)
+            assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+            assertEquals(1, packages.collectFiles(files))
+        } finally {
+            gate.countDown(); capture.loadGate = null; capture.loadEntered = null
+            discovery.cancelAndJoin(); flow.cancel(ticket)
+        }
+    }
+
+    @Test fun installFlowCannotPublishThePreviousProfilesPendingReview() = runBlocking<Unit> {
+        val flow = NativeSourceInstallFlow(installer) { profile }
+        flow.reviewOffer(offer)
+        val ticket = flow.state.value.ticket
+        profile = "other"
+        flow.discover(ticket)
+        assertEquals(0, loads); assertNull(packages.parent(packageKey))
+        assertNull(flow.state.value.review); assertNull(flow.state.value.discovery)
+        assertFalse(flow.state.value.working); assertNotNull(flow.state.value.message)
+        assertTrue(packages.installedSources(profile).isEmpty())
+        profile = "viewer"
+        assertTrue(packages.installedSources(profile).isEmpty())
     }
 }

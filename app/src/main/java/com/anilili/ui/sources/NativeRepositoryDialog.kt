@@ -76,6 +76,7 @@ internal fun NativeRepositoryPackagesDialog(repository: NativeRepositoryState, r
                 Text("Version ${offer.declaredVersion?.takeIf { it >= 0 } ?: "unknown"} · ${offer.language ?: "language unspecified"}", style = MaterialTheme.typography.bodySmall)
                 Text(offer.tvTypes.joinToString(), style = MaterialTheme.typography.bodySmall)
                 Text(if (offer.explicitPackageIdentity) "Unverified native package" else "Unverified package with legacy name identity", style = MaterialTheme.typography.bodySmall)
+                MidnightQuietAction("Review package", { vm.reviewNativePackage(repository, offer) }, enabled = offer.packageKey !in busy)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

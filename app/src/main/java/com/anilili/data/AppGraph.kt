@@ -126,6 +126,9 @@ object AppGraph {
     internal val sourceGroups by lazy { com.anilili.data.library.SourceGroupStore(mediaDatabase) }
     internal val sourceLists by lazy { com.anilili.data.library.SourceListStore(mediaDatabase) }
     private val sourceProgressScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    internal fun cleanupNativeSources(action: suspend () -> Unit) {
+        sourceProgressScope.launch(Dispatchers.IO) { action() }
+    }
     private fun sourceProgressStamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
     private val sourceNovelProgressHolder = lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {

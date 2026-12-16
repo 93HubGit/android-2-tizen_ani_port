@@ -27,6 +27,8 @@ class TrustedNativeFixturePlugin : Plugin() {
 
     override fun load(context: Context) {
         owner = context
+        NativeFixtureCapture.loadEntered?.countDown()
+        NativeFixtureCapture.loadGate?.let { check(it.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "fixture load gate timed out" } }
         val prefs = context.getSharedPreferences("native_fixture", Context.MODE_PRIVATE)
         if (prefs.getBoolean("settings_ui", false)) openSettings = { ui ->
             check(ui is android.app.Activity) { "Settings need the actual Activity" }

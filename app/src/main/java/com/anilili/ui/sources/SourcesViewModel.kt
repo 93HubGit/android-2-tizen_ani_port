@@ -6,6 +6,7 @@ import com.anilili.BuildConfig
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.*
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.profiles.Profiles
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -30,9 +31,16 @@ internal class SourcesViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     private val verified = mutableMapOf<String, CachedExtensionRepository>()
     private val nativeInventory = NativeRepositoryInventory(registry)
+    private val nativeFlowHolder = lazy { NativeSourceInstallFlow({ AppGraph.nativePackageInstaller }) { Profiles.activeId.value ?: "default" } }
+    val nativeInstallState get() = nativeFlowHolder.value.state
     private var test: Job? = null
 
     init {
+        val originalProfile = Profiles.activeId.value
+        viewModelScope.launch {
+            var previous = originalProfile
+            Profiles.activeId.collect { if (it != previous) { previous = it; leaveNative() } }
+        }
         viewModelScope.launch {
             SettingsStore.awaitLoaded()
             combine(registry.changes, SettingsStore.hideAdultContent) { _, _ -> Unit }.collectLatest {
@@ -84,6 +92,53 @@ internal class SourcesViewModel(
 
     suspend fun reviewNativeRepository(address: String) = nativeInventory.review(address)
     suspend fun nativeOffers(address: String, offset: Int) = registry.cloudStreamOffers(address, offset)
+
+    fun reviewNativePackage(repository: NativeRepositoryState, offer: CloudStreamPluginOffer) = action(offer.packageKey,
+        "Package metadata changed before review. Refresh its repository and try again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.reviewOffer(registry.reviewCloudStreamOffer(repository, offer.offerKey)) }
+    }
+    fun discoverNativePackage(ticket: Long) = action("native-review:$ticket", "Package approval changed. Review it again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.discover(ticket, existingGrant = nativeFlowHolder.value.state.value.reuseApproval) }
+    }
+    fun commitNativePackage(ticket: Long, choices: Map<String, String>) = action("native-review:$ticket", "Package identity review changed. Review it again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.commit(ticket, choices) }
+    }
+    fun cancelNativeReview(ticket: Long) {
+        if (!nativeFlowHolder.isInitialized()) return
+        AppGraph.cleanupNativeSources {
+            try { nativeFlowHolder.value.cancel(ticket) }
+            catch (_: Exception) { _state.update { it.copy(message = "Package review cleanup needs another attempt. Your installed sources and library are preserved.") } }
+        }
+    }
+    fun leaveNative() { if (nativeFlowHolder.isInitialized()) cancelNativeReview(nativeFlowHolder.value.state.value.ticket) }
+    override fun onCleared() { leaveNative(); super.onCleared() }
+
+    suspend fun nativePackageGroups(offset: Int) = AppGraph.nativePackages.packagePage(offset)
+    suspend fun installedNativeSources() = AppGraph.nativePackages.installedSources(Profiles.activeId.value ?: "default")
+    fun reviewInstalledNative(parent: NativeParentState, rollback: Boolean = false) = action(parent.packageKey,
+        "The installed package changed or its retained bytes are unavailable. Refresh and try again.") {
+        withContext(Dispatchers.IO) {
+            val reuse = !rollback && installedNativeSources().any { it.source.packageKey == parent.packageKey }
+            nativeFlowHolder.value.reviewInstalled(parent, rollback, reuse)
+        }
+    }
+    fun removeNativePackage(parent: NativeParentState) = action(parent.packageKey,
+        "The package changed before removal. Refresh and try again.") { AppGraph.nativePackages.uninstall(parent) }
+
+    fun openNativeSettings(installed: NativeInstalledPackage, open: (android.content.Intent) -> Unit) = action(installed.source.packageKey,
+        "Source settings could not finish or the package changed. Saved progress and settings are preserved.") {
+        var visit: NativeSettingsVisit? = null
+        try {
+            val opened = AppGraph.nativeSettingsBroker.open(installed.profileId, installed.installation.ownerKey).also { visit = it }
+            open(opened.intent)
+            opened.awaitClosed()
+            val current = AppGraph.nativePackages.load(installed.profileId, installed.installation.ownerKey)
+            check(current.authoritySha256 == installed.authoritySha256)
+            if (AppGraph.nativeSourcePreferences.configuration(installed.profileId, installed.source.packageKey) != installed.configurationRevision) {
+                withContext(Dispatchers.IO) { nativeFlowHolder.value.reviewInstalled(current.parent, reuseApproval = true) }
+            }
+        } finally { visit?.close() }
+    }
 
     fun addNativeRepository(proposal: NativeRepositoryProposal) = action(proposal.manifest.url,
         "Repository changed during review or could not be saved. Review it again.") { nativeInventory.add(proposal) }
