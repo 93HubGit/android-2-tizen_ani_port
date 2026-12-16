@@ -59,6 +59,9 @@ internal class NativePackageClient(private val files: NativeExtensionFiles, priv
         } catch (failure: Throwable) {
             // Also covers prompt cancellation after the timeout block produced a candidate.
             try { stage?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            // Closing a cancelled socket may throw IOException from the blocking IO thread.
+            // Preserve the caller's cancellation instead of failing its parent scope.
+            currentCoroutineContext().ensureActive()
             throw failure
         }
     }
