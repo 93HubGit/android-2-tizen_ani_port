@@ -1,0 +1,40 @@
+package com.anilili.data.extensions
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+internal enum class SourceMethod(val function: String, val fallback: String? = null) {
+    INFO("getInfo"), SETTINGS("getSettings"), HOME("getHome"), HOME_PAGE("getHomePage"),
+    POPULAR("popular"), SEARCH("search"), DETAIL("getDetail"), EPISODES("getEpisodes", "getChapters"),
+    STREAMS("getVideoSources"), PAGES("getPages"), CHAPTERS("getChapters", "getEpisodes"),
+    TEXT("getText", "getChapterContent");
+
+    val capability: String? get() = when (this) {
+        INFO -> null
+        SETTINGS -> "settings"
+        HOME, HOME_PAGE, POPULAR, SEARCH -> "search"
+        DETAIL -> "detail"
+        EPISODES -> "episodes"
+        STREAMS -> "streams"
+        PAGES -> "pages"
+        CHAPTERS -> "chapters"
+        TEXT -> "text"
+    }
+}
+
+internal class SourceMethodUnavailable(val method: SourceMethod) : IllegalStateException("Source method unavailable: ${method.function}")
+
+/** Engine calls retain the controller's installed authority, profile, configuration and route. */
+internal interface SourceSession {
+    suspend fun call(method: SourceMethod, arguments: JsonArray = JsonArray(emptyList()), timeoutMillis: Int = 15_000): JsonElement
+    suspend fun close()
+}
+
+/**
+ * Preparation must not execute source code or retain live engine work/handles before call.
+ * It cleans its own partial failure/cancellation; the controller rechecks authority before call.
+ */
+internal fun interface SourceSessionFactory {
+    suspend fun create(installed: InstalledExtensionPackage, settings: JsonObject): SourceSession
+}

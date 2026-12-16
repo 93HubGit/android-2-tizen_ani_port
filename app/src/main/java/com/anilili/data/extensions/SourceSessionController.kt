@@ -34,6 +34,7 @@ internal class SourceSessionController(
     private val playing: StateFlow<Boolean>,
     private val bootstrap: suspend () -> String,
     private val host: (ExtensionPackage) -> QuickJsSourceHost = { QuickJsHostBroker(it.sourceId) },
+    private val sessionFactory: SourceSessionFactory? = null,
 ) {
     private val limit = if (conservativeMemory) 1 else 2
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -49,7 +50,7 @@ internal class SourceSessionController(
         val use = Mutex()
         var references = 0
         var retiring = false
-        @Volatile var session: QuickJsSourceSession? = null
+        @Volatile var session: SourceSession? = null
         @Volatile var binding: Binding? = null
     }
     private data class Binding(val installation: InstalledExtensionSource, val authority: String, val configuration: String)
@@ -128,10 +129,7 @@ internal class SourceSessionController(
                             if (entry.binding != binding) {
                                 entry.session?.close()
                                 entry.session = null
-                                val sourceHost = host(installed.artifacts.source)
-                                try {
-                                    entry.session = QuickJsSourceSession(installed.artifacts.source, installed.artifacts.codeBytes(), bootstrap(), values, sourceHost)
-                                } catch (failure: Throwable) { sourceHost.close(); throw failure }
+                                entry.session = prepare(installed, values)
                                 entry.binding = binding
                             }
                             // A settings/approval change during preparation cannot start stale source code.
@@ -154,6 +152,14 @@ internal class SourceSessionController(
 
     suspend fun cancelRoute(route: String) {
         mutex.withLock { requests.values.filter { it.route == route }.forEach { it.job.cancel(SourceWorkCancelled()) } }
+    }
+
+    private suspend fun prepare(installed: InstalledExtensionPackage, values: JsonObject): SourceSession {
+        sessionFactory?.let { return it.create(installed, values) }
+        val sourceHost = host(installed.artifacts.source)
+        try {
+            return QuickJsSourceSession(installed.artifacts.source, installed.artifacts.codeBytes(), bootstrap(), values, sourceHost)
+        } catch (failure: Throwable) { sourceHost.close(); throw failure }
     }
 
     suspend fun close() = withContext(NonCancellable) {

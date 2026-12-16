@@ -101,7 +101,7 @@ class SourceSessionControllerTest {
         return registry.commitPackage(registry.stagePackage(publisher.base, source.identity, source.entrySha256, 7, 22, "armeabi-v7a"), 7, 22, "armeabi-v7a")
     }
 
-    private fun runtime(conservative: Boolean = true): SourceSessionController = SourceSessionController(
+    private fun runtime(conservative: Boolean = true, factory: SourceSessionFactory? = null): SourceSessionController = SourceSessionController(
         registry, conservative, 7, 22, "armeabi-v7a", { profile }, { it !in disabled },
         { configurations[it.baseUrl] ?: buildJsonObject { put("token", "$profile:${it.baseUrl}") } }, revision, playing,
         { File("src/main/assets/extensions/predecessor-bootstrap.js").readText() },
@@ -119,8 +119,30 @@ class SourceSessionControllerTest {
                 }
                 override fun close() { live.decrementAndGet() }
             }
-        },
+        }, sessionFactory = factory,
     ).also { controller = it }
+
+    @Test fun aPreparedBackendCannotRunAfterItsSourceWasDisabledDuringPreparation() = runBlocking<Unit> {
+        val prepared = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(); val closes = AtomicInteger()
+        val runtime = runtime(factory = SourceSessionFactory { installed, _ ->
+            assertEquals(first.ownerKey, installed.installation.ownerKey)
+            prepared.complete(Unit); release.await()
+            object : SourceSession {
+                override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement {
+                    calls.incrementAndGet(); return JsonPrimitive("must not execute")
+                }
+                override suspend fun close() { closes.incrementAndGet() }
+            }
+        })
+        val request = async { runCatching { runtime.call(first.ownerKey, "prepared-backend", SourceMethod.INFO) } }
+        withTimeout(5000) { prepared.await() }
+        disabled += first.ownerKey; revision.value++
+        release.complete(Unit)
+        assertTrue(withTimeout(5000) { request.await() }.isFailure)
+        assertEquals(0, calls.get()); assertEquals(1, closes.get())
+        assertEquals(0, created.get()); assertEquals(0, live.get())
+    }
 
     @After fun close() = runBlocking<Unit> {
         controller?.close()
