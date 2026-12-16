@@ -86,6 +86,25 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         return database.registryTransaction { parentRow(packageKey) }
     }
 
+    /** Public device code groups, including packages the current profile has not approved. */
+    suspend fun packagePage(offset: Int = 0): List<NativeParentState> {
+        require(offset in 0..256 && offset % 40 == 0)
+        return database.registryTransaction {
+            rawQuery("SELECT package_key FROM extension_native_packages WHERE active=1 ORDER BY native_id COLLATE NOCASE,package_key LIMIT 40 OFFSET ?", arrayOf(offset.toString())).use { rows ->
+                buildList { while (rows.moveToNext()) add(requireNotNull(parentRow(rows.getString(0)))) }
+            }
+        }
+    }
+
+    /** Only this profile's current exact-code grants. Inventory never loads provider classes. */
+    suspend fun installedSources(profile: String): List<NativeInstalledPackage> = database.registryTransaction {
+        preferences.requireActiveProfile(profile)
+        rawQuery("SELECT c.owner_key $NATIVE_ACTIVE_SOURCE_ROWS WHERE c.profile_id=? ORDER BY c.display_name COLLATE NOCASE,c.owner_key LIMIT 129", arrayOf(profile)).use { rows ->
+            require(rows.count <= 128) { "Native source inventory limit" }
+            buildList { while (rows.moveToNext()) add(installedRow(profile, rows.getString(0))) }
+        }
+    }
+
     suspend fun review(context: NativeSourcePreferences.NativePreferenceContext, offer: NativeRepositoryOfferState,
         code: NativePackageCode): NativeCodeReview {
         require(preferences.owns(context) && context.isStaged()); val stamp = context.stamp()
@@ -442,5 +461,6 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     private fun next(value: Long) = (value + 1).also { require(value in 0 until MAX_EXTENSION_INTEGER) }
 }
 
-internal const val NATIVE_ACTIVE_SOURCE_COUNT = "SELECT COUNT(DISTINCT c.owner_key) FROM extension_native_children c JOIN extension_native_packages p ON p.package_key=c.package_key AND p.active=1 JOIN extension_native_profile_bindings b ON b.profile_id=c.profile_id AND b.package_key=c.package_key AND b.revision=c.binding_revision AND b.code_sha256=p.current_sha256 JOIN extension_native_code_grants g ON g.profile_id=c.profile_id AND g.package_key=c.package_key AND g.code_sha256=p.current_sha256"
+private const val NATIVE_ACTIVE_SOURCE_ROWS = "FROM extension_native_children c JOIN extension_native_packages p ON p.package_key=c.package_key AND p.active=1 JOIN extension_native_profile_bindings b ON b.profile_id=c.profile_id AND b.package_key=c.package_key AND b.revision=c.binding_revision AND b.code_sha256=p.current_sha256 JOIN extension_native_code_grants g ON g.profile_id=c.profile_id AND g.package_key=c.package_key AND g.code_sha256=p.current_sha256"
+internal const val NATIVE_ACTIVE_SOURCE_COUNT = "SELECT COUNT(DISTINCT c.owner_key) $NATIVE_ACTIVE_SOURCE_ROWS"
 internal const val NATIVE_INSTALLED_BYTES = "SELECT COALESCE(SUM(artifact_bytes),0) FROM (SELECT MAX(s.artifact_bytes) AS artifact_bytes FROM extension_native_code_snapshots s JOIN extension_native_packages p ON p.package_key=s.package_key AND p.active=1 AND (s.code_sha256=p.current_sha256 OR s.code_sha256=p.previous_sha256) GROUP BY s.artifact_sha256)"

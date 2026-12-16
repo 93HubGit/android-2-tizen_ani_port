@@ -371,6 +371,30 @@ class NativePackageStoreTest {
         assertTrue(store.runtimeLeases().isEmpty())
     }
 
+    @Test fun nativeInventorySeparatesPublicCodeGroupsFromTheOriginalProfilesApprovedSources() = runBlocking<Unit> {
+        val code = code(); val first = install(code, 2, "First profile")
+        val originalOwners = store.installedSources(profile).map { it.source.ownerKey }.toSet()
+        assertEquals(2, originalOwners.size)
+        assertEquals(first.lifecycle, store.packagePage().single().lifecycle)
+        assertTrue(store.packagePage(40).isEmpty())
+        assertTrue(runCatching { store.packagePage(-1) }.isFailure)
+        assertTrue(runCatching { store.packagePage(1) }.isFailure)
+        profile = "other"
+        assertEquals(code.snapshotSha256, store.packagePage().single().currentCode!!.snapshotSha256)
+        assertTrue(store.installedSources(profile).isEmpty())
+        assertTrue(runCatching { store.installedSources("viewer") }.isFailure)
+        install(code, 1, "Second profile")
+        assertEquals("Second profile1", store.installedSources(profile).single().source.name)
+        val update = code(8)
+        val updated = install(update, 1, "Updated")
+        assertEquals(update.snapshotSha256, store.installedSources(profile).single().parent.currentCode!!.snapshotSha256)
+        profile = "viewer"
+        assertTrue(store.installedSources(profile).isEmpty()) // Existing old grants cannot approve new code.
+        assertEquals(updated.lifecycle, store.packagePage().single().lifecycle)
+        profile = "other"; store.uninstall(updated)
+        assertTrue(store.packagePage().isEmpty()); assertTrue(store.installedSources(profile).isEmpty())
+    }
+
     @Test fun runtimeReferencesAreBoundedAndDamagedOrForgedReceiptsCannotAuthorizeDeletion() = runBlocking<Unit> {
         val code = code(); val instance = java.util.UUID.randomUUID().toString()
         fun lease() = NativeRuntimeLease(java.util.UUID.randomUUID().toString(), code.packageKey, code.artifact, "fixture:settings", "armeabi-v7a", instance, clock)
