@@ -14,7 +14,7 @@ internal class SourceResourceAuthority(val installation: InstalledExtensionSourc
     override fun toString(): String = "SourceResourceAuthority"
 }
 
-internal class SourceCallResult(val installation: InstalledExtensionSource, val source: ExtensionPackage,
+internal class SourceCallResult(val installation: InstalledExtensionSource, val source: SourceDescriptor,
     val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement) {
     val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"

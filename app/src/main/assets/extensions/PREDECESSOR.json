@@ -64,21 +64,21 @@
       "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
       "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "bb3bc1dc4cead0388f8f3d37b5e7db2c229b0c62b4a42f3518a38e842d4b6b58"
+      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
       "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
       "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "bb3bc1dc4cead0388f8f3d37b5e7db2c229b0c62b4a42f3518a38e842d4b6b58"
+      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
       "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
       "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "bb3bc1dc4cead0388f8f3d37b5e7db2c229b0c62b4a42f3518a38e842d4b6b58"
+      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
@@ -1042,6 +1042,7 @@
     }
   ],
   "adaptations": [
+    "Expose catalogue-only SourceDescriptor metadata for native/HTTP/JS adapters while retaining signed v1 QuickJS parser, identity and artifact authority. Native catalogue origins require a canonical public uncredentialed HTTPS location and supported ecosystem, preserve engine/repository/source ownership and do not claim a publisher signature. Shared typed decoding keeps anime films in Anime and provider aliases unverified; native installation/consent/dispatch remain separate required work.",
     "Adapt media_item.dart379-432's Latin accent/ligature folding, ampersand spelling and Unicode letter/number preservation to the existing shared native provider title matcher. Use one StringBuilder pass and a cached Unicode pattern; retain native ranking/season selection and all canonical identity/progress/tracker authorities. Keep Kartoons' existing broader outgoing-query folding and Xfdm's exact Bangumi gate. This is title-comparison normalization, not source title deduplication or permission to trust claimed metadata IDs.",
     "Connect native content selection to cached installed-source Home, source catalogue results and source-library paging/count predicates while retaining the existing Anime Home. Keep raw source pagination when a mode filters a page empty, validate declared Manhwa/Webtoon formats without name/language guesses, and keep scoped/legacy list visibility and assignment choices separate. Apply the latest typed result before age/classification filtering so an old visible row cannot survive a corrected adult/unknown/foreign-format result. Existing original-source, progress, account and bounded-cache contracts remain intact. The far-right selector, contextual root My List/search/TV actions and remaining migration/parity gates are separate required integration work.",
     "Preserve an already declared Manhwa/Webtoon or other format when the same typed source title's detail payload omits it. Explicit detail classification remains authoritative, different title/kind/origin identities are never inherited, and decoded chapter references retain the selected title's format. Native decoder and durable source-binding/reopen regressions cover this correction for the forthcoming contextual content-mode consumers; no canonical media ID or tracker authority changes.",
