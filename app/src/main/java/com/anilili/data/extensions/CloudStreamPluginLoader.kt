@@ -45,6 +45,7 @@ internal class CloudStreamPluginLoader(
     internal class Loaded internal constructor(private val providers: List<MainAPI>, private val settings: Boolean) {
         fun describe(code: NativePackageCode, discriminators: Map<String, String> = emptyMap()): List<NativeSourceDescription> =
             describeCloudStreamSources(code, providers, settings, discriminators)
+        fun discover(code: NativePackageCode): NativeDiscoveryDraft = discoverCloudStreamSources(code, providers, settings)
         suspend fun call(source: NativeSourceDescription, method: SourceMethod, arguments: JsonArray) = cloudStreamCall(
             requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == source.selector.className && provider.name == source.selector.name
                 && extensionSha256(provider.mainUrl.toByteArray(Charsets.UTF_8)) == source.selector.mainUrlSha256 }) {

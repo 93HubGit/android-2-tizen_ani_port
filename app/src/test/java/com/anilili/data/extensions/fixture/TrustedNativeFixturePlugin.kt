@@ -32,6 +32,9 @@ class TrustedNativeFixturePlugin : Plugin() {
         check(!prefs.getBoolean("needs_resources", false) || resources != null)
         registerMainAPI(First())
         registerMainAPI(Second())
+        if (prefs.getBoolean("repeat_provider_class", false)) registerMainAPI(First().apply {
+            name = "Configured clone"; mainUrl = "https://clone.example.invalid"
+        })
         registerExtractorAPI(Extractor())
         if (prefs.getBoolean("invalidate_on_load", false)) prefs.edit().putBoolean("valid", false).commit()
         check(!prefs.getBoolean("throw_load", false)) { "fixture load failure" }

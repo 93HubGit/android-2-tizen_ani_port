@@ -22,12 +22,31 @@ internal class NativeInstallReview internal constructor(internal val owner: Nati
     override fun toString() = "NativeInstallReview"
 }
 
+/** Retains the original staged settings/consent while UI chooses identities; contains no SDK objects.
+ * The UI owner must await cancel on dismissal, including route/profile disposal.
+ */
+internal class NativeDiscoveryReview internal constructor(internal val owner: NativePackageInstaller,
+    internal val installation: NativeInstallReview, internal val consent: NativeCodeConsent, val discovery: NativeDiscoveryDraft) {
+    private val claimed = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+    val code get() = installation.code
+    internal fun claim(expected: NativePackageInstaller) {
+        check(owner === expected && !closed.get() && claimed.compareAndSet(false, true)) { "Native discovery was retired or consumed" }
+    }
+    suspend fun cancel() {
+        if (!closed.compareAndSet(false, true)) return
+        withContext(NonCancellable) { try { owner.cancel(consent) } finally { installation.close() } }
+    }
+    override fun toString() = "NativeDiscoveryReview"
+}
+
 /** Shared admission, exact-byte consent, private discovery and atomic registry publication. */
 internal class NativePackageInstaller(private val registry: ExtensionRepositoryRegistry, private val packages: NativePackageStore,
     private val admission: SourcePackageInstaller, private val preferences: NativeSourcePreferences,
     private val files: NativeExtensionFiles, private val client: NativePackageClient, private val loader: CloudStreamPluginLoader,
     private val activeProfile: () -> String) {
     internal fun discard(review: NativeCodeReview) = packages.discard(review)
+    internal suspend fun cancel(consent: NativeCodeConsent) = packages.cancel(consent)
 
     suspend fun review(offer: NativeRepositoryOfferState): NativeInstallReview {
         var prepared: NativeInstallReview? = null
@@ -59,13 +78,12 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
     }
 
     /** UI must display exact bytes/hash, source origin and app-permission warning before this action. */
-    suspend fun approve(review: NativeInstallReview, discriminators: Map<String, String> = emptyMap()): NativeParentState {
+    suspend fun discoverApproved(review: NativeInstallReview): NativeDiscoveryReview {
         review.claim(this)
         var consent: NativeCodeConsent? = null
+        var prepared: NativeDiscoveryReview? = null
         var failure: Throwable? = null
         try { return admission.nativeWork(review.code.packageKey) {
-            require(discriminators.size <= 128)
-            val choices = discriminators.toMap()
             val context = review.review.context
             context.requireStamp(review.review.stamp); context.rebaseStagedBeforeExecution()
             val approved = packages.approve(review.review).also { consent = it }
@@ -77,16 +95,50 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
             NativeSourceNetwork(context).use { network ->
                 val discovery = loader.withPlugin(archive, code.packageKey, context,
                     requireCurrent = { context.requireStamp(review.review.stamp); packages.requireConsent(approved) }, network = network.client) { loaded ->
-                    NativeProfileDiscovery(review.review.stamp.profileId, code, review.review.stamp.configurationRevision,
-                        loaded.describe(code, choices))
+                    loaded.discover(code)
                 }
-                packages.commit(approved, discovery)
+                NativeDiscoveryReview(this@NativePackageInstaller, review, approved, discovery).also { prepared = it }
             }
-        } } catch (error: Throwable) { failure = error; throw error }
+        } } catch (error: Throwable) {
+            failure = error
+            // Prompt cancellation can discard the completed admission result.
+            try { prepared?.cancel() } catch (cleanup: Throwable) { error.addSuppressed(cleanup) }
+            throw error
+        }
         finally { withContext(NonCancellable) {
-            try { consent?.let { packages.cancel(it) } }
-            catch (cleanup: Throwable) { if (failure != null) failure.addSuppressed(cleanup) else throw cleanup }
-            finally { review.close() }
+            if (prepared == null) {
+                try { consent?.let { packages.cancel(it) } }
+                catch (cleanup: Throwable) { if (failure != null) failure.addSuppressed(cleanup) else throw cleanup }
+                finally { review.close() }
+            }
         } }
+    }
+
+    /** Final identity choice action. No repeated download or SDK execution. */
+    suspend fun commit(review: NativeDiscoveryReview, discriminators: Map<String, String> = emptyMap()): NativeParentState {
+        require(review.owner === this)
+        // Invalid/missing choices leave the dialog and consent available for correction.
+        val sources = review.discovery.finish(discriminators.toMap())
+        review.claim(this)
+        var failure: Throwable? = null
+        try { return admission.nativeWork(review.code.packageKey) {
+            val original = review.installation.review
+            original.context.requireStamp(original.stamp); packages.requireConsent(review.consent)
+            packages.commit(review.consent, NativeProfileDiscovery(original.stamp.profileId, original.code,
+                original.stamp.configurationRevision, sources))
+        } } catch (error: Throwable) { failure = error; throw error }
+        finally {
+            try { review.cancel() } catch (cleanup: Throwable) { if (failure != null) failure.addSuppressed(cleanup) else throw cleanup }
+        }
+    }
+
+    suspend fun approve(review: NativeInstallReview, discriminators: Map<String, String> = emptyMap()): NativeParentState {
+        val discovered = discoverApproved(review)
+        var failure: Throwable? = null
+        try { return commit(discovered, discriminators) }
+        catch (error: Throwable) { failure = error; throw error }
+        finally {
+            try { discovered.cancel() } catch (cleanup: Throwable) { if (failure != null) failure.addSuppressed(cleanup) else throw cleanup }
+        }
     }
 }

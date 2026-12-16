@@ -127,6 +127,63 @@ class NativePackageInstallerTest {
         assertTrue(installer.approve(installer.review(offer)).active); assertNotNull(sdkLogin())
     }
 
+    @Test fun repeatedClassIdentityDialogCanCorrectChoicesAndCommitWithoutRepeatingExecution() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("repeat_provider_class", true).commit() }
+        val discovered = installer.discoverApproved(installer.review(offer))
+        try {
+            assertEquals(1, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+            assertEquals(3, discovered.discovery.sources.size); assertEquals(2, discovered.discovery.requiredChoices.size)
+            assertTrue(runCatching { installer.commit(discovered) }.isFailure)
+            assertTrue(runCatching { installer.commit(discovered, discovered.discovery.requiredChoices.associateWith { "same" }) }.isFailure)
+            assertEquals(1, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+            val choices = discovered.discovery.sources.filter { it.selector.fingerprint in discovered.discovery.requiredChoices }
+                .associate { it.selector.fingerprint to if (it.name == "Configured clone") "custom-slot" else "original-slot" }
+            val expected = discovered.discovery.finish(choices)
+            val parent = installer.commit(discovered, choices)
+            assertTrue(parent.active); assertEquals(1, loads); assertNotNull(sdkLogin())
+            expected.forEach { assertEquals(it.sourceId, packages.load(profile, it.ownerKey).source.sourceId) }
+            assertTrue(runCatching { installer.commit(discovered, choices) }.isFailure)
+        } finally { discovered.cancel(); discovered.cancel() }
+        database.registryTransaction { rawQuery("SELECT COUNT(*) FROM extension_native_pending_approvals", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) } }
+    }
+
+    @Test fun cancellingDiscoveryDiscardsStagedSdkWritesAndReleasesPendingArtifactReference() = runBlocking<Unit> {
+        val discovered = installer.discoverApproved(installer.review(offer))
+        assertEquals(1, loads); assertNull(sdkLogin()); assertNull(packages.parent(packageKey))
+        assertEquals(0, packages.collectFiles(files))
+        discovered.cancel(); discovered.cancel()
+        assertTrue(runCatching { installer.commit(discovered) }.isFailure)
+        assertNull(sdkLogin()); assertNull(packages.parent(packageKey)); assertEquals(1, loads)
+        assertEquals(1, packages.collectFiles(files))
+        database.registryTransaction { rawQuery("SELECT COUNT(*) FROM extension_native_pending_approvals", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) } }
+    }
+
+    @Test fun changedOfferOrProfileAfterDiscoveryCannotCommitItsOldBinding() = runBlocking<Unit> {
+        val oldOffer = installer.discoverApproved(installer.review(offer))
+        refreshOffer()
+        assertTrue(runCatching { installer.commit(oldOffer) }.isFailure)
+        val oldProfile = installer.discoverApproved(installer.review(offer))
+        profile = "other"
+        try { assertTrue(runCatching { installer.commit(oldProfile) }.isFailure) }
+        finally { profile = "viewer"; oldOffer.cancel(); oldProfile.cancel() }
+        assertNull(sdkLogin()); assertNull(packages.parent(packageKey)); assertEquals(2, loads)
+        database.registryTransaction { rawQuery("SELECT COUNT(*) FROM extension_native_pending_approvals", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) } }
+    }
+
+    @Test fun discoverySnapshotRetainsIdentityChoicesAfterProvidersChangeAndRejectsIndistinguishableClones() {
+        val code = NativePackageCode(repo, "Fixture", true, NativeExtensionArtifact(100, "a".repeat(64)), prefix, 7, false)
+        fun clone(label: String) = object : MainAPI() { override var name = label; override var mainUrl = "https://$label.example" }
+        val one = clone("one"); val two = clone("two")
+        val draft = discoverCloudStreamSources(code, listOf(one, two), false)
+        one.name = "changed"; one.mainUrl = "https://changed.example"
+        val choices = draft.sources.associate { it.selector.fingerprint to it.name }
+        val found = draft.finish(choices)
+        assertEquals(setOf("one", "two"), found.map { it.name }.toSet())
+        assertEquals(setOf("one", "two"), found.map { it.discriminator }.toSet())
+        assertTrue(runCatching { discoverCloudStreamSources(code, listOf(two, two), false) }.isFailure)
+        assertTrue(runCatching { draft.finish(choices + ("f".repeat(64) to "unused")) }.isFailure)
+    }
+
     @Test fun changedListOrProfileCannotExecutePreviouslyReviewedBytes() = runBlocking<Unit> {
         val stale = installer.review(offer); refreshOffer()
         assertTrue(runCatching { installer.approve(stale) }.isFailure); assertEquals(0, loads)
