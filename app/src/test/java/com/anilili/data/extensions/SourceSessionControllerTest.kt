@@ -458,6 +458,48 @@ class SourceSessionControllerTest {
         assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
     }
 
+    @Test fun sourceSettingsDrainActiveAndQueuedWorkAndCannotReleaseAnotherBarrier() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val receipt = runtime.callWithReceipt(first.ownerKey, "receipt-before-settings", SourceMethod.INFO)
+        val active = async { search(runtime, first, "hold-settings") }; assertEquals("hold-settings", next())
+        val queued = async(start = CoroutineStart.UNDISPATCHED) { search(runtime, second, "queued-settings") }
+        val settings = withTimeout(5000) { runtime.freezeForSettings() }
+        cancelled(active); cancelled(queued); assertEquals(0, live.get())
+        assertTrue(runCatching { runtime.call(first.ownerKey, "settings-open", SourceMethod.INFO) }.isFailure)
+        assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
+        runtime.pauseForProfileSwitch()
+        settings.release()
+        assertTrue(runCatching { runtime.call(first.ownerKey, "profile-still-paused", SourceMethod.INFO) }.isFailure)
+        runtime.resumeAfterFailedProfileSwitch()
+        runtime.requireCurrent(receipt)
+        val another = runtime.freezeForSettings()
+        settings.release() // Late disposal of the old visit cannot resume this new visit.
+        assertTrue(runCatching { runtime.call(first.ownerKey, "second-settings-open", SourceMethod.INFO) }.isFailure)
+        another.release()
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "settings-closed", SourceMethod.INFO))
+    }
+
+    @Test fun cancellingSettingsAdmissionStillWaitsForSourceCleanupBeforeUnfreezing() = runBlocking<Unit>(Dispatchers.Default) {
+        val cleanup = CompletableDeferred<Unit>(); val releaseCleanup = CompletableDeferred<Unit>()
+        val called = CompletableDeferred<Unit>(); val hold = java.util.concurrent.atomic.AtomicBoolean(true)
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement {
+                if (!hold.get()) return JsonPrimitive("fresh")
+                called.complete(Unit); awaitCancellation()
+            }
+            override suspend fun close() { cleanup.complete(Unit); releaseCleanup.await() }
+        } })
+        val active = async { runtime.call(first.ownerKey, "hold-cleanup", SourceMethod.INFO) }
+        withTimeout(5000) { called.await() }
+        val settings = async { runtime.freezeForSettings() }
+        withTimeout(5000) { cleanup.await() }
+        settings.cancel()
+        assertTrue(runCatching { runtime.call(second.ownerKey, "cleanup-still-running", SourceMethod.INFO) }.isFailure)
+        hold.set(false); releaseCleanup.complete(Unit)
+        withTimeout(5000) { settings.join() }; cancelled(active)
+        assertEquals(JsonPrimitive("fresh"), runtime.call(first.ownerKey, "after-cancelled-settings", SourceMethod.INFO))
+    }
+
     @Test fun aQueuedTimeoutLeavesTheActiveSourceAloneAndCloseDrainsAllContexts() = runBlocking<Unit> {
         val runtime = runtime()
         val active = async { search(runtime, first, "hold-active") }

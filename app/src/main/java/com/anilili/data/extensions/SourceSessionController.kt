@@ -48,6 +48,12 @@ internal class SourceSessionController(
     private val requests = linkedMapOf<Job, Request>()
     @Volatile private var closed = false
     @Volatile private var paused = false
+    @Volatile private var settingsOwner: Any? = null
+
+    private fun requireAvailable() {
+        check(!closed && !paused) { "Source controller is unavailable during profile handoff" }
+        check(settingsOwner == null) { "Close source settings before browsing or playback" }
+    }
 
     private class Entry(val key: Pair<String, String>) {
         val use = Mutex()
@@ -121,11 +127,11 @@ internal class SourceSessionController(
     }
 
     suspend fun requireCurrent(result: SourceResourceAuthority) {
-        check(!closed && !paused) { "Source controller is unavailable during profile handoff" }
+        requireAvailable()
         check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)
             && installedAuthority(result.installation.ownerKey) == result.authoritySha256
             && configuration(configurationValues(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
-        check(!closed && !paused) { "Source controller changed during result validation" }
+        requireAvailable()
     }
 
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
@@ -142,7 +148,7 @@ internal class SourceSessionController(
                 val request = Request(currentCoroutineContext().job, profileId() to ownerKey, route, background)
                 check(expectedProfile == null || request.key.first == expectedProfile) { "Source request profile changed" }
                 mutex.withLock {
-                    check(!closed && !paused) { "Source controller is closed or paused for profile handoff" }
+                    requireAvailable()
                     if (background && playing.value) throw SourceWorkCancelled()
                     if (requests.size >= limit + 8) throw SourceQueueFull()
                     requests[request.job] = request
@@ -241,6 +247,29 @@ internal class SourceSessionController(
         if (!closed) { paused = false; signal() }
     }
 
+    /** Separate from the profile barrier: releasing settings never resumes a paused/closed profile.
+     * The product owner captures and flushes playback before freezing, then holds this through
+     * actual UI process death; changed configuration still requires same-code rediscovery before
+     * the native runtime accepts another source call. Cancellation drains before release too.
+     */
+    suspend fun freezeForSettings(): NativeSettingsAdmission {
+        val token = Any()
+        val jobs = mutex.withLock {
+            requireAvailable(); settingsOwner = token
+            requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
+        }
+        suspend fun releaseOwner() = withContext(NonCancellable) { mutex.withLock {
+            if (settingsOwner === token) { settingsOwner = null; signal() }
+        } }
+        try {
+            jobs.joinAll(); currentCoroutineContext().ensureActive()
+            return NativeSettingsAdmission { releaseOwner() }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { try { jobs.joinAll() } finally { releaseOwner() } }
+            throw failure
+        }
+    }
+
     private fun configuration(value: JsonObject): String = extensionSha256(extensionCanonical(value).also {
         extensionJson(it, 32768)
     })
@@ -255,7 +284,7 @@ internal class SourceSessionController(
             currentCoroutineContext().ensureActive()
             var granted: Entry? = null
             val version = mutex.withLock {
-                check(!closed && !paused) { "Source controller is closed or paused for profile handoff" }
+                requireAvailable()
                 val foreground = requests.values.any { !it.background && it.job.isActive }
                 if (!request.background || !foreground && !playing.value) {
                     val existing = entries[request.key]
