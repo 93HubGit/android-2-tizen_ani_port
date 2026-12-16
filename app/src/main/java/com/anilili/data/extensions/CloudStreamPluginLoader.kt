@@ -86,8 +86,10 @@ internal class CloudStreamPluginLoader(
                 val providerOwners = (before + beforeMapped).map { it to it.sourcePlugin }
                 val extractorOwners = beforeExtractors.map { it to it.sourcePlugin }
                 var instance: BasePlugin? = null
+                var registrations: Closeable? = null
                 var failure: Throwable? = null
                 try {
+                    registrations = CloudStreamApp.bindPluginRegistrations(loader, token)
                     val type = loader.loadClass(archive.pluginClassName)
                     require(type.classLoader === loader && BasePlugin::class.java.isAssignableFrom(type)) { "Native plugin class differs from the reviewed archive" }
                     requireCurrent(); currentCoroutineContext().ensureActive()
@@ -111,13 +113,18 @@ internal class CloudStreamPluginLoader(
                         catch (cleanup: Throwable) { failure?.addSuppressed(cleanup) ?: throw cleanup }
                         finally {
                             try {
-                                providerOwners.forEach { (provider, owner) -> provider.sourcePlugin = owner }
-                                extractorOwners.forEach { (extractor, owner) -> extractor.sourcePlugin = owner }
-                                APIHolder.allProviders.withLock { APIHolder.allProviders.clear(); APIHolder.allProviders.addAll(before) }
-                                APIHolder.apis = AtomicList(beforeMapped)
-                                APIHolder.apiMap = beforeMap
-                                extractorApis.withLock { extractorApis.clear(); extractorApis.addAll(beforeExtractors) }
-                            } finally { try { (loader as? Closeable)?.close() } finally { load?.close() } }
+                                // Retire and drain SDK mutations BEFORE restoring the snapshot.
+                                registrations?.close()
+                            } finally {
+                                try {
+                                    providerOwners.forEach { (provider, owner) -> provider.sourcePlugin = owner }
+                                    extractorOwners.forEach { (extractor, owner) -> extractor.sourcePlugin = owner }
+                                    APIHolder.allProviders.withLock { APIHolder.allProviders.clear(); APIHolder.allProviders.addAll(before) }
+                                    APIHolder.apis = AtomicList(beforeMapped)
+                                    APIHolder.apiMap = beforeMap
+                                    extractorApis.withLock { extractorApis.clear(); extractorApis.addAll(beforeExtractors) }
+                                } finally { try { (loader as? Closeable)?.close() } finally { load?.close() } }
+                            }
                         }
                     }
                 }

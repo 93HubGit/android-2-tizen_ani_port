@@ -10,6 +10,8 @@ import java.io.File
 import java.net.URLClassLoader
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.After
@@ -41,9 +43,11 @@ class CloudStreamPluginLoaderTest {
         files = NativeExtensionFiles(context)
         root = File(context.noBackupFilesDir, "native-extensions")
         prefs().edit().clear().putBoolean("valid", true).commit()
+        com.anilili.data.extensions.fixture.NativeFixtureCapture.owner = null
         APIHolder.allProviders.add(unrelated); APIHolder.addPluginMapping(unrelated)
     }
     @After fun clean() {
+        com.anilili.data.extensions.fixture.NativeFixtureCapture.owner = null
         assertTrue(APIHolder.allProviders.withLock { APIHolder.allProviders.any { it === unrelated } })
         assertFalse(APIHolder.allProviders.withLock { APIHolder.allProviders.any { it.javaClass.name.startsWith(prefix) } })
         assertFalse(APIHolder.apis.withLock { APIHolder.apis.any { it.javaClass.name.startsWith(prefix) } })
@@ -193,6 +197,72 @@ class CloudStreamPluginLoaderTest {
             assertEquals(extractors.size, afterExtractors.size); extractors.zip(afterExtractors).forEach { (a, b) -> assertSame(a, b) }
             assertEquals(owners, (providers + mapped).map { it.sourcePlugin })
             assertEquals(extractorOwners, extractors.map { it.sourcePlugin }); assertEquals(map, APIHolder.apiMap)
+        }
+    }
+
+    @Test fun unloadedOrFailedConstructorCannotRegisterAgainThroughSdkEvenInsideAnotherOwnedCall() = runBlocking<Unit> {
+        val archive = archive()
+        prefs().edit().putBoolean("capture_owner", true).commit()
+        loader().withPlugin(archive, packageOwner, context, ::current) {}
+        val retired = requireNotNull(com.anilili.data.extensions.fixture.NativeFixtureCapture.owner)
+        val providerCount = APIHolder.allProviders.size; val extractorCount = extractorApis.size
+        assertTrue(runCatching { retired.registerMainAPI(object : MainAPI() {}) }.isFailure)
+        assertTrue(runCatching { retired.registerExtractorAPI(com.lagradost.cloudstream3.extractors.Mediafire()) }.isFailure)
+        loader().withPlugin(archive, packageOwner, context, ::current) {
+            assertTrue(runCatching { retired.registerMainAPI(object : MainAPI() {}) }.isFailure)
+            val active = requireNotNull(com.anilili.data.extensions.fixture.NativeFixtureCapture.owner)
+            val failure = java.util.concurrent.atomic.AtomicReference<Boolean>()
+            val worker = Thread { failure.set(runCatching { active.registerMainAPI(object : MainAPI() {}) }.isFailure) }
+            worker.start(); worker.join(5000); assertFalse(worker.isAlive); assertEquals(true, failure.get())
+        }
+        prefs().edit().putBoolean("constructor_parent", true).putBoolean("throw_constructor", true).commit()
+        assertTrue(runCatching { loader().withPlugin(archive, packageOwner, context, ::current) {} }.isFailure)
+        val failed = requireNotNull(com.anilili.data.extensions.fixture.NativeFixtureCapture.owner)
+        assertNull(failed.filename)
+        assertTrue(runCatching { failed.registerMainAPI(object : MainAPI() {}) }.isFailure)
+        assertEquals(providerCount, APIHolder.allProviders.size); assertEquals(extractorCount, extractorApis.size)
+    }
+
+    @Test fun sdkRegistrationIsBoundedBeforePublicationAndRetiresBeforeRestoringTheRegistry() = runBlocking<Unit> {
+        prefs().edit().putBoolean("capture_owner", true).commit()
+        val before = APIHolder.allProviders.size; val beforeExtractors = extractorApis.size
+        loader().withPlugin(archive(), packageOwner, context, ::current) {
+            val plugin = requireNotNull(com.anilili.data.extensions.fixture.NativeFixtureCapture.owner)
+            repeat(126) { plugin.registerMainAPI(object : MainAPI() {}) }
+            assertTrue(runCatching { plugin.registerMainAPI(object : MainAPI() {}) }.isFailure)
+            repeat(255) { plugin.registerExtractorAPI(com.lagradost.cloudstream3.extractors.Mediafire()) }
+            assertTrue(runCatching { plugin.registerExtractorAPI(com.lagradost.cloudstream3.extractors.Mediafire()) }.isFailure)
+        }
+        assertEquals(before, APIHolder.allProviders.size); assertEquals(beforeExtractors, extractorApis.size)
+    }
+
+    @Test fun inFlightOwnedSdkMutationDrainsBeforeSnapshotRestore() = runBlocking<Unit> {
+        prefs().edit().putBoolean("capture_owner", true).commit()
+        val archive = archive(); val before = APIHolder.allProviders.size
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val actionDone = CompletableDeferred<Unit>()
+        val detachedOwner = SupervisorJob(); var mutation: Deferred<Unit>? = null
+        val loading = async(Dispatchers.Default) {
+            loader().withPlugin(archive, packageOwner, context, ::current) {
+                val plugin = requireNotNull(com.anilili.data.extensions.fixture.NativeFixtureCapture.owner)
+                mutation = CoroutineScope(currentCoroutineContext() + detachedOwner).async(Dispatchers.IO) {
+                    plugin.registerMainAPI(object : MainAPI() {
+                        override var name = "Draining fixture"
+                            get() { entered.countDown(); check(release.await(10, TimeUnit.SECONDS)); return field }
+                    })
+                }
+                check(withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) })
+                actionDone.complete(Unit)
+            }
+        }
+        try {
+            withTimeout(5000) { actionDone.await() }
+            assertFalse(loading.isCompleted)
+            release.countDown()
+            withTimeout(5000) { loading.await(); requireNotNull(mutation).await() }
+            assertEquals(before, APIHolder.allProviders.size)
+        } finally {
+            release.countDown(); detachedOwner.cancel()
+            withContext(NonCancellable) { loading.cancelAndJoin(); mutation?.cancelAndJoin() }
         }
     }
 }

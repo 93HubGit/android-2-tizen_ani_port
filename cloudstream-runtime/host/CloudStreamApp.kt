@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.Closeable
 
 /**
  * Clean-room stand-in for CloudStream's app-module `CloudStreamApp`.
@@ -36,6 +37,9 @@ class CloudStreamApp {
         }
 
         fun getContext(): Context? = currentPluginContext() ?: appContext
+
+        /** Call before constructor/static initialization; retire before releasing the loader. */
+        fun bindPluginRegistrations(loader: ClassLoader, token: String): Closeable = PluginRegistrations.bind(loader, token)
 
         /**
          * SDK globals permit one bound native call at a time. The caller supplies the approved

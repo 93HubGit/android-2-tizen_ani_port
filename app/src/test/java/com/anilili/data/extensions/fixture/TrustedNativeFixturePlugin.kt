@@ -12,6 +12,7 @@ class TrustedNativeFixturePlugin : Plugin() {
     init {
         val context = com.lagradost.cloudstream3.CloudStreamApp.getContext()
         val prefs = context?.getSharedPreferences("native_fixture", Context.MODE_PRIVATE)
+        if (prefs?.getBoolean("capture_owner", false) == true) NativeFixtureCapture.owner = this
         if (prefs?.getBoolean("constructor_parent", false) == true) {
             registerMainAPI(com.lagradost.cloudstream3.metaproviders.TraktProvider())
             registerExtractorAPI(com.lagradost.cloudstream3.extractors.Mediafire())

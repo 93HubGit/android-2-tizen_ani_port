@@ -18,9 +18,10 @@
       "gitBlob": "c522f129e25690716b02d7c336df8f6ca0ee7416",
       "sha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
       "destination": "host/CloudStreamApp.kt",
-      "currentSha256": "da30977075d25bb88bd20e30221bea82f2f9698e3ac309b31aee832ad1dbb0c7",
+      "currentSha256": "b3a8fb4109d97066192d6e9507cceb539571099a0096133347e65c3eafab303a",
       "adaptations": [
-        "2026-12-16: retain binary settings API; serialize native execution and bind context plus fresh SDK app/insecureApp defaults to the owning coroutine across dispatcher changes. Unrelated threads retain separate unbound defaults; detached inherited bindings expire on return/cancellation. Reject context/network replacement. ScopedPluginRequests preserves pinned NiceHttp0.4.18 custom ABI and refuses TLS-disable requests with bounded timeouts. Private original-profile transport, consent and real engine routing remain required. This does not sandbox native code."
+        "2026-12-16: retain binary settings API; serialize native execution and bind context plus fresh SDK app/insecureApp defaults to the owning coroutine across dispatcher changes. Unrelated threads retain separate unbound defaults; detached inherited bindings expire on return/cancellation. Reject context/network replacement. ScopedPluginRequests preserves pinned NiceHttp0.4.18 custom ABI and refuses TLS-disable requests with bounded timeouts. Private original-profile transport, consent and real engine routing remain required. This does not sandbox native code.",
+        "2026-12-16: expose original-classloader registration binding for the approved host, including constructor initialization and cleanup. Weak keys retain only a public token/inactive state, not private Context or classloader values. Retire and drain bounded SDK mutation before restoring the previous global registry."
       ]
     },
     {

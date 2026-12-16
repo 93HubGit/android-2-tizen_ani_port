@@ -1238,9 +1238,11 @@
       "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/BasePlugin.kt",
       "gitBlob": "6102f6c56a8231be1e16f83e3d464374c7ddb508",
       "sha256": "58a10ccb577b9e4bda3b9938ec4ee956fcaa66030802704d22eb60cdea57aaab",
-      "mode": "verbatim",
-      "adaptations": [],
-      "currentSha256": "58a10ccb577b9e4bda3b9938ec4ee956fcaa66030802704d22eb60cdea57aaab"
+      "mode": "adapted",
+      "adaptations": [
+        "2026-12-16: retain registerMainAPI/registerExtractorAPI ABI; route mutations through the Android host's original-classloader/load lease. Reject retired, mismatched and unowned callbacks, reserve bounded registration attempts and serialize the entire SDK mutation against scope retirement. Unmanaged library fixtures retain original behavior; this does not sandbox native code or intercept direct SDK-list mutation."
+      ],
+      "currentSha256": "08919d9492972edc75052dce9472d95bf359be663a375ab821c49f1c58294f33"
     },
     {
       "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/CloudstreamPlugin.kt",
