@@ -28,6 +28,7 @@ class TrustedNativeFixturePlugin : Plugin() {
     override fun load(context: Context) {
         owner = context
         val prefs = context.getSharedPreferences("native_fixture", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("sdk_write", false)) com.lagradost.cloudstream3.CloudStreamApp.setKey("login", "staged-native-fixture")
         check(!prefs.getBoolean("needs_resources", false) || resources != null)
         registerMainAPI(First())
         registerMainAPI(Second())

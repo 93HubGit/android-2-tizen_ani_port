@@ -33,6 +33,7 @@ internal class NativeInstalledPackage(val installation: InstalledExtensionSource
 internal class NativePackageStore(private val database: MediaDatabase, private val metadata: NativeRepositoryMetadataStore,
     private val preferences: NativeSourcePreferences, private val clock: () -> Long) {
     private val reviews = ConcurrentHashMap<String, NativeCodeReview>()
+    fun discard(review: NativeCodeReview) { reviews.remove(review.nonce, review) }
 
     suspend fun parent(packageKey: String): NativeParentState? {
         require(EXTENSION_HASH.matches(packageKey))

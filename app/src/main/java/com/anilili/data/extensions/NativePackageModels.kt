@@ -19,6 +19,7 @@ internal class NativePackageCode(val repositoryUrl: String, val nativeId: String
 
 /** Exact execution selector. Private/configured main URLs never enter public source metadata. */
 internal class NativeCloudStreamSelector(val className: String, val name: String, val mainUrlSha256: String) {
+    val fingerprint: String get() = extensionSha256(extensionCanonical(JsonArray(listOf(className, name, mainUrlSha256).map(::JsonPrimitive))))
     init { nativeClass(className); nativeLabel(name, 128); require(EXTENSION_HASH.matches(mainUrlSha256)) }
     override fun toString() = "NativeCloudStreamSelector"
 }

@@ -22,7 +22,7 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
-      "adaptedSha256": "1163b309adb84adf26c0655cd508296e88c551bb4029d847b4ddcb40d941072f",
+      "adaptedSha256": "d996525c69a9a20e6fe37088e4c890834decd08ccbfaa752b7fb66ba6877a291",
       "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Require exact bundle/class/name/URL selection without the old display-name fallback. Caller-owned encrypted settings/registry consent and product engine routing remain required; no native sandbox or whole-file parity claim."
     },
     {

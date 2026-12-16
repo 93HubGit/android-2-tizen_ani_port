@@ -60,6 +60,7 @@ internal class ExtensionRepositoryRegistry(
         val envelope: ByteArray, val ownerKey: String, val installationLifecycle: Long, val cachedArtifacts: List<ByteArray?>)
     val changes get() = database.registryChanges
     private val nativeMetadata by lazy { NativeRepositoryMetadataStore(database, clock) }
+    internal fun nativePackages(preferences: NativeSourcePreferences) = NativePackageStore(database, nativeMetadata, preferences, clock)
 
     // Native inventory shares this device-local owner. These methods never grant execution trust.
     suspend fun cloudStreamRepositories() = nativeMetadata.active()

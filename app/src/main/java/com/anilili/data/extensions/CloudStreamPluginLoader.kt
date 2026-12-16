@@ -41,7 +41,9 @@ internal class CloudStreamPluginLoader(
     },
     private val recovery: NativeRuntimeRecovery = NativeRuntimeRecovery(context),
 ) {
-    internal class Loaded internal constructor(private val providers: List<MainAPI>) {
+    internal class Loaded internal constructor(private val providers: List<MainAPI>, private val settings: Boolean) {
+        fun describe(code: NativePackageCode, discriminators: Map<String, String> = emptyMap()): List<NativeSourceDescription> =
+            describeCloudStreamSources(code, providers, settings, discriminators)
         /** Bundle identity plus all selector fields must match; never fall back to another name. */
         fun source(className: String, name: String, mainUrl: String): MainAPI = requireNotNull(providers.singleOrNull {
             it.javaClass.name == className && it.name == name && it.mainUrl == mainUrl
@@ -95,7 +97,7 @@ internal class CloudStreamPluginLoader(
                     requireCurrent(); currentCoroutineContext().ensureActive()
                     val providers = APIHolder.allProviders.withLock { APIHolder.allProviders.filter { it.sourcePlugin == token }.toList() }
                     require(providers.size <= 128 && extractorApis.withLock { extractorApis.count { it.sourcePlugin == token } } <= 256) { "Native registration limit" }
-                    action(Loaded(providers)).also { requireCurrent(); currentCoroutineContext().ensureActive() }
+                    action(Loaded(providers, (pluginInstance as? Plugin)?.openSettings != null)).also { requireCurrent(); currentCoroutineContext().ensureActive() }
                 } catch (error: Throwable) { failure = error; throw error }
                 finally {
                     withContext(NonCancellable) {

@@ -1,0 +1,151 @@
+package com.anilili.data.extensions
+
+import android.app.Application
+import android.content.Context
+import com.anilili.data.auth.SecureTokenStore
+import com.anilili.data.model.MediaKind
+import com.anilili.data.storage.MediaDatabase
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.TvType
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URLClassLoader
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import kotlinx.coroutines.runBlocking
+import okhttp3.*
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Real staging/consent/JVM host/discovery/storage flow. Android ART and devices remain tester-owned. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class NativePackageInstallerTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private val prefix = "com.anilili.data.extensions.fixture.TrustedNativeFixturePlugin"
+    private val repo = "https://repository.example/repo.json"
+    private val list = "https://repository.example/plugins.json"
+    private val packageKey get() = cloudStreamPackageKey(repo, "Fixture")
+    private var profile = "viewer"
+    private var loads = 0
+    private lateinit var database: MediaDatabase
+    private lateinit var registry: ExtensionRepositoryRegistry
+    private lateinit var preferences: NativeSourcePreferences
+    private lateinit var packages: NativePackageStore
+    private lateinit var installer: NativePackageInstaller
+    private lateinit var repository: NativeRepositoryState
+    private lateinit var offer: NativeRepositoryOfferState
+    private lateinit var bytes: ByteArray
+    private val calls = OkHttpClient.Builder().addInterceptor { chain ->
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+            .body(bytes.toResponseBody()).build()
+    }.build()
+    @Before fun open() = runBlocking<Unit> {
+        context.deleteDatabase("native-installer.db")
+        context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
+        database = MediaDatabase(context, "native-installer.db")
+        registry = ExtensionRepositoryRegistry(database)
+        preferences = NativeSourcePreferences(context) { profile }; packages = registry.nativePackages(preferences)
+        repository = registry.addCloudStreamRepository(CloudStreamRepositoryFormat.manifest(repo,
+            """{"name":"Fixture","pluginLists":["$list"]}""".toByteArray()), 0)
+        refreshOffer()
+        bytes = ByteArrayOutputStream().also { output -> JarOutputStream(output).use { jar ->
+            for (name in listOf(prefix, "$prefix\$First", "$prefix\$Second", "$prefix\$Extractor")) {
+                val path = name.replace('.', '/') + ".class"
+                jar.putNextEntry(JarEntry(path)); requireNotNull(javaClass.classLoader!!.getResourceAsStream(path)).use { it.copyTo(jar) }; jar.closeEntry()
+            }
+            jar.putNextEntry(JarEntry("manifest.json")); jar.write("""{"pluginClassName":"$prefix","version":7}""".toByteArray()); jar.closeEntry()
+        } }.toByteArray()
+        val files = NativeExtensionFiles(context)
+        val loader = CloudStreamPluginLoader(files, context, classLoader = { file, parent ->
+            loads++
+            object : URLClassLoader(arrayOf(file.toURI().toURL()), parent) {
+                override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                    if (!name.startsWith(prefix)) return super.loadClass(name, resolve)
+                    return (findLoadedClass(name) ?: findClass(name)).also { if (resolve) resolveClass(it) }
+                }
+            }
+        })
+        installer = NativePackageInstaller(registry, packages, SourcePackageInstaller(registry, true, 7, 22, "armeabi-v7a"),
+            preferences, files, NativePackageClient(files, calls), loader) { profile }
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("sdk_write", true).commit() }
+    }
+    private suspend fun refreshOffer() {
+        val entries = CloudStreamRepositoryFormat.plugins(repository.manifest, list,
+            """[{"internalName":"Fixture","name":"Fixture","url":"https://download.example/fixture.cs3","version":7}]""".toByteArray())
+        registry.cacheCloudStreamOffers(registry.cloudStreamList(repository, list), entries)
+        offer = registry.reviewCloudStreamOffer(repository, entries.single().offerKey)
+    }
+    @After fun close() {
+        preferences.pause(); database.close(); context.deleteDatabase("native-installer.db")
+        val root = File(context.noBackupFilesDir, "native-extensions")
+        root.listFiles()?.forEach { check(it.delete()) }; if (root.exists()) check(root.delete())
+        calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
+    }
+    private fun sdkLogin() = preferences.open(profile, packageKey).use { it.getSharedPreferences("cs3_datastore", 0).getString("login", null) }
+    private fun source(code: NativePackageCode, suffix: String) = NativeSourceDescription(packageKey, null,
+        NativeCloudStreamSelector("$prefix\$$suffix", "Shared display name", "a".repeat(64)), code.nativeVersion,
+        setOf(MediaKind.ANIME), listOf("en"), setOf("search"), "general")
+
+    @Test fun repositoryAndByteReviewNeverExecuteAndDecliningDeletesItsStage() = runBlocking<Unit> {
+        val review = installer.review(offer)
+        assertEquals(0, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+        assertEquals(extensionSha256(bytes), review.code.artifact.sha256)
+        assertTrue(File(context.noBackupFilesDir, "native-extensions").listFiles()!!.single().name.endsWith(".part"))
+        review.close()
+        assertTrue(File(context.noBackupFilesDir, "native-extensions").listFiles()!!.isEmpty())
+        assertTrue(runCatching { installer.approve(review) }.isFailure); assertEquals(0, loads)
+    }
+
+    @Test fun explicitApprovalDiscoversAllChildrenAndCommitsPrivateSdkSettingsTogether() = runBlocking<Unit> {
+        val review = installer.review(offer); val code = review.code
+        val parent = installer.approve(review)
+        assertTrue(parent.active); assertEquals(1, loads); assertNotNull(sdkLogin())
+        for (suffix in listOf("First", "Second")) {
+            val installed = packages.load(profile, source(code, suffix).ownerKey)
+            assertEquals("$prefix\$$suffix", installed.source.selector.className)
+            assertEquals(parent.lifecycle, installed.parent.lifecycle)
+        }
+        assertTrue(runCatching { installer.approve(review) }.isFailure); assertEquals(1, loads)
+        database.registryTransaction { rawQuery("SELECT COUNT(*) FROM extension_native_pending_approvals", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) } }
+    }
+
+    @Test fun failedDiscoveryPreservesWorkingSettingsAndCanBeReviewedAgain() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("throw_load", true).commit() }
+        assertTrue(runCatching { installer.approve(installer.review(offer)) }.isFailure)
+        assertEquals(1, loads); assertNull(sdkLogin()); assertNull(packages.parent(packageKey))
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("throw_load", false).commit() }
+        assertTrue(installer.approve(installer.review(offer)).active); assertNotNull(sdkLogin())
+    }
+
+    @Test fun changedListOrProfileCannotExecutePreviouslyReviewedBytes() = runBlocking<Unit> {
+        val stale = installer.review(offer); refreshOffer()
+        assertTrue(runCatching { installer.approve(stale) }.isFailure); assertEquals(0, loads)
+        val originalProfile = installer.review(offer); profile = "other"
+        assertTrue(runCatching { installer.approve(originalProfile) }.isFailure); assertEquals(0, loads)
+        profile = "viewer"; assertNull(sdkLogin()); assertNull(packages.parent(packageKey))
+    }
+
+    @Test fun animeFilmsStayAnimeAndRepeatedClassesNeedExplicitStableDiscrimination() {
+        assertEquals(MediaKind.ANIME, cloudStreamKind(TvType.AnimeMovie))
+        val code = NativePackageCode(repo, "Fixture", true, NativeExtensionArtifact(100, "a".repeat(64)), prefix, 7, false)
+        val first = object : MainAPI() { override var name = "One"; override var mainUrl = "https://one.example" }
+        // Same anonymous class via a factory, as configured bundles commonly register clones.
+        fun clone(name: String) = object : MainAPI() { override var name = name; override var mainUrl = "https://$name.example" }
+        val clones = listOf(clone("one"), clone("two"))
+        assertTrue(runCatching { describeCloudStreamSources(code, clones, false, emptyMap()) }.isFailure)
+        val choices = clones.associate { NativeCloudStreamSelector(it.javaClass.name, it.name,
+            extensionSha256(it.mainUrl.toByteArray())).fingerprint to it.name }
+        val found = describeCloudStreamSources(code, clones, false, choices)
+        assertEquals(2, found.map { it.ownerKey }.distinct().size)
+        assertEquals(setOf("one", "two"), found.map { it.discriminator }.toSet())
+        assertEquals(1, describeCloudStreamSources(code, listOf(first), false, emptyMap()).size)
+    }
+}
