@@ -32,6 +32,7 @@ import com.anilili.data.extensions.NativePackageClient
 import com.anilili.data.extensions.NativePackageInstaller
 import com.anilili.data.extensions.CloudStreamPluginLoader
 import com.anilili.data.extensions.NativeSettingsBroker
+import com.anilili.data.extensions.NativeSourceRuntime
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -309,6 +310,7 @@ object AppGraph {
             Profiles.activeId.value ?: "default"
         }
     }
+    private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles, nativePluginLoader) }
     internal val nativeSettingsBroker by lazy {
         NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
             sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->
@@ -331,6 +333,7 @@ object AppGraph {
             bootstrap = { withContext(Dispatchers.IO) {
                 applicationContext.assets.open("extensions/predecessor-bootstrap.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             } },
+            nativeRuntime = nativeSourceRuntime,
         )
     }
     internal val sourceSessions by sourceSessionsHolder

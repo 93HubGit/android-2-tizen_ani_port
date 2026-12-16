@@ -11,6 +11,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal data class SourcesState(
+    val profileId: String? = null,
     val items: List<SourceInventoryItem> = emptyList(),
     val repositories: List<ExtensionRepositoryRecord> = emptyList(),
     val nativeRepositories: List<NativeRepositoryState> = emptyList(),
@@ -43,13 +44,15 @@ internal class SourcesViewModel(
         }
         viewModelScope.launch {
             SettingsStore.awaitLoaded()
-            combine(registry.changes, SettingsStore.hideAdultContent) { _, _ -> Unit }.collectLatest {
+            combine(registry.changes, SettingsStore.hideAdultContent, Profiles.activeId) { _, _, profile -> profile ?: "default" }.collectLatest { profile ->
+                _state.update { if (it.profileId != profile) SourcesState(profileId = profile) else it }
                 withContext(Dispatchers.IO) {
                     try {
                         val repositories = registry.repositories()
                         val nativeRepositories = registry.cloudStreamRepositories()
                         val installed = registry.installedSources()
                         val aliases = registry.reviewedSourceAliases()
+                        val native = AppGraph.nativePackages.installedSources(profile)
                         verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
                         var failed = false
                         for (repository in repositories) {
@@ -62,15 +65,18 @@ internal class SourcesViewModel(
                             }
                         }
                         ensureActive()
+                        check((Profiles.activeId.value ?: "default") == profile)
                         val now = System.currentTimeMillis() / 1000
                         val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
-                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value)
+                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native)
                         _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories,
                             inventoryRevision = registry.changes.value, loading = false,
                             message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
-                        _state.update { it.copy(loading = false, message = "Source inventory could not be read. Your installed packages and library are preserved.") }
+                        if ((Profiles.activeId.value ?: "default") == profile) _state.update {
+                            it.copy(loading = false, message = "Source inventory could not be read. Your installed packages and library are preserved.")
+                        }
                     }
                 }
             }

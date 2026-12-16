@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.channelFlow
 internal class NativeSourceRuntime(private val packages: NativePackageStore, private val preferences: NativeSourcePreferences,
     private val files: NativeExtensionFiles, private val loader: CloudStreamPluginLoader) {
     val configurationChanges get() = preferences.configurationChanges
+    suspend fun installedSources(profile: String): List<InstalledExtensionSource> =
+        packages.installedSources(profile).map { it.installation }
     suspend fun load(profile: String, owner: String): NativeInstalledPackage? {
         if (!packages.containsSource(profile, owner)) return null
         return packages.load(profile, owner).also {

@@ -112,6 +112,24 @@ internal class SourceSessionController(
 
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
+    /** Public inventory only. Saved titles retain their exact owner across engine types. */
+    suspend fun installedSources(expectedProfile: String): List<InstalledExtensionSource> {
+        check(expectedProfile == profileId()) { "Source inventory profile changed" }
+        val installed = registry.installedSources() + nativeRuntime?.installedSources(expectedProfile).orEmpty()
+        check(expectedProfile == profileId()) { "Source inventory profile changed" }
+        return installed
+    }
+
+    suspend fun resourceAuthority(installation: InstalledExtensionSource, expectedProfile: String,
+        expectedConfiguration: String): SourceResourceAuthority {
+        requireAvailable()
+        check(expectedProfile == profileId() && installedSources(expectedProfile).any { it == installation }) {
+            "Source installation changed"
+        }
+        return SourceResourceAuthority(installation, expectedProfile, installedAuthority(installation.ownerKey),
+            expectedConfiguration).also { requireCurrent(it) }
+    }
+
     /** Streaming gets a fresh private native lease; SDK discovery/resolve handles have already closed. */
     suspend fun videoTransport(result: SourceVideoResult, index: Int, verifyAccount: suspend () -> Unit): SourceVideoTransport {
         requireCurrent(result.authority); verifyAccount()

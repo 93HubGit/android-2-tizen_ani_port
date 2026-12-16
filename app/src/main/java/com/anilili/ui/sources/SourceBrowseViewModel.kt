@@ -183,7 +183,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     private suspend fun prepareHistory(unit: SourceMediaUnit, account: AccountScope, privateSession: Boolean): SourceHistoryWrite? {
         val item = _state.value.detail?.item?.takeIf { it.ref.target == unit.media.target } ?: return null
-        val source = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == owner } ?: return null
+        val source = AppGraph.sourceSessions.installedSources(account.profileId).firstOrNull { it.ownerKey == owner } ?: return null
         AppGraph.requireReadingAccount(account)
         return AppGraph.sourceLibrary.prepareHistory(account, source, item, unit, privateSession)
     }

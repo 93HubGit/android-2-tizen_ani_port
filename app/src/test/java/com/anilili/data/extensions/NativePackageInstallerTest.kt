@@ -275,6 +275,13 @@ class NativePackageInstallerTest {
             host = { error("Native used JS host") }, nativeRuntime = NativeSourceRuntime(packages, preferences, files, loader))
         var playback: SourceVideoTransport? = null
         try {
+            val loadsBeforeInventory = loads
+            val installed = controller.installedSources(profile).single { it.ownerKey == owner }
+            assertEquals(loadsBeforeInventory, loads) // Inventory must not start native code.
+            profile = "other-viewer"
+            assertTrue(controller.installedSources(profile).isEmpty())
+            assertTrue(runCatching { controller.installedSources("viewer") }.isFailure)
+            profile = "viewer"
             val catalogue = SourceCatalogRepository(controller)
             val item = catalogue.search(owner, "fixture-route", "catalogue-query", 1).items.single()
             assertEquals(MediaKind.ANIME, item.ref.kind); assertEquals("MOVIE", item.ref.format)
@@ -286,9 +293,31 @@ class NativePackageInstallerTest {
             assertEquals("native-subtitle-fixture", video.sources.single().subtitles.single().headers["Cookie"])
             assertEquals(SourceVideoAudio.UNKNOWN, video.sources.single().audio)
             controller.requireCurrent(video.authority)
+            val authority = controller.resourceAuthority(installed, profile, requireNotNull(item.configurationSha256))
+            assertEquals(video.authority.authoritySha256, authority.authoritySha256)
+            assertTrue(runCatching { controller.resourceAuthority(installed, profile, "0".repeat(64)) }.isFailure)
+            com.anilili.data.privacy.IncognitoMode.init(context)
+            check(com.anilili.data.privacy.IncognitoMode.set(false))
+            val library = com.anilili.data.library.SourceLibraryStore(context, database)
+            val account = database.accountScope(profile)
+            library.save(account, installed, item, "CURRENT")
+            assertEquals(item.ref.target, library.page(account, hideAdult = false).entries.single().ref.target)
+            val history = library.prepareHistory(account, installed, item, unit, false)!!
+            val progress = com.anilili.data.storage.VideoProgressStore(database)
+            progress.save(account, item.ref, unit.unitId, 2345, 9000, false, history = history)
+            val saved = library.open(account, item.ref)!!
+            assertEquals(owner, saved.ownerKey)
+            assertEquals(unit.unitId, saved.unitId)
+            assertEquals(item.locator, saved.item.locator)
+            assertEquals(2345L, progress.get(account, saved.item.ref, saved.unitId!!)!!.positionMs)
             val streaming = controller.videoTransport(video, 0) {}.also { playback = it }
             streaming.requireCurrent()
             packages.uninstall(parent)
+            assertTrue(controller.installedSources(profile).none { it.ownerKey == owner })
+            assertNotNull(library.open(account, item.ref)) // Removing code keeps exact saved ownership/history.
+            library.remove(account, item.ref)
+            assertFalse(library.get(account, item.ref)!!.saved)
+            assertEquals(unit.unitId, library.open(account, item.ref)!!.unitId)
             assertTrue(runCatching { streaming.requireCurrent() }.isFailure)
             assertTrue(runCatching { controller.requireCurrent(video.authority) }.isFailure)
             assertTrue(runCatching { catalogue.search(owner, "fixture-route", "catalogue-query", 1) }.isFailure)
