@@ -32,7 +32,12 @@ internal class NativeSourcePreferences(private val application: Context, private
     }
 
     /** Revoke callbacks before profile files can move. Never acquire Profiles' lifecycle mutex. */
-    fun pause() = synchronized(lock) { paused = true; leases.toList().forEach { it.close() } }
+    fun pause() {
+        val active = synchronized(lock) { paused = true; leases.toList() }
+        var failure: Throwable? = null
+        active.forEach { try { it.close() } catch (cleanup: Throwable) { if (failure == null) failure = cleanup else failure!!.addSuppressed(cleanup) } }
+        failure?.let { throw it }
+    }
     fun resume() = synchronized(lock) { paused = false }
 
     fun configuration(profile: String, packageKey: String): Long = synchronized(lock) {
@@ -66,15 +71,32 @@ internal class NativeSourcePreferences(private val application: Context, private
     inner class NativePreferenceContext internal constructor(private val profile: String, private val packageKey: String,
         private val purpose: NativePreferencePurpose, private var configuration: Long) : ContextWrapper(application), Closeable {
         private var closed = false
-        private val preferences = mutableMapOf<String, PrivatePreferences>()
+        private val resources = mutableSetOf<Closeable>()
+        private val preferences = mutableMapOf<Pair<String, NativePreferencePurpose>, PrivatePreferences>()
         override fun getApplicationContext(): Context = this
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = synchronized(lock) {
-            current(); require(mode == Context.MODE_PRIVATE); val checked = checkedName(requireNotNull(name))
-            require(checked in preferences || preferences.size < 256)
-            preferences.getOrPut(checked) { PrivatePreferences(checked) }
+            require(mode == Context.MODE_PRIVATE); preference(requireNotNull(name), purpose)
         }
-        override fun close() = synchronized(lock) {
-            closed = true; preferences.values.forEach { it.listeners.clear() }; leases.remove(this); Unit
+        internal fun runtimePreferences(name: String): SharedPreferences = synchronized(lock) { preference(name, NativePreferencePurpose.RUNTIME_CACHE) }
+        internal fun requireCurrent() = synchronized(lock) { root(); Unit }
+        internal fun onClose(resource: Closeable) {
+            try { synchronized(lock) { root(); require(resources.size < 32); resources += resource } }
+            catch (failure: Throwable) { try { resource.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }; throw failure }
+        }
+        internal fun release(resource: Closeable) = synchronized(lock) { resources.remove(resource); Unit }
+        private fun preference(name: String, writePurpose: NativePreferencePurpose): SharedPreferences {
+            current(); val checked = checkedName(name); val identity = checked to writePurpose
+            require(identity in preferences || preferences.size < 256)
+            return preferences.getOrPut(identity) { PrivatePreferences(checked, writePurpose) }
+        }
+        override fun close() {
+            val active = synchronized(lock) {
+                closed = true; preferences.values.forEach { it.listeners.clear() }; leases.remove(this)
+                resources.toList().also { resources.clear() }
+            }
+            var failure: Throwable? = null
+            active.forEach { try { it.close() } catch (cleanup: Throwable) { if (failure == null) failure = cleanup else failure!!.addSuppressed(cleanup) } }
+            failure?.let { throw it }
         }
         private fun current() { check(this in leases && !closed && !paused && profile == activeProfile()) { "Native settings lease was retired" } }
         private fun root(): JsonObject {
@@ -85,7 +107,7 @@ internal class NativeSourcePreferences(private val application: Context, private
         }
         private fun values(name: String): JsonObject = root().getValue("names").extensionObject()[name]?.extensionObject() ?: JsonObject(emptyMap())
 
-        private inner class PrivatePreferences(private val name: String) : SharedPreferences {
+        private inner class PrivatePreferences(private val name: String, private val writePurpose: NativePreferencePurpose) : SharedPreferences {
             val listeners = mutableSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
             override fun getAll(): MutableMap<String, *> = synchronized(lock) { values(name).mapValues { decode(it.value) }.toMutableMap() }
             private inline fun <reified T> value(key: String?, fallback: T): T = synchronized(lock) {
@@ -139,7 +161,7 @@ internal class NativeSourcePreferences(private val application: Context, private
                         if (updated.isEmpty()) names.remove(name) else names[name] = JsonObject(updated)
                         require(names.size <= 256 && names.values.sumOf { it.extensionObject().size } <= 4096)
                         val revision = root.getValue("configurationRevision").extensionInteger(0, MAX_EXTENSION_INTEGER)
-                        val next = if (purpose == NativePreferencePurpose.USER_SETTINGS) (revision + 1).also { require(it <= MAX_EXTENSION_INTEGER) } else revision
+                        val next = if (writePurpose == NativePreferencePurpose.USER_SETTINGS) (revision + 1).also { require(it <= MAX_EXTENSION_INTEGER) } else revision
                         val bytes = extensionCanonical(buildJsonObject { put("schema", 1); put("configurationRevision", next); put("names", JsonObject(names)) })
                         require(bytes.size <= MAX_BYTES)
                         try { store(profile, packageKey).save(bytes.toString(Charsets.UTF_8)) }
@@ -147,7 +169,7 @@ internal class NativeSourcePreferences(private val application: Context, private
                         configuration = next
                         if (next != revision) _configurationChanges.value += 1
                         val recipients = leases.filter { it.profile == profile && it.packageKey == packageKey && it.configuration == next }
-                            .mapNotNull { it.preferences[name] }.map { it to it.listeners.toList() }
+                            .flatMap { it.preferences.values.filter { prefs -> prefs.name == name } }.map { it to it.listeners.toList() }
                         changed to recipients
                     }
                     val notify = Runnable {

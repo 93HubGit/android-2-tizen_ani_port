@@ -451,4 +451,24 @@ class SourceSessionControllerTest {
         assertEquals(0, live.get())
         try { runtime.call(first.ownerKey, "closed", SourceMethod.INFO); fail("Closed controller restarted") } catch (_: IllegalStateException) { }
     }
+
+    @Test fun profileFreezeRevokesPrivateIoBeforeWaitingForSourceCleanup() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val releaseIo = CompletableDeferred<Unit>()
+        val revoked = CompletableDeferred<Unit>(); var fallback = false
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement {
+                entered.complete(Unit)
+                try { awaitCancellation() } finally { withContext(NonCancellable) { releaseIo.await() } }
+            }
+            override suspend fun close() { }
+        } })
+        val active = async { runtime.call(first.ownerKey, "native-private-io", SourceMethod.INFO) }
+        withTimeout(5000) { entered.await() }
+        val rescue = launch {
+            try { withTimeout(5000) { revoked.await() } }
+            catch (_: TimeoutCancellationException) { fallback = true; releaseIo.complete(Unit) }
+        }
+        runtime.pauseForProfileSwitch { revoked.complete(Unit); releaseIo.complete(Unit) }
+        rescue.join(); cancelled(active); assertFalse("Source drain waited before revoking private IO", fallback)
+    }
 }

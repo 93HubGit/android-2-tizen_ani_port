@@ -156,8 +156,9 @@ object AppGraph {
     internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.capture()
         com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
-        if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
-        if (sourceSessionsHolder.isInitialized()) sourceSessions.pauseForProfileSwitch()
+        if (sourceSessionsHolder.isInitialized()) sourceSessions.pauseForProfileSwitch {
+            if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+        } else if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
     }
     internal suspend fun resumeSourceWorkAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.resume()

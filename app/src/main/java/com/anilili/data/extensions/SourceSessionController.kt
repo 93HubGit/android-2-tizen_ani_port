@@ -175,12 +175,12 @@ internal class SourceSessionController(
     }
 
     /** Freeze admission and await owned cleanup before profile credentials/settings can move. */
-    suspend fun pauseForProfileSwitch() = withContext(NonCancellable) {
+    suspend fun pauseForProfileSwitch(revokePrivateContexts: () -> Unit = {}) = withContext(NonCancellable) {
         val jobs = mutex.withLock {
             paused = true
             requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
         }
-        jobs.joinAll()
+        try { revokePrivateContexts() } finally { jobs.joinAll() }
     }
 
     suspend fun resumeAfterFailedProfileSwitch() = mutex.withLock {

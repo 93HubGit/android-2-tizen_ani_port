@@ -17,6 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class NativeSourcePreferencesTest {
     private val context get() = RuntimeEnvironment.getApplication()
@@ -127,7 +128,11 @@ class NativeSourcePreferencesTest {
         val preferences = object : SharedPreferences by actual {
             override fun edit(): SharedPreferences.Editor {
                 val delegate = actual.edit()
-                return object : SharedPreferences.Editor by delegate { override fun commit(): Boolean { delegate.commit(); return !refuse } }
+                return object : SharedPreferences.Editor by delegate {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor { delegate.putString(key, value); return this }
+                    override fun remove(key: String?): SharedPreferences.Editor { delegate.remove(key); return this }
+                    override fun commit(): Boolean { delegate.commit(); return !refuse }
+                }
             }
         }
         val wrapped = object : ContextWrapper(base) { override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = preferences }
