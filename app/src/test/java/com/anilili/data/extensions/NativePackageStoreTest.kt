@@ -123,6 +123,31 @@ class NativePackageStoreTest {
         } finally { runtimeDirectories.forEach { directory -> if (directory.exists()) directory.walkBottomUp().forEach { check(it.delete()) } } }
     }
 
+    @Test fun settingsRpcKeepsExactCodeGrantAcrossUserEditsAndRefusesUpdatedOrDifferentOwner() = runBlocking<Unit> {
+        val first = code(7); install(first)
+        val installed = store.load(profile, sources(first).first().ownerKey)
+        val privateContext = preferences.open(profile, first.packageKey, NativePreferencePurpose.USER_SETTINGS)
+        val endpoint = NativeSettingsPreferencesEndpoint(privateContext) {}
+        val remote = NativeSettingsPrivateContext(context, NativeSettingsCheckedRpc(store, installed, endpoint))
+        try {
+            val settings = remote.getSharedPreferences("settings", 0)
+            assertTrue(settings.edit().putString("quality", "1080p").commit())
+            assertEquals(1L, preferences.configuration(profile, first.packageKey))
+            // The editor owns this settings revision until same-code rediscovery refreshes binding.
+            assertEquals("1080p", settings.getString("quality", null))
+            install(code(8))
+            assertTrue(runCatching { settings.edit().putString("quality", "480p").commit() }.exceptionOrNull() is NativeSettingsUnavailable)
+            preferences.open(profile, first.packageKey).use { assertEquals("1080p", it.getSharedPreferences("settings", 0).getString("quality", null)) }
+            preferences.open(profile, "e".repeat(64), NativePreferencePurpose.USER_SETTINGS).use { other ->
+                val foreign = NativeSettingsPreferencesEndpoint(other) {}
+                assertTrue(runCatching { NativeSettingsCheckedRpc(store, installed, foreign) }.isFailure)
+            }
+            preferences.open(profile, first.packageKey).use { runtime ->
+                assertTrue(runCatching { NativeSettingsPreferencesEndpoint(runtime) {} }.isFailure)
+            }
+        } finally { remote.close() }
+    }
+
     @Test fun metadataReviewAndForgedConsentNeverCreateInstalledCodeAuthority() = runBlocking<Unit> {
         val code = code(); val offer = offer(code)
         preferences.openStaged(profile, code.packageKey).use { context ->

@@ -7,8 +7,8 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Shared encrypted package/profile cookie owner for SDK requests and guarded video streaming. */
-internal class NativeSourceCookies(context: NativeSourcePreferences.NativePreferenceContext,
-    private val now: () -> Long = System::currentTimeMillis, private val session: String = PROCESS_SESSION,
+internal class NativeSourceCookies(context: NativePrivateAccess,
+    private val now: () -> Long = System::currentTimeMillis, private val session: String = context.cookieSession,
     private val requireCurrent: () -> Unit = context::requireCurrent) : CookieJar {
     private val prefs = context.runtimePreferences("anilife_native_cookies_v1")
     private fun current() {

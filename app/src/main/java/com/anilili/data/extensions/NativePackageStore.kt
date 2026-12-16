@@ -234,39 +234,51 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
 
     suspend fun load(profile: String, ownerKey: String): NativeInstalledPackage {
         preferences.requireActiveProfile(profile); require(EXTENSION_HASH.matches(ownerKey))
-        return database.registryTransaction {
-            val sourceRow = query("extension_native_children", null, "profile_id=? AND owner_key=?", arrayOf(profile, ownerKey), null, null, null).use {
-                require(it.moveToFirst()) { "Native source is not installed for this profile" }
-                val bytes = it.text("payload").toByteArray(Charsets.UTF_8)
-                require(bytes.size <= 8192 && extensionSha256(bytes) == it.text("payload_sha256")) { "Damaged native source snapshot" }
-                val source = NativePackageCodec.source(extensionJson(bytes, 8192))
-                require(source.ownerKey == ownerKey && source.packageKey == it.text("package_key") && source.identity == it.text("identity") && source.name == it.text("display_name"))
-                Triple(source, it.number("binding_revision"), it.text("payload_sha256"))
-            }
-            val source = sourceRow.first
-            val parent = requireNotNull(parentRow(source.packageKey)?.takeIf { it.active }) { "Native package is unavailable" }
-            val code = requireNotNull(parent.currentCode)
-            var configuration = 0L
-            query("extension_native_profile_bindings", null, "profile_id=? AND package_key=?", arrayOf(profile, source.packageKey), null, null, null).use {
-                require(it.moveToFirst() && it.number("revision") == sourceRow.second && it.text("code_sha256") == code.snapshotSha256) { "This profile needs the current native package approval" }
-                val bytes = it.text("source_hashes").toByteArray(Charsets.UTF_8)
-                require(extensionSha256(bytes) == it.text("payload_sha256")) { "Damaged native binding" }
-                val hashes = extensionJson(bytes, 32768)
-                require(hashes[ownerKey]?.extensionString(64, EXTENSION_HASH) == sourceRow.third)
-                configuration = it.number("configuration_revision", 0)
-            }
-            require(source.nativeVersion == code.nativeVersion)
-            query("extension_native_code_grants", null, "profile_id=? AND package_key=? AND code_sha256=?",
-                arrayOf(profile, code.packageKey, code.snapshotSha256), null, null, null).use { require(it.moveToFirst()) { "Native executable code has not been approved for this profile" } }
-            val installation = InstalledExtensionSource(ownerKey, code.repositoryUrl, source.identity, source.name, source.version, source.versionCode,
-                sourceRow.third, sourceRow.second, true, null)
-            val authority = extensionSha256(extensionCanonical(buildJsonObject {
-                put("profile", profile); put("package", code.packageKey); put("parentLifecycle", parent.lifecycle)
-                put("code", code.snapshotSha256); put("bindingRevision", sourceRow.second); put("source", sourceRow.third); put("configuration", configuration)
-            }))
-            preferences.requireActiveProfile(profile)
-            NativeInstalledPackage(installation, source, parent, profile, configuration, authority)
+        return database.registryTransaction { installedRow(profile, ownerKey) }
+    }
+
+    /** Keep exact-code/profile approval stable across a private settings read or atomic edit. */
+    suspend fun <T> withSettings(expected: NativeInstalledPackage, action: () -> T): T = database.registryTransaction {
+        val actual = installedRow(expected.profileId, expected.installation.ownerKey)
+        check(actual.authoritySha256 == expected.authoritySha256) { "Native settings approval changed" }
+        val result = action()
+        preferences.requireActiveProfile(expected.profileId)
+        result
+    }
+
+    private fun SQLiteDatabase.installedRow(profile: String, ownerKey: String): NativeInstalledPackage {
+        preferences.requireActiveProfile(profile); require(EXTENSION_HASH.matches(ownerKey))
+        val sourceRow = query("extension_native_children", null, "profile_id=? AND owner_key=?", arrayOf(profile, ownerKey), null, null, null).use {
+            require(it.moveToFirst()) { "Native source is not installed for this profile" }
+            val bytes = it.text("payload").toByteArray(Charsets.UTF_8)
+            require(bytes.size <= 8192 && extensionSha256(bytes) == it.text("payload_sha256")) { "Damaged native source snapshot" }
+            val source = NativePackageCodec.source(extensionJson(bytes, 8192))
+            require(source.ownerKey == ownerKey && source.packageKey == it.text("package_key") && source.identity == it.text("identity") && source.name == it.text("display_name"))
+            Triple(source, it.number("binding_revision"), it.text("payload_sha256"))
         }
+        val source = sourceRow.first
+        val parent = requireNotNull(parentRow(source.packageKey)?.takeIf { it.active }) { "Native package is unavailable" }
+        val code = requireNotNull(parent.currentCode)
+        var configuration = 0L
+        query("extension_native_profile_bindings", null, "profile_id=? AND package_key=?", arrayOf(profile, source.packageKey), null, null, null).use {
+            require(it.moveToFirst() && it.number("revision") == sourceRow.second && it.text("code_sha256") == code.snapshotSha256) { "This profile needs the current native package approval" }
+            val bytes = it.text("source_hashes").toByteArray(Charsets.UTF_8)
+            require(extensionSha256(bytes) == it.text("payload_sha256")) { "Damaged native binding" }
+            val hashes = extensionJson(bytes, 32768)
+            require(hashes[ownerKey]?.extensionString(64, EXTENSION_HASH) == sourceRow.third)
+            configuration = it.number("configuration_revision", 0)
+        }
+        require(source.nativeVersion == code.nativeVersion)
+        query("extension_native_code_grants", null, "profile_id=? AND package_key=? AND code_sha256=?",
+            arrayOf(profile, code.packageKey, code.snapshotSha256), null, null, null).use { require(it.moveToFirst()) { "Native executable code has not been approved for this profile" } }
+        val installation = InstalledExtensionSource(ownerKey, code.repositoryUrl, source.identity, source.name, source.version, source.versionCode,
+            sourceRow.third, sourceRow.second, true, null)
+        val authority = extensionSha256(extensionCanonical(buildJsonObject {
+            put("profile", profile); put("package", code.packageKey); put("parentLifecycle", parent.lifecycle)
+            put("code", code.snapshotSha256); put("bindingRevision", sourceRow.second); put("source", sourceRow.third); put("configuration", configuration)
+        }))
+        preferences.requireActiveProfile(profile)
+        return NativeInstalledPackage(installation, source, parent, profile, configuration, authority)
     }
 
     suspend fun containsSource(profile: String, ownerKey: String): Boolean {

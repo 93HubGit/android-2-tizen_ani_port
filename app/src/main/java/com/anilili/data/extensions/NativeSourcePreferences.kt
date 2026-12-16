@@ -167,7 +167,7 @@ internal class NativeSourcePreferences(private val application: Context, private
     }
 
     inner class NativePreferenceContext internal constructor(private val profile: String, private val packageKey: String,
-        private val purpose: NativePreferencePurpose, private var configuration: Long, private var stagedBase: JsonObject? = null) : ContextWrapper(application), Closeable {
+        private val purpose: NativePreferencePurpose, private var configuration: Long, private var stagedBase: JsonObject? = null) : ContextWrapper(application), Closeable, NativePrivateAccess {
         private var stagedRoot = stagedBase
         private var frozen = false
         private var closed = false
@@ -177,8 +177,8 @@ internal class NativeSourcePreferences(private val application: Context, private
         override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = synchronized(lock) {
             require(mode == Context.MODE_PRIVATE); preference(requireNotNull(name), purpose)
         }
-        internal fun runtimePreferences(name: String): SharedPreferences = synchronized(lock) { preference(name, NativePreferencePurpose.RUNTIME_CACHE) }
-        internal fun requireCurrent() = synchronized(lock) { root(); Unit }
+        override fun runtimePreferences(name: String): SharedPreferences = synchronized(lock) { preference(name, NativePreferencePurpose.RUNTIME_CACHE) }
+        override fun requireCurrent() = synchronized(lock) { root(); Unit }
         internal fun owner(): NativeSourcePreferences = this@NativeSourcePreferences
         internal fun storageIdentity(): Pair<String, String> = profile to packageKey
         internal fun preparePrivateCommit(before: NativeBindingProof, after: NativeBindingProof): NativePrivateCommit = synchronized(lock) {
@@ -196,6 +196,9 @@ internal class NativeSourcePreferences(private val application: Context, private
             root(); Unit
         }
         internal fun isStaged(): Boolean = stagedBase != null
+        internal fun requireUserSettings() = synchronized(lock) {
+            root(); check(purpose == NativePreferencePurpose.USER_SETTINGS && !isStaged()) { "Native UI needs a user settings lease" }
+        }
         internal fun allowCommitRetry() = synchronized(lock) { if (!closed) frozen = false }
         internal fun rebaseStagedBeforeExecution() = synchronized(lock) {
             current(); check(!frozen && stagedBase != null && stagedRoot == stagedBase)
@@ -204,11 +207,11 @@ internal class NativeSourcePreferences(private val application: Context, private
             check(current.getValue("configurationRevision").extensionInteger(0, MAX_EXTENSION_INTEGER) == configuration)
             stagedBase = current; stagedRoot = current
         }
-        internal fun onClose(resource: Closeable) {
+        override fun onClose(resource: Closeable) {
             try { synchronized(lock) { root(); require(resources.size < 32); resources += resource } }
             catch (failure: Throwable) { try { resource.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }; throw failure }
         }
-        internal fun release(resource: Closeable) = synchronized(lock) { resources.remove(resource); Unit }
+        override fun release(resource: Closeable) = synchronized(lock) { resources.remove(resource); Unit }
         private fun preference(name: String, writePurpose: NativePreferencePurpose): SharedPreferences {
             current(); val checked = checkedName(name); val identity = checked to writePurpose
             require(identity in preferences || preferences.size < 256)
@@ -328,28 +331,8 @@ internal class NativeSourcePreferences(private val application: Context, private
         }
     }
 
-    private fun checkedName(value: String): String = value.also {
-        require(it.length in 1..512 && it.none { c -> c < ' ' || c == '\u007f' } && Charsets.UTF_8.newEncoder().canEncode(it))
-    }
-    private fun string(value: JsonElement): String = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
-        ?.also { require(it.codePointCount(0, it.length) <= 65536 && Charsets.UTF_8.newEncoder().canEncode(it)) }
-        ?: error("Invalid native preference string")
-    private fun decode(raw: JsonElement): Any {
-        val row = raw.extensionObject(); row.fields("type", "value")
-        val value = row.getValue("value")
-        return when (row.getValue("type").extensionString(16)) {
-            "string" -> string(value)
-            "set" -> value.extensionArray(4096).map(::string).toSet()
-            "int" -> integer(value).also { require(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) }.toInt()
-            "long" -> integer(value)
-            "float" -> (value as? JsonPrimitive)?.takeUnless { it.isString }?.floatOrNull?.also { require(it.isFinite()) } ?: error("Invalid native float")
-            "boolean" -> (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: error("Invalid native boolean")
-            else -> error("Unknown native preference type")
-        }
-    }
-
-    private fun integer(value: JsonElement): Long = (value as? JsonPrimitive)?.takeUnless { it.isString }
-        ?.takeIf { Regex("-?(?:0|[1-9][0-9]*)").matches(it.content) }?.longOrNull ?: error("Invalid native integer")
+    private fun checkedName(value: String) = NativePreferenceValues.name(value)
+    private fun decode(raw: JsonElement) = NativePreferenceValues.decode(raw)
 
     private companion object { const val MAX_BYTES = 256 * 1024; const val JOURNAL_BYTES = 640 * 1024; val STORE_LOCK = Any() }
 }

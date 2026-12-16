@@ -11,8 +11,8 @@ import okio.ForwardingSource
 import okio.buffer
 
 /** Private per-call SDK client. Native code remains trusted app code, not a network sandbox. */
-internal class NativeSourceNetwork(private val context: NativeSourcePreferences.NativePreferenceContext,
-    now: () -> Long = System::currentTimeMillis, session: String = NativeSourceCookies.PROCESS_SESSION) : Closeable {
+internal class NativeSourceNetwork(private val context: NativePrivateAccess,
+    now: () -> Long = System::currentTimeMillis, session: String = context.cookieSession) : Closeable {
     private val closed = AtomicBoolean(false)
     private val responses = mutableMapOf<ResponseBody, Call>()
     val client: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors()
