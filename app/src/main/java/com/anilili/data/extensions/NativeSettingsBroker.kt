@@ -31,10 +31,8 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
     private val preferences: NativeSourcePreferences, private val files: NativeExtensionFiles,
     private val changes: Flow<*>, private val scope: CoroutineScope,
     private val quiesce: suspend (NativeInstalledPackage) -> NativeSettingsAdmission,
-    private val processPresent: () -> Boolean? = {
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
-            ?.any { it.uid == Process.myUid() && it.processName == "${context.packageName}:native_settings" }
-    }, private val terminate: () -> Unit = { terminateNativeSettingsProcess(context) },
+    private val processPresent: () -> Boolean? = { nativeSettingsProcessPresent(context) },
+    private val terminate: () -> Unit = { terminateNativeSettingsProcess(context) },
     private val graceMillis: Long = 5000) {
     init { require(graceMillis in 1..30_000) }
     private val admission = Mutex()
@@ -148,6 +146,14 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
 private fun terminateNativeSettingsProcess(context: Context) {
     val processes = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
         ?: throw NativeSettingsUnavailable()
+    check(processes.any { it.uid == Process.myUid() && it.pid == Process.myPid() }) { "Native process inventory unavailable" }
     processes.filter { it.uid == Process.myUid() && it.pid != Process.myPid()
         && it.processName == "${context.packageName}:native_settings" }.forEach { Process.killProcess(it.pid) }
+}
+
+private fun nativeSettingsProcessPresent(context: Context): Boolean? {
+    val processes = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses ?: return null
+    // Empty or incomplete inventory is not proof that the other app process has exited.
+    if (processes.none { it.uid == Process.myUid() && it.pid == Process.myPid() }) return null
+    return processes.any { it.uid == Process.myUid() && it.processName == "${context.packageName}:native_settings" }
 }
