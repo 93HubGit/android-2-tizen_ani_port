@@ -1,3 +1,5 @@
+@file:OptIn(com.lagradost.cloudstream3.Prerelease::class, com.lagradost.cloudstream3.UnsafeSSL::class)
+
 package cc.anilife.runtime
 
 import android.app.Application
@@ -5,6 +7,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.insecureApp
 import com.lagradost.cloudstream3.utils.DataStore
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -79,6 +83,35 @@ class PluginContextLifetimeTest {
             CloudStreamApp.withPluginContext(one) { CloudStreamApp.setContext(other); "must not publish" }
         }.isFailure)
         assertSame(previous, CloudStreamApp.getContext())
+    }
+
+    @Test fun sourceNetworkDefaultsCannotLeakToTheNextPackageAndPreviousGlobalsAreRestored() = runBlocking<Unit> {
+        val original = app; val originalInsecure = insecureApp
+        val headers = original.defaultHeaders; val cookies = original.defaultCookies
+        CloudStreamApp.withPluginContext(context("network-one")) {
+            assertNotSame(original, app); assertSame(app, insecureApp)
+            app.defaultHeaders = mapOf("Authorization" to "private-fixture")
+            app.defaultCookies = mapOf("session" to "private-fixture")
+        }
+        CloudStreamApp.withPluginContext(context("network-two")) {
+            assertFalse(app.defaultHeaders.containsKey("Authorization")); assertTrue(app.defaultCookies.isEmpty())
+        }
+        assertSame(original, app); assertSame(originalInsecure, insecureApp)
+        assertEquals(headers, original.defaultHeaders); assertEquals(cookies, original.defaultCookies)
+    }
+
+    @Test fun cancellationAndNetworkRebindingRestoreBothClientsAndTlsBypassIsRejectedBeforeRequest() = runBlocking<Unit> {
+        val original = app; val originalInsecure = insecureApp
+        val entered = CompletableDeferred<Unit>()
+        val caller = launch { CloudStreamApp.withPluginContext(context("network-cancel")) { entered.complete(Unit); awaitCancellation() } }
+        entered.await(); caller.cancelAndJoin()
+        assertSame(original, app); assertSame(originalInsecure, insecureApp)
+        assertTrue(runCatching { CloudStreamApp.withPluginContext(context("network-rebind")) { app = original } }.isFailure)
+        assertSame(original, app); assertSame(originalInsecure, insecureApp)
+        CloudStreamApp.withPluginContext(context("network-tls")) {
+            val failure = runCatching { app.get("https://fixture.example/", verify = false) }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+        }
     }
 
     private fun DataStore.getKeyForFixture(context: Context, key: String): String? =

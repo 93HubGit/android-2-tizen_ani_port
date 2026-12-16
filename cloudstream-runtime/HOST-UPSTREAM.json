@@ -18,9 +18,9 @@
       "gitBlob": "c522f129e25690716b02d7c336df8f6ca0ee7416",
       "sha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
       "destination": "host/CloudStreamApp.kt",
-      "currentSha256": "c15fdef6471c9d13a999e3c231ab14fbf1439384fc8ee5efb470f686243058bb",
+      "currentSha256": "06e5e433707c08bdaf664fc3a96ceacbc20140fdef7bfbe3b53d2428aef5d142",
       "adaptations": [
-        "2026-12-16: retain the existing binary settings API; serialize bound plugin contexts and restore the previous SDK context on success, failure or cancellation. Reject an unexpected global rebind before returning. Production still requires approved profile/package context, encrypted source settings and installation authority; this does not sandbox native code or enable an engine."
+        "2026-12-16: retain binary settings API; serialize and restore context plus fresh SDK app/insecureApp request bindings on success, failure or cancellation. Isolate source header/cookie defaults and reject global rebinding. ScopedPluginRequests preserves the pinned NiceHttp0.4.18 public custom signature and refuses TLS-disable requests with bounded timeouts. Private original-profile transport, consent and real engine routing remain required. This does not sandbox native code."
       ]
     },
     {

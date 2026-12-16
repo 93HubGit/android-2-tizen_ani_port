@@ -19,6 +19,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 /**
  * A call-scoped trusted-code host, not installation or publisher approval. Production callers
@@ -51,8 +52,8 @@ internal class CloudStreamPluginLoader(
     }
 
     suspend fun <T> withPlugin(archive: CloudStreamArchive, packageOwner: String, sourceContext: Context,
-        requireCurrent: suspend () -> Unit, action: suspend (Loaded) -> T): T =
-        CloudStreamApp.withPluginContext(sourceContext) {
+        requireCurrent: suspend () -> Unit, network: OkHttpClient? = null, action: suspend (Loaded) -> T): T {
+        val invoke: suspend () -> T = {
             withContext(Dispatchers.IO) {
                 require(EXTENSION_HASH.matches(packageOwner))
                 requireCurrent()
@@ -103,4 +104,7 @@ internal class CloudStreamPluginLoader(
                 }
             }
         }
+        return if (network == null) CloudStreamApp.withPluginContext(sourceContext, invoke)
+            else CloudStreamApp.withPluginNetwork(sourceContext, network, invoke)
+    }
 }

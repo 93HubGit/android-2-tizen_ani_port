@@ -1,8 +1,11 @@
+@file:OptIn(com.lagradost.cloudstream3.Prerelease::class, com.lagradost.cloudstream3.UnsafeSSL::class)
+
 package com.lagradost.cloudstream3
 
 import android.content.Context
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
 
 /**
  * Clean-room stand-in for CloudStream's app-module `CloudStreamApp`.
@@ -23,6 +26,7 @@ class CloudStreamApp {
         @Volatile
         private var appContext: Context? = null
         private val sourceContext = Mutex()
+        private val pluginParser = app.responseParser
 
         /** Set once at startup (see PluginHost) before any plugin loads. */
         fun setContext(context: Context) {
@@ -37,13 +41,24 @@ class CloudStreamApp {
          * This restores context on cancellation/failure; it does not sandbox trusted native code
          * or make a plain application context suitable for production credential storage.
          */
-        suspend fun <T> withPluginContext(context: Context, action: suspend () -> T): T = sourceContext.withLock {
+        suspend fun <T> withPluginContext(context: Context, action: suspend () -> T): T {
+            val client = OkHttpClient()
+            try { return withPluginNetwork(context, client, action) }
+            finally { client.dispatcher.cancelAll(); client.connectionPool.evictAll() }
+        }
+
+        /** Client must belong exclusively to the approved source/profile, never an app account. */
+        suspend fun <T> withPluginNetwork(context: Context, client: OkHttpClient, action: suspend () -> T): T = sourceContext.withLock {
             val previous = appContext
+            val previousRequests = app
+            val previousInsecure = insecureApp
             val bound = context.applicationContext
+            val requests = ScopedPluginRequests(client, pluginParser)
             appContext = bound
+            app = requests; insecureApp = requests
             try {
-                action().also { check(appContext === bound) { "Native source context changed during execution" } }
-            } finally { appContext = previous }
+                action().also { check(appContext === bound && app === requests && insecureApp === requests) { "Native source SDK binding changed during execution" } }
+            } finally { appContext = previous; app = previousRequests; insecureApp = previousInsecure }
         }
 
         // Storage is delegated to DataStore so the value written here round-trips
