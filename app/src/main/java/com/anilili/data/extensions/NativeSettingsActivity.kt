@@ -1,6 +1,5 @@
 package com.anilili.data.extensions
 
-import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
@@ -18,11 +17,13 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 
 /** A fresh process per source settings visit; no application graph or copied preference database. */
-class NativeSettingsActivity : Activity() {
+class NativeSettingsActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dismissed = CompletableDeferred<Unit>()
     private val connected = CompletableDeferred<Unit>()
@@ -53,6 +54,9 @@ class NativeSettingsActivity : Activity() {
             finished = true; super.finish(); return
         }
         ownsProcess = true
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = requestClose()
+        })
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setPadding(32, 32, 32, 32)
@@ -117,8 +121,6 @@ class NativeSettingsActivity : Activity() {
 
     private fun requestClose() { dismissed.complete(Unit); runner?.cancel() }
     override fun finish() { if (ownsProcess && !finished) requestClose() else super.finish() }
-    @Deprecated("Uses the same drained close path as the visible Close button")
-    override fun onBackPressed() = finish()
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); requestClose() }
     override fun onDestroy() { if (ownsProcess) requestClose(); super.onDestroy() }
     private fun finishOwnedProcess() {
