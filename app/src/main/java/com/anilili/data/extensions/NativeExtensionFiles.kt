@@ -84,7 +84,7 @@ internal class NativeExtensionFiles(
         }
     }
 
-    /** Call only within the existing installation's final authority/CAS commit boundary. */
+    /** Persist bytes only; the registry's final authority/CAS decides whether installation changes. */
     suspend fun commit(staged: Staged): File = withContext(Dispatchers.IO) {
         admission.withLock {
             directory()

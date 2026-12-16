@@ -8,6 +8,24 @@
   "originalSha256": "7abe22398e112930d09713dd4e06b7e7905bf9ad341a15c3cc0d970c5efc1125",
   "extractedSha256": "f49e830b2549e75e4c229397a30e42eff975d057959ee3d9e736474b56846cfd",
   "adaptedSha256": "25c626fee4d589ea5c59003cada78fd8dc7f18b527c5069fcc77a509d4979a9f",
+  "nativeEnginePorts": [
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamArchive.kt",
+      "adaptedSha256": "bfc73070b3b26067c608e4118a5b4010d203cdc4f7c23d3b807874a0b6d21d1b",
+      "adaptation": "Partial manifest inspection adaptation from reviewed loadPlugin lines248-284. Bound archive metadata and JSON before selecting the exact reviewed plugin class/version; no code execution or installation authority."
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
+      "adaptedSha256": "8ed22c775244bfda2cbd91c253335ca1fe6bb2301b4c463a1bcefada8f4ac6f4",
+      "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Require exact bundle/class/name/URL selection without the old display-name fallback. Caller-owned encrypted settings/registry consent and product engine routing remain required; no native sandbox or whole-file parity claim."
+    }
+  ],
   "cryptoPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvY3J5cHRvX29wcy5kYXJ0",
