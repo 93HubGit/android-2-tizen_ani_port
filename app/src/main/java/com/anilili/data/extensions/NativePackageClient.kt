@@ -41,7 +41,7 @@ internal class NativePackageClient(private val files: NativeExtensionFiles, priv
                             if (reply.code != 200) throw IOException("Native package download failed")
                             val declared = reply.body.contentLength()
                             require(declared == -1L || declared in 1..MAX_NATIVE_EXTENSION_BYTES) { "Native package byte limit" }
-                            stage = files.stageUnreviewed { reply.body.byteStream() }
+                            stage = files.stageUnreviewed(if (declared >= 1) declared else MAX_NATIVE_EXTENSION_BYTES) { reply.body.byteStream() }
                             require(declared == -1L || stage!!.artifact.bytes == declared) { "Native package size mismatch" }
                             null
                         }

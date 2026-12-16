@@ -55,8 +55,10 @@ internal class NativeExtensionFiles(
         stageInternal(artifact, artifact.bytes, open)
 
     /** Identify unsigned/native repository bytes for review; the resulting digest is not trust. */
-    suspend fun stageUnreviewed(open: suspend () -> InputStream): Staged =
-        stageInternal(null, MAX_NATIVE_EXTENSION_BYTES, open)
+    suspend fun stageUnreviewed(maxBytes: Long = MAX_NATIVE_EXTENSION_BYTES, open: suspend () -> InputStream): Staged {
+        require(maxBytes in 1..MAX_NATIVE_EXTENSION_BYTES)
+        return stageInternal(null, maxBytes, open)
+    }
 
     private suspend fun stageInternal(expected: NativeExtensionArtifact?, limit: Long, open: suspend () -> InputStream): Staged {
         var prepared: Staged? = null

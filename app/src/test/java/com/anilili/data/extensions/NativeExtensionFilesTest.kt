@@ -168,4 +168,19 @@ class NativeExtensionFilesTest {
         assertTrue(runCatching { store.stageUnreviewed { byteArrayOf().inputStream() } }.isFailure)
         assertTrue(root.listFiles()!!.isEmpty())
     }
+
+    @Test fun knownDownloadLengthReservesOnlyItsBoundWhileUnknownLengthStillReservesTheMaximum() = runBlocking<Unit> {
+        assertTrue(root.isDirectory || root.mkdirs())
+        for (name in listOf("one.native", "two.native")) {
+            java.io.RandomAccessFile(File(root, name), "rw").use { it.setLength(40L * 1024 * 1024) }
+        }
+        var opened = false
+        assertTrue(runCatching { store.stageUnreviewed { opened = true; original.inputStream() } }.isFailure)
+        assertFalse(opened)
+        store.stageUnreviewed(original.size.toLong()) { original.inputStream() }.use { assertEquals(descriptor(original), it.artifact) }
+        assertEquals(2, root.listFiles()!!.size)
+        assertTrue(runCatching { store.stageUnreviewed(1) { original.inputStream() } }.isFailure)
+        assertTrue(runCatching { store.stageUnreviewed(MAX_NATIVE_EXTENSION_BYTES + 1) { original.inputStream() } }.isFailure)
+        assertEquals(2, root.listFiles()!!.size)
+    }
 }
