@@ -116,4 +116,68 @@ class PluginContextLifetimeTest {
 
     private fun DataStore.getKeyForFixture(context: Context, key: String): String? =
         mapper.readValue(getSharedPrefs(context).getString(key, null), String::class.java)
+
+    @Test fun sdkAndWeakContextFollowCoroutineDispatcherChangesAndChildCalls() = runBlocking<Unit> {
+        val source = context("dispatch-owned")
+        val originalWeak = com.lagradost.api.ctx
+        CloudStreamApp.withPluginContext(source) {
+            val requests = app
+            withContext(Dispatchers.Default) {
+                assertSame(source, CloudStreamApp.getContext())
+                assertSame(source, com.lagradost.api.getContext())
+                assertSame(source, com.lagradost.api.ctx?.get())
+                assertSame(requests, app)
+                coroutineScope {
+                    async(Dispatchers.IO) {
+                        assertSame(source, com.lagradost.api.getContext())
+                        assertSame(requests, insecureApp)
+                        CloudStreamApp.setKey("owned", "fixture")
+                    }.await()
+                }
+            }
+            assertEquals("fixture", CloudStreamApp.getKey<String>("owned"))
+            com.lagradost.api.setContext(java.lang.ref.WeakReference<Any>(source))
+            assertTrue(runCatching { com.lagradost.api.ctx = null }.isFailure)
+        }
+        assertSame(originalWeak, com.lagradost.api.ctx)
+    }
+
+    @Test fun unrelatedThreadCannotObserveTheActivePackageContextOrNetworkDefaults() = runBlocking<Unit> {
+        val fallback = RuntimeEnvironment.getApplication()
+        CloudStreamApp.setContext(fallback)
+        val original = app
+        val originalWeak = com.lagradost.api.ctx?.get()
+        CloudStreamApp.withPluginContext(context("thread-owned")) {
+            app.defaultCookies = mapOf("private" to "fixture")
+            val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+            val worker = Thread {
+                try {
+                    assertSame(fallback, CloudStreamApp.getContext())
+                    assertSame(originalWeak, com.lagradost.api.getContext())
+                    assertSame(original, app)
+                    assertFalse(app.defaultCookies.containsKey("private"))
+                } catch (error: Throwable) { failure.set(error) }
+            }
+            worker.start(); worker.join(5000)
+            assertFalse(worker.isAlive); failure.get()?.let { throw it }
+        }
+    }
+
+    @Test fun detachedCoroutineCannotReuseAnExpiredSdkBindingDuringAnotherPackageCall() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        val detachedJob = SupervisorJob()
+        lateinit var late: Deferred<Boolean>
+        try {
+            CloudStreamApp.withPluginContext(context("retired")) {
+                late = CoroutineScope(currentCoroutineContext() + detachedJob).async(Dispatchers.Default) {
+                    release.await()
+                    runCatching { CloudStreamApp.getContext(); app; com.lagradost.api.getContext() }.isFailure
+                }
+            }
+            CloudStreamApp.withPluginContext(context("next")) {
+                release.complete(Unit)
+                assertTrue(withTimeout(5000) { late.await() })
+            }
+        } finally { detachedJob.cancel() }
+    }
 }

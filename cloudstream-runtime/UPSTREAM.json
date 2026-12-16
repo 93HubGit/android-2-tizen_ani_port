@@ -84,9 +84,11 @@
       "destination": "upstream/library/src/androidMain/kotlin/com/lagradost/api/ContextHelper.android.kt",
       "gitBlob": "5e5897deb2d2a7bb764357b05be7090f303c6c35",
       "sha256": "58a0787254bc30832389d5afbc05cee17692f961465476d578f366164f082640",
-      "mode": "verbatim",
-      "adaptations": [],
-      "currentSha256": "58a0787254bc30832389d5afbc05cee17692f961465476d578f366164f082640"
+      "mode": "adapted",
+      "adaptations": [
+        "2026-12-16: preserve ctx/getContext/setContext ABI while routing an owned coroutine to its approved private context; reject replacement and retain the separate unbound weak fallback."
+      ],
+      "currentSha256": "8f88f5abc9176c6d6ebd3c2150190e7d8b89190fcb204fe0ab70f363f7c02d60"
     },
     {
       "source": "library/src/androidMain/kotlin/com/lagradost/api/Log.kt",
@@ -158,9 +160,11 @@
       "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/MainActivity.kt",
       "gitBlob": "127b075daae38136d090d3bafa6ff548cecaa8b0",
       "sha256": "e801fd9598494cbec7fd5fb3446ce90f07abf864eb2b2f3f946c634f0351f399",
-      "mode": "verbatim",
-      "adaptations": [],
-      "currentSha256": "e801fd9598494cbec7fd5fb3446ce90f07abf864eb2b2f3f946c634f0351f399"
+      "mode": "adapted",
+      "adaptations": [
+        "2026-12-16: preserve public app/insecureApp accessor ABI; resolve approved native request defaults through a coroutine-owned Android binding, reject bound replacement and retain separate unbound defaults."
+      ],
+      "currentSha256": "41221630e354bb4611bb5f4982f8b026f4512b9b8c42cadb96f043b2a4e3fd8e"
     },
     {
       "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/ParCollections.kt",

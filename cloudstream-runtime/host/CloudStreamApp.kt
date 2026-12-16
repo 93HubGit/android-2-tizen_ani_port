@@ -5,6 +5,7 @@ package com.lagradost.cloudstream3
 import android.content.Context
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /**
@@ -30,10 +31,11 @@ class CloudStreamApp {
 
         /** Set once at startup (see PluginHost) before any plugin loads. */
         fun setContext(context: Context) {
+            if (requireMatchingPluginContext(context.applicationContext)) return
             appContext = context.applicationContext
         }
 
-        fun getContext(): Context? = appContext
+        fun getContext(): Context? = currentPluginContext() ?: appContext
 
         /**
          * SDK globals permit one bound native call at a time. The caller supplies the approved
@@ -49,16 +51,11 @@ class CloudStreamApp {
 
         /** Client must belong exclusively to the approved source/profile, never an app account. */
         suspend fun <T> withPluginNetwork(context: Context, client: OkHttpClient, action: suspend () -> T): T = sourceContext.withLock {
-            val previous = appContext
-            val previousRequests = app
-            val previousInsecure = insecureApp
             val bound = context.applicationContext
             val requests = ScopedPluginRequests(client, pluginParser)
-            appContext = bound
-            app = requests; insecureApp = requests
-            try {
-                action().also { check(appContext === bound && app === requests && insecureApp === requests) { "Native source SDK binding changed during execution" } }
-            } finally { appContext = previous; app = previousRequests; insecureApp = previousInsecure }
+            val binding = PluginSdkBinding(bound, requests)
+            try { withContext(binding) { action() } }
+            finally { binding.retire() }
         }
 
         // Storage is delegated to DataStore so the value written here round-trips
@@ -74,7 +71,7 @@ class CloudStreamApp {
                 ?: defVal
 
         fun removeKey(path: String) {
-            appContext?.let {
+            getContext()?.let {
                 com.lagradost.cloudstream3.utils.DataStore.getSharedPrefs(it)
                     .edit().remove(path).apply()
             }

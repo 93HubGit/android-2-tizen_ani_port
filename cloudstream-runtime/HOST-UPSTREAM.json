@@ -18,9 +18,9 @@
       "gitBlob": "c522f129e25690716b02d7c336df8f6ca0ee7416",
       "sha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
       "destination": "host/CloudStreamApp.kt",
-      "currentSha256": "06e5e433707c08bdaf664fc3a96ceacbc20140fdef7bfbe3b53d2428aef5d142",
+      "currentSha256": "da30977075d25bb88bd20e30221bea82f2f9698e3ac309b31aee832ad1dbb0c7",
       "adaptations": [
-        "2026-12-16: retain binary settings API; serialize and restore context plus fresh SDK app/insecureApp request bindings on success, failure or cancellation. Isolate source header/cookie defaults and reject global rebinding. ScopedPluginRequests preserves the pinned NiceHttp0.4.18 public custom signature and refuses TLS-disable requests with bounded timeouts. Private original-profile transport, consent and real engine routing remain required. This does not sandbox native code."
+        "2026-12-16: retain binary settings API; serialize native execution and bind context plus fresh SDK app/insecureApp defaults to the owning coroutine across dispatcher changes. Unrelated threads retain separate unbound defaults; detached inherited bindings expire on return/cancellation. Reject context/network replacement. ScopedPluginRequests preserves pinned NiceHttp0.4.18 custom ABI and refuses TLS-disable requests with bounded timeouts. Private original-profile transport, consent and real engine routing remain required. This does not sandbox native code."
       ]
     },
     {
