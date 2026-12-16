@@ -1,13 +1,17 @@
 package com.anilili.playback
 
 import android.app.Application
+import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.*
+import androidx.media3.exoplayer.upstream.Allocator
 import com.anilili.data.extensions.*
 import com.anilili.ui.sources.sourceVideoMedia
 import okhttp3.*
@@ -17,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @UnstableApi
@@ -47,7 +52,7 @@ class SourceCompositionTest {
         assertTrue(concatenated is ConcatenatingMediaSource2)
         assertEquals(item.mediaId, concatenated.mediaItem.mediaId); assertEquals(item.localConfiguration!!.uri, concatenated.mediaItem.localConfiguration!!.uri)
         val timeline = requireNotNull(concatenated.initialTimeline)
-        assertEquals(1, timeline.windowCount); assertEquals(1, timeline.periodCount)
+        assertEquals(1, timeline.windowCount); assertEquals(2, timeline.periodCount)
         assertEquals(5_000_000L, timeline.getWindow(0, Timeline.Window()).durationUs)
         assertEquals(2, seen.size)
         assertTrue(seen.all { LocalStreamProxy.ownsSourceUri(video.session.key, it.localConfiguration!!.uri.toString()) && !it.toString().contains("private-fixture") })
@@ -63,8 +68,10 @@ class SourceCompositionTest {
         val item = MediaItem.Builder().setUri(video.stream.url).setMediaId(video.stream.url).setMimeType("video/mp4")
             .setSubtitleConfigurations(video.subtitles.map { MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it.url)).setMimeType("text/vtt").setLanguage("en").build() }).build()
         val merged = factory.createMediaSource(item)
-        assertTrue(merged is MergingMediaSource); assertEquals(item.mediaId, merged.mediaItem.mediaId)
-        assertEquals(3, seen.size); assertTrue(seen.all { it.localConfiguration!!.subtitleConfigurations.isEmpty() })
+        assertTrue(merged is ConcatenatingMediaSource2); assertEquals(item.mediaId, merged.mediaItem.mediaId)
+        assertEquals(4, seen.size); assertTrue(seen.all { it.localConfiguration!!.subtitleConfigurations.isEmpty() })
+        assertEquals(listOf(0L, 2000L), seen.filter { it.localConfiguration!!.mimeType == null }.map { it.clippingConfiguration.startPositionMs })
+        assertEquals(listOf(2000L, 5000L), seen.filter { it.localConfiguration!!.mimeType == null }.map { it.clippingConfiguration.endPositionMs })
         val composition = LocalStreamProxy.sourceComposition(video.session.key, video.stream.url)!!
         assertEquals(1, composition.audio.size); assertTrue(LocalStreamProxy.ownsSourceUri(video.session.key, composition.audio.single().uri))
     }
@@ -76,6 +83,49 @@ class SourceCompositionTest {
         assertTrue(runCatching { factory.createMediaSource(MediaItem.fromUri("https://unapproved.example/video")) }.isFailure)
         valid = false; assertTrue(runCatching { factory.createMediaSource(item) }.isFailure)
         valid = true; video.close(); assertTrue(runCatching { factory.createMediaSource(item) }.isFailure)
+    }
+
+    @Test fun preparedMultipartAudioAndCaptionsKeepMatchingPeriodsAndOneEpisodeTimeline() {
+        val video = open(source(audio = true, subtitles = true))
+        val base = DefaultMediaSourceFactory(dataSource())
+        val firstPart = LocalStreamProxy.sourceComposition(video.session.key, video.stream.url)!!.parts.first().uri
+        // Prepare the real merge/clip/concatenation graph without loading media bytes or codecs.
+        val delegate = object : MediaSource.Factory by base {
+            override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val duration = when {
+                    mediaItem.localConfiguration!!.mimeType == null -> 5_000_000L
+                    mediaItem.localConfiguration!!.uri.toString() == firstPart -> 2_000_000L
+                    else -> 3_000_000L
+                }
+                val fake = object : BaseMediaSource() {
+                    override fun getMediaItem() = mediaItem
+                    override fun prepareSourceInternal(listener: TransferListener?) {
+                        refreshSourceInfo(SinglePeriodTimeline(duration, true, false, false, null, mediaItem))
+                    }
+                    override fun maybeThrowSourceInfoRefreshError() = Unit
+                    override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long): MediaPeriod = error("No samples requested")
+                    override fun releasePeriod(mediaPeriod: MediaPeriod) = Unit
+                    override fun releaseSourceInternal() = Unit
+                }
+                val clip = mediaItem.clippingConfiguration
+                return if (clip.endPositionMs == C.TIME_END_OF_SOURCE) fake else ClippingMediaSource(fake, clip.startPositionMs * 1000, clip.endPositionMs * 1000)
+            }
+        }
+        val root = MediaItem.Builder().setUri(video.stream.url).setMediaId("one-exact-episode").setMimeType("video/mp4")
+            .setSubtitleConfigurations(video.subtitles.map { MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(it.url)).setMimeType("text/vtt").build() }).build()
+        val composed = SourceMediaSourceFactory(delegate, dataSource()) { video.session.key }.createMediaSource(root)
+        var actual: Timeline? = null
+        val caller = MediaSource.MediaSourceCaller { _, timeline -> actual = timeline }
+        composed.prepareSource(caller, null, PlayerId.UNSET)
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            composed.maybeThrowSourceInfoRefreshError()
+            val timeline = requireNotNull(actual)
+            assertEquals(1, timeline.windowCount)
+            assertEquals(2, timeline.periodCount)
+            assertEquals(5_000_000L, timeline.getWindow(0, Timeline.Window()).durationUs)
+            assertEquals("one-exact-episode", timeline.getWindow(0, Timeline.Window()).mediaItem.mediaId)
+        } finally { composed.releaseSource(caller) }
     }
 
     @Test fun unknownDurationsAndUnownedComponentsCannotInventAResumeTimeline() {

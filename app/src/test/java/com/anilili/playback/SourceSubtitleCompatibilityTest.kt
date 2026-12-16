@@ -41,7 +41,10 @@ class SourceSubtitleCompatibilityTest {
     @Test fun pinnedMedia3DefaultRejectsSidecarSamplesWithoutCompatibility() {
         val renderer = TextRenderer(output, null)
         try {
-            assertTrue(runCatching { enable(renderer, Format.Builder().setSampleMimeType(MimeTypes.TEXT_VTT).build()) }.isFailure)
+            enable(renderer, Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES).setCodecs(MimeTypes.TEXT_VTT)
+                .setCueReplacementBehavior(Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE).build())
+            assertTrue(runCatching { renderer.replaceStream(arrayOf(Format.Builder().setSampleMimeType(MimeTypes.TEXT_VTT).build()), stream,
+                0L, 0L, MediaSource.MediaPeriodId("source-subtitle-fixture")) }.isFailure)
         } finally { release(renderer) }
     }
 

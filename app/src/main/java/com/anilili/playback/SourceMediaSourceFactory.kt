@@ -16,26 +16,31 @@ internal class SourceMediaSourceFactory(private val delegate: MediaSource.Factor
         val local = requireNotNull(mediaItem.localConfiguration)
         val components = LocalStreamProxy.sourceComposition(key, local.uri.toString()) ?: return delegate.createMediaSource(mediaItem)
         val withoutSubtitles = mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
-        val main = if (components.parts.isEmpty()) delegate.createMediaSource(withoutSubtitles) else {
-            ConcatenatingMediaSource2.Builder().setMediaItem(withoutSubtitles).apply {
-                components.parts.forEach { part ->
-                    val item = withoutSubtitles.buildUpon().setUri(part.uri).setMimeType(part.mimeType).build()
-                    add(delegate.createMediaSource(item), maxOf(1L, requireNotNull(part.durationUs) / 1000))
-                }
-            }.build()
+        fun merge(main: MediaSource, startUs: Long, durationUs: Long?): MediaSource {
+            val sources = mutableListOf(main)
+            components.audio.forEach { audio ->
+                val item = MediaItem.Builder().setUri(audio.uri).setMimeType(audio.mimeType).setDrmConfiguration(local.drmConfiguration)
+                if (durationUs != null) item.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startUs / 1000).setEndPositionMs((startUs + durationUs) / 1000).setAllowUnseekableMedia(true).build())
+                sources += delegate.createMediaSource(item.build())
+            }
+            local.subtitleConfigurations.forEach { subtitle ->
+                // Each split video period gets the matching slice of the unit's global captions.
+                val captions = SingleSampleMediaSource.Factory(dataSource).setLoadErrorHandlingPolicy(StreamRefusalLoadErrorPolicy())
+                    .createMediaSource(subtitle, C.TIME_UNSET)
+                sources += if (durationUs == null) captions else ClippingMediaSource(captions, startUs, startUs + durationUs)
+            }
+            return if (sources.size == 1) main else MergingMediaSource(true, false, *sources.toTypedArray())
         }
-        val sources = mutableListOf(main)
-        components.audio.forEach { audio ->
-            val item = MediaItem.Builder().setUri(audio.uri).setMimeType(audio.mimeType)
-                .setDrmConfiguration(local.drmConfiguration).build()
-            sources += delegate.createMediaSource(item)
-        }
-        local.subtitleConfigurations.forEach { subtitle ->
-            // Public Media3 path advertises tracks without downloading every language at prepare.
-            // The existing text renderer explicitly accepts both this format and modern cue tracks.
-            sources += SingleSampleMediaSource.Factory(dataSource).setLoadErrorHandlingPolicy(StreamRefusalLoadErrorPolicy())
-                .createMediaSource(subtitle, C.TIME_UNSET)
-        }
-        return if (sources.size == 1) main else MergingMediaSource(true, false, *sources.toTypedArray())
+        if (components.parts.isEmpty()) return merge(delegate.createMediaSource(withoutSubtitles), 0L, null)
+        return ConcatenatingMediaSource2.Builder().setMediaItem(withoutSubtitles).apply {
+            var startUs = 0L
+            components.parts.forEach { part ->
+                val duration = requireNotNull(part.durationUs)
+                val item = withoutSubtitles.buildUpon().setUri(part.uri).setMimeType(part.mimeType).build()
+                add(merge(delegate.createMediaSource(item), startUs, duration), maxOf(1L, duration / 1000))
+                startUs += duration
+            }
+        }.build()
     }
 }
