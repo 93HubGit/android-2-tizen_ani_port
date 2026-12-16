@@ -364,4 +364,79 @@ class NativePackageInstallerTest {
         packages.uninstall(parent)
         assertEquals(1, packages.collectFiles(files)); assertFalse(file.exists())
     }
+
+    @Test fun settingsBrokerRevokesUninstalledCodeButRetainsItBeyondDrainUntilProcessAbsence() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("settings_ui", true).commit() }
+        val review = installer.review(offer); val code = review.code
+        val parent = installer.approve(review)
+        val owner = source(code, "First").ownerKey
+        val present = java.util.concurrent.atomic.AtomicReference<Boolean?>(false)
+        val released = java.util.concurrent.atomic.AtomicInteger()
+        val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val broker = NativeSettingsBroker(context, packages, preferences, files, registry.changes, lifetime,
+            quiesce = { NativeSettingsAdmission { released.incrementAndGet(); Unit } }, processPresent = { present.get() })
+        var client: NativeSettingsBinderClient? = null
+        var remote: NativeSettingsPrivateContext? = null
+        try {
+            val visit = broker.open(profile, owner)
+            val revoked = CompletableDeferred<Unit>()
+            val connection = NativeSettingsBinderClient(requireNotNull(visit.intent.extras?.getBinder(NativeSettingsActivity.EXTRA_CAPABILITY)), {
+                remote?.retire(); revoked.complete(Unit)
+            }).also { client = it }
+            val launch = NativeSettingsLaunch.decode(connection.descriptor())
+            assertEquals(code.snapshotSha256, launch.code.snapshotSha256)
+            assertEquals(owner, launch.source.ownerKey)
+            assertTrue(runCatching { NativeSettingsLaunch.decode(kotlinx.serialization.json.JsonObject(launch.encode() + ("token" to kotlinx.serialization.json.JsonPrimitive("forbidden")))) }.isFailure)
+            val privateView = NativeSettingsPrivateContext(context, connection).also { remote = it }
+            val prefs = privateView.getSharedPreferences("cs3_datastore", 0)
+            assertTrue(prefs.edit().putString("login", "private-ui-fixture").commit())
+            assertEquals("private-ui-fixture", sdkLogin())
+            assertFalse(extensionCanonical(launch.encode()).toString(Charsets.UTF_8).contains("private-ui-fixture"))
+            present.set(true)
+            packages.uninstall(parent)
+            withTimeout(5000) { revoked.await() }
+            assertTrue(runCatching { prefs.all }.isFailure)
+            connection.close() // SDK drain acknowledgement alone does not retire file ownership.
+            assertNull(withTimeoutOrNull(300) { visit.awaitClosed() })
+            assertEquals(1, packages.runtimeLeases().size); assertEquals(0, released.get())
+            assertEquals(0, packages.collectFiles(files))
+            present.set(false)
+            withTimeout(5000) { visit.awaitClosed() }
+            assertTrue(packages.runtimeLeases().isEmpty()); assertEquals(1, released.get())
+            assertEquals(1, packages.collectFiles(files))
+        } finally {
+            present.set(false); remote?.retire(); client?.close(); lifetime.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test fun settingsPrelaunchFailureAndUnknownOldProcessCannotDropRetainedCode() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("native_fixture", 0).edit().putBoolean("settings_ui", true).commit() }
+        val review = installer.review(offer); val code = review.code
+        installer.approve(review)
+        val owner = source(code, "First").ownerKey
+        val installed = packages.load(profile, owner)
+        val retained = packages.pinRuntime(installed, files, settingsRuntimeHost(), settingsRuntimeAbi(), java.util.UUID.randomUUID().toString())
+        val lease = retained.lease
+        retained.closeAndJoin()
+        database.registryTransaction(write = true) { insertNativeRuntimeLease(lease) }
+        val present = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        val released = java.util.concurrent.atomic.AtomicInteger()
+        val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val broker = NativeSettingsBroker(context, packages, preferences, files, registry.changes, lifetime,
+            quiesce = { NativeSettingsAdmission { released.incrementAndGet(); Unit } }, processPresent = { present.get() })
+        try {
+            assertTrue(runCatching { broker.recoverDeadReferences() }.isFailure)
+            assertEquals(1, packages.runtimeLeases().size)
+            present.set(true)
+            assertTrue(runCatching { broker.recoverDeadReferences() }.isFailure)
+            present.set(false)
+            assertEquals(1, broker.recoverDeadReferences())
+            assertEquals(installed.authoritySha256, packages.load(profile, owner).authoritySha256)
+            val visit = broker.open(profile, owner)
+            visit.close() // startActivity failed or user left before the one-client attach.
+            withTimeout(5000) { visit.awaitClosed() }
+            assertTrue(packages.runtimeLeases().isEmpty()); assertEquals(1, released.get())
+            assertEquals(installed.authoritySha256, packages.load(profile, owner).authoritySha256)
+        } finally { lifetime.coroutineContext.job.cancelAndJoin() }
+    }
 }

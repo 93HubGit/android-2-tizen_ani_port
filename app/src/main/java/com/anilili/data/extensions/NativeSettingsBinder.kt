@@ -60,9 +60,9 @@ internal class NativeSettingsBinder(private val rpc: NativeSettingsRpc, descript
                     synchronized(lock) {
                         check(!closed.get() && client == null) { "Native settings already has a client" }
                         token.linkToDeath(died, 0); client = token; clientPid = remotePid
+                        // Publish the lifetime watch before close/drain can observe attachment.
+                        attached(token, remotePid)
                     }
-                    // The host may retain a separate code pin until actual process death.
-                    attached(token, remotePid)
                     output.writeNoException()
                 }
                 METADATA -> {
