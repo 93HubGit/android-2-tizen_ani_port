@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import com.anilili.BuildConfig
 import java.io.Closeable
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -19,12 +20,13 @@ internal class NativeRuntimeRecovery(context: Context,
     private val root = File(context.noBackupFilesDir.canonicalFile, "native-runtime").absoluteFile
     private val caches = File(context.codeCacheDir.canonicalFile, "native-runtime").absoluteFile
     private val cacheReceipts = File(caches, "receipts")
+    private val cacheGuard = File(caches, "control.lock")
     init { require(hostBuild.length in 1..256 && hostBuild.none { it < ' ' }); require(abi.matches(Regex("[A-Za-z0-9_-]{1,64}"))) }
 
     internal inner class Load internal constructor(private val id: String, private val receipt: JsonObject,
         val optimizedDirectory: File) : Closeable {
-        override fun close(): Unit = synchronized(lock) {
-            if (active[id] !== this) return@synchronized
+        override fun close(): Unit = withStorage {
+            if (active[id] !== this) return@withStorage
             try {
                 require(read(id) == receipt) { "Native load receipt changed; recovery retained" }
                 AtomicFile(marker(id)).delete()
@@ -34,7 +36,7 @@ internal class NativeRuntimeRecovery(context: Context,
     }
 
     /** Called immediately before class loading, only after exact-code consent and authority checks. */
-    fun begin(packageKey: String, artifact: NativeExtensionArtifact): Load = synchronized(lock) {
+    fun begin(packageKey: String, artifact: NativeExtensionArtifact): Load = withStorage {
         directories()
         val id = identity(packageKey, artifact)
         check(id !in active && read(id) == null) { "Interrupted native load requires explicit cache recovery" }
@@ -65,13 +67,16 @@ internal class NativeRuntimeRecovery(context: Context,
     /** Registry-owned cleanup of derived caches; immutable installed/rollback bytes are elsewhere.
      * Validate every path/receipt before deletion and retain live or interrupted load evidence.
      */
-    fun collect(retained: Collection<NativePackageCode>, operation: CoroutineContext = EmptyCoroutineContext): Int = synchronized(lock) {
+    fun collect(retained: Collection<NativePackageCode>, operation: CoroutineContext = EmptyCoroutineContext,
+        runtime: Collection<NativeRuntimeLease> = emptyList()): Int = withStorage {
         operation.ensureActive()
         directories()
         require(retained.size <= 1024)
         val keep = retained.mapTo(mutableSetOf()) { identity(it.packageKey, it.artifact) }
         val markers = requireNotNull(root.listFiles()).also { require(it.size <= 256) }
         val protectedIds = active.keys.toMutableSet()
+        require(runtime.size <= 32)
+        runtime.forEach { protectedIds += identity(it.packageKey, it.artifact, it.host, it.abi) }
         markers.forEach { file ->
             operation.ensureActive()
             require(owned(root, file) && file.name.matches(Regex("[a-f0-9]{64}\\.json"))) { "Unknown recovery receipt preserved" }
@@ -88,7 +93,7 @@ internal class NativeRuntimeRecovery(context: Context,
             validateIdentity(id, requireNotNull(readFile(file)), interrupted = false)
             id to file
         }
-        val directories = requireNotNull(caches.listFiles()).filter { it != cacheReceipts }.also { require(it.size <= 256) }
+        val directories = requireNotNull(caches.listFiles()).filter { it != cacheReceipts && it != cacheGuard }.also { require(it.size <= 256) }
         data class Cache(val directory: File, val files: List<File>, val bytes: Long, val modified: Long)
         var count = 0
         var total = 0L
@@ -147,17 +152,17 @@ internal class NativeRuntimeRecovery(context: Context,
     }
 
     /** User-initiated retry clears only this package/artifact/host/ABI's cache, never source bytes. */
-    fun recover(packageKey: String, artifact: NativeExtensionArtifact): Boolean = synchronized(lock) {
+    fun recover(packageKey: String, artifact: NativeExtensionArtifact): Boolean = withStorage {
         directories(); val id = identity(packageKey, artifact)
         check(id !in active) { "Native load is still active" }
-        val receipt = read(id) ?: return@synchronized false
+        val receipt = read(id) ?: return@withStorage false
         require(receipt == payload(packageKey, artifact, receipt.getValue("nonce").extensionString(36))) { "Native recovery receipt differs" }
         clearOwnedCache(id)
         true
     }
 
     /** Explicit scoped repair also works after a clean load left a damaged derived cache receipt. */
-    fun clearCache(packageKey: String, artifact: NativeExtensionArtifact): Boolean = synchronized(lock) {
+    fun clearCache(packageKey: String, artifact: NativeExtensionArtifact): Boolean = withStorage {
         directories(); val id = identity(packageKey, artifact)
         check(id !in active) { "Native load is still active" }
         val receipt = read(id)
@@ -178,13 +183,13 @@ internal class NativeRuntimeRecovery(context: Context,
         return existed
     }
 
-    private fun identity(packageKey: String, artifact: NativeExtensionArtifact): String {
+    private fun identity(packageKey: String, artifact: NativeExtensionArtifact, host: String = hostBuild, targetAbi: String = abi): String {
         require(EXTENSION_HASH.matches(packageKey))
-        return extensionSha256(extensionCanonical(payload(packageKey, artifact, "identity")))
+        return extensionSha256(extensionCanonical(payload(packageKey, artifact, "identity", host, targetAbi)))
     }
-    private fun payload(packageKey: String, artifact: NativeExtensionArtifact, nonce: String) = buildJsonObject {
+    private fun payload(packageKey: String, artifact: NativeExtensionArtifact, nonce: String, host: String = hostBuild, targetAbi: String = abi) = buildJsonObject {
         put("schema", 1); put("package", packageKey); put("artifact", artifact.sha256); put("bytes", artifact.bytes)
-        put("host", hostBuild); put("abi", abi); put("nonce", nonce)
+        put("host", host); put("abi", targetAbi); put("nonce", nonce)
     }
     private fun marker(id: String) = File(root, "$id.json").also { require(owned(root, it)) }
     private fun read(id: String): JsonObject? {
@@ -220,6 +225,12 @@ internal class NativeRuntimeRecovery(context: Context,
     }
     private fun directories() {
         for (directory in listOf(root, caches, cacheReceipts)) check(directory.canonicalFile == directory && (directory.isDirectory || directory.mkdirs())) { "Native recovery storage unavailable" }
+    }
+    /** No SDK, preferences or main-process RPC calls inside this interprocess file lock. */
+    private fun <T> withStorage(action: () -> T): T = synchronized(lock) {
+        directories(); checkedFile(cacheGuard)
+        require(!cacheGuard.exists() || cacheGuard.isFile && cacheGuard.length() == 0L) { "Unknown runtime lock preserved" }
+        RandomAccessFile(cacheGuard, "rw").use { file -> file.channel.use { channel -> channel.lock().use { action() } } }
     }
     private fun owned(parent: File, file: File) = file.absoluteFile.parentFile == parent && file.canonicalFile == file.absoluteFile
     private companion object {

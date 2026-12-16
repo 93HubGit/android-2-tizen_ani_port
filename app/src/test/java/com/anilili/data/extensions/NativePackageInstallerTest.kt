@@ -328,4 +328,40 @@ class NativePackageInstallerTest {
             assertTrue(runCatching { controller.requireCurrent(initial.authority) }.isFailure)
         } finally { controller.close(); capture.videoGate = null }
     }
+
+    @Test fun durableRuntimeReferenceRetainsCodeAfterUninstallWithoutRestoringExecutionGrant() = runBlocking<Unit> {
+        val review = installer.review(offer); val code = review.code
+        val parent = installer.approve(review)
+        val owner = source(code, "First").ownerKey
+        val installed = packages.load(profile, owner)
+        val handle = packages.pinRuntime(installed, files, "fixture:settings", "armeabi-v7a", java.util.UUID.randomUUID().toString())
+        val lease = handle.lease
+        assertEquals(lease.fingerprint, packages.runtimeLeases().single().fingerprint)
+        val file = files.verifiedFile(code.artifact)
+        // Model main-process pin loss while its previously durable public reference survives.
+        handle.closeAndJoin()
+        database.registryTransaction(write = true) { insertNativeRuntimeLease(lease) }
+        packages.uninstall(parent)
+        assertTrue(runCatching { packages.load(profile, owner) }.isFailure)
+        assertEquals(0, packages.collectFiles(files)); assertTrue(file.exists())
+        assertTrue(runCatching { packages.requireRuntimeIdle(code.artifact) }.isFailure)
+        files.stage(code.artifact) { bytes.inputStream() }.use { staged ->
+            assertTrue(runCatching { files.repair(staged) { runBlocking { packages.requireRuntimeIdle(code.artifact) } } }.isFailure)
+            assertEquals(code.artifact.sha256, extensionSha256(file.readBytes()))
+        }
+        database.registryTransaction(write = true) { assertTrue(releaseNativeRuntimeLease(lease)) }
+        assertEquals(1, packages.collectFiles(files)); assertFalse(file.exists())
+    }
+
+    @Test fun failedRuntimeReservationReleasesVerifiedPinAndCreatesNoGrantOrLease() = runBlocking<Unit> {
+        val review = installer.review(offer); val code = review.code
+        val parent = installer.approve(review)
+        val installed = packages.load(profile, source(code, "First").ownerKey)
+        val file = files.verifiedFile(code.artifact)
+        database.registryTransaction { execSQL("CREATE TRIGGER fail_runtime_lease BEFORE INSERT ON extension_native_runtime_leases BEGIN SELECT RAISE(ABORT,'fixture runtime reservation'); END") }
+        assertTrue(runCatching { packages.pinRuntime(installed, files, "fixture:settings", "armeabi-v7a", java.util.UUID.randomUUID().toString()) }.isFailure)
+        assertTrue(packages.runtimeLeases().isEmpty())
+        packages.uninstall(parent)
+        assertEquals(1, packages.collectFiles(files)); assertFalse(file.exists())
+    }
 }

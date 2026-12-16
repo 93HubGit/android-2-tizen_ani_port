@@ -24,7 +24,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.util.UUID
 
-internal const val MEDIA_DATABASE_VERSION = 14
+internal const val MEDIA_DATABASE_VERSION = 15
 
 internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
     override fun equals(other: Any?) = other is AccountScope && profileId == other.profileId && binding == other.binding
@@ -98,6 +98,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         createTrackerWorkReviewTable(db)
         createNativeRepositoryMetadataTables(db)
         createNativePackageTables(db)
+        createNativeRuntimeLeaseTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -155,6 +156,13 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         if (oldVersion < 12) createTrackerWorkReviewTable(db)
         if (oldVersion < 13) createNativeRepositoryMetadataTables(db)
         if (oldVersion < 14) createNativePackageTables(db)
+        if (oldVersion < 15) createNativeRuntimeLeaseTables(db)
+    }
+
+    /** Device-local derived-code lifetime across processes; never credentials or a code grant. */
+    private fun createNativeRuntimeLeaseTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_runtime_leases (nonce TEXT NOT NULL PRIMARY KEY CHECK(length(nonce)=36), package_key TEXT NOT NULL CHECK(length(package_key)=64), artifact_sha256 TEXT NOT NULL CHECK(length(artifact_sha256)=64), artifact_bytes INTEGER NOT NULL CHECK(artifact_bytes BETWEEN 1 AND 67108864), host TEXT NOT NULL CHECK(length(host) BETWEEN 1 AND 256), abi TEXT NOT NULL CHECK(length(abi) BETWEEN 1 AND 64), instance TEXT NOT NULL CHECK(length(instance)=36), created_at INTEGER NOT NULL CHECK(created_at BETWEEN 1 AND 9007199254740991), payload TEXT NOT NULL CHECK(length(payload) BETWEEN 1 AND 8192), payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64))")
+        db.execSQL("CREATE INDEX IF NOT EXISTS extension_native_runtime_artifact ON extension_native_runtime_leases(artifact_sha256,nonce)")
     }
 
     private fun createNativePackageTables(db: SQLiteDatabase) {

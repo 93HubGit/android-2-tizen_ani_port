@@ -10,6 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlinx.serialization.json.*
 
 internal class NativeParentState(val packageKey: String, val repositoryUrl: String, val nativeId: String,
@@ -41,11 +42,13 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         return database.registryTransaction {
             val retained = mutableMapOf<String, Long>()
             val retainedCode = mutableMapOf<String, NativePackageCode>()
-            fun keep(code: NativePackageCode) {
-                retainedCode[code.snapshotSha256] = code
-                val artifact = code.artifact
+            fun keepArtifact(artifact: NativeExtensionArtifact) {
                 val previous = retained.put(artifact.sha256, artifact.bytes)
                 require(previous == null || previous == artifact.bytes) { "Native artifact reference disagrees" }
+            }
+            fun keep(code: NativePackageCode) {
+                retainedCode[code.snapshotSha256] = code
+                keepArtifact(code.artifact)
             }
             query("extension_native_code_snapshots", arrayOf("package_key", "code_sha256"), null, null, null, null, null, "513").use {
                 require(it.count <= 512)
@@ -72,7 +75,9 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
                     keep(code)
                 }
             }
-            recovery?.collect(retainedCode.values, operation)
+            val runtime = nativeRuntimeLeases()
+            runtime.forEach { keepArtifact(it.artifact) }
+            recovery?.collect(retainedCode.values, operation, runtime)
             files.collectWhileRegistryLocked(retained.keys, operation)
         }
     }
@@ -244,6 +249,44 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         val result = action()
         preferences.requireActiveProfile(expected.profileId)
         result
+    }
+
+    suspend fun runtimeLeases(): List<NativeRuntimeLease> = database.registryTransaction { nativeRuntimeLeases() }
+
+    /** Broker/death recovery only; caller has proved the old UI process is gone or never launched. */
+    suspend fun releaseRuntimeReference(expected: NativeRuntimeLease): Boolean = database.registryTransaction(write = true) {
+        releaseNativeRuntimeLease(expected)
+    }
+
+    /** Pin before registry publication; repair cannot slip between grant check and lease insertion. */
+    suspend fun pinRuntime(expected: NativeInstalledPackage, files: NativeExtensionFiles, host: String, abi: String, instance: String): NativeRuntimeHandle {
+        val code = requireNotNull(expected.parent.currentCode)
+        val lease = NativeRuntimeLease(UUID.randomUUID().toString(), code.packageKey, code.artifact, host, abi, instance, now())
+        val pin = files.pin(code.artifact)
+        try {
+            database.registryTransaction(write = true) {
+                val actual = installedRow(expected.profileId, expected.installation.ownerKey)
+                check(actual.authoritySha256 == expected.authoritySha256 && actual.parent.currentCode?.snapshotSha256 == code.snapshotSha256)
+                insertNativeRuntimeLease(lease)
+            }
+            currentCoroutineContext().ensureActive()
+            return NativeRuntimeHandle(lease, pin) { releaseRuntimeReference(lease); Unit }
+        } catch (failure: Throwable) {
+            try { withContext(NonCancellable) { database.registryTransaction(write = true) { releaseNativeRuntimeLease(lease) } } }
+            catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            finally { pin.close() }
+            throw failure
+        }
+    }
+
+    suspend fun requireRuntimeIdle(artifact: NativeExtensionArtifact) = database.registryTransaction {
+        check(nativeRuntimeLeases().none { it.artifact.sha256 == artifact.sha256 }) { "Close native settings before repairing this code" }
+    }
+
+    /** Synchronous cache mutation under the same registry fence as lease creation. */
+    suspend fun <T> withIdleRuntime(artifact: NativeExtensionArtifact, action: () -> T): T = database.registryTransaction {
+        check(nativeRuntimeLeases().none { it.artifact.sha256 == artifact.sha256 }) { "Close native settings before clearing this cache" }
+        action()
     }
 
     private fun SQLiteDatabase.installedRow(profile: String, ownerKey: String): NativeInstalledPackage {

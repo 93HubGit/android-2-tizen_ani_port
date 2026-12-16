@@ -168,6 +168,10 @@
             android:theme="@style/Theme.MiruroNative" />
 
         <service
+            android:name=".data.extensions.NativeSettingsOwnerService"
+            android:exported="false" />
+
+        <service
             android:name=".playback.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback">

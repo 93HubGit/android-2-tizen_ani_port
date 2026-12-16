@@ -123,7 +123,10 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
             val approved = (if (existingGrant) packages.approveGranted(review.review) else packages.approve(review.review)).also { consent = it }
             packages.requireConsent(approved)
             val candidate = review.candidate
-            if (repair) files.repair(requireNotNull(candidate) { "Repair needs reviewed replacement bytes" }.staged)
+            if (repair) files.repair(requireNotNull(candidate) { "Repair needs reviewed replacement bytes" }.staged) {
+                // File admission -> registry, matching stage/commit ordering. GC only try-locks file admission.
+                runBlocking(Dispatchers.IO) { packages.requireRuntimeIdle(review.code.artifact) }
+            }
             else if (candidate != null) files.commit(candidate.staged)
             val code = review.code
             val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)

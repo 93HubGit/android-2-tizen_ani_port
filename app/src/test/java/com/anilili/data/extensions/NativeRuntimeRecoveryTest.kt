@@ -173,6 +173,27 @@ class NativeRuntimeRecoveryTest {
         storage.begin(packageKey, artifact).close()
     }
 
+    @Test fun durableRemoteLeaseProtectsItsDifferentHostAbiCacheUntilTheOwnerFinishes() {
+        val remote = owner("fixture-host:settings", "arm64-v8a").begin(packageKey, artifact).use { it.optimizedDirectory }
+        val lease = NativeRuntimeLease(java.util.UUID.randomUUID().toString(), packageKey, artifact, "fixture-host:settings", "arm64-v8a", java.util.UUID.randomUUID().toString(), 1)
+        assertEquals(0, owner().collect(emptyList(), runtime = listOf(lease)))
+        assertTrue(remote.exists())
+        assertEquals(1, owner().collect(emptyList()))
+        assertFalse(remote.exists())
+    }
+
+    @Test fun anotherFileLockOwnerPreventsCacheMutationBeforeAnyDeletion() {
+        val storage = owner()
+        val cache = storage.begin(packageKey, artifact).use { it.optimizedDirectory }
+        val retained = File(cache, "compiled.dex").apply { writeText("compiled-fixture") }
+        RandomAccessFile(File(caches, "control.lock"), "rw").use { file -> file.channel.lock().use {
+            assertTrue(runCatching { storage.collect(emptyList()) }.isFailure)
+            assertTrue(cache.exists()); assertEquals("compiled-fixture", retained.readText())
+        } }
+        assertEquals(1, storage.collect(emptyList()))
+        assertFalse(cache.exists())
+    }
+
     @Test fun changedReceiptDuringCloseRetiresTheLiveLeaseAndPreservesEvidenceForExplicitRecovery() {
         val storage = owner(); val load = storage.begin(packageKey, artifact)
         val marker = root.listFiles()!!.single { it.extension == "json" }; val original = marker.readBytes()

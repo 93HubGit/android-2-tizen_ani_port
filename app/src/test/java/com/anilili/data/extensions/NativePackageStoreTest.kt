@@ -361,6 +361,32 @@ class NativePackageStoreTest {
         assertTrue(runCatching { store.load(profile, sources(code).first().ownerKey) }.isFailure)
     }
 
+    @Test fun schemaFourteenUpgradeKeepsExistingApprovalBindingsAndStartsWithNoRuntimeLeases() = runBlocking<Unit> {
+        val code = code(); install(code)
+        val installed = store.load(profile, sources(code).first().ownerKey)
+        database.writableDatabase.apply { execSQL("DROP TABLE extension_native_runtime_leases"); version = 14 }
+        database.close(); reconnect()
+        assertEquals(MEDIA_DATABASE_VERSION, database.readableDatabase.version)
+        assertEquals(installed.authoritySha256, store.load(profile, installed.installation.ownerKey).authoritySha256)
+        assertTrue(store.runtimeLeases().isEmpty())
+    }
+
+    @Test fun runtimeReferencesAreBoundedAndDamagedOrForgedReceiptsCannotAuthorizeDeletion() = runBlocking<Unit> {
+        val code = code(); val instance = java.util.UUID.randomUUID().toString()
+        fun lease() = NativeRuntimeLease(java.util.UUID.randomUUID().toString(), code.packageKey, code.artifact, "fixture:settings", "armeabi-v7a", instance, clock)
+        val leases = (1..32).map { lease() }
+        database.registryTransaction(write = true) { leases.forEach { insertNativeRuntimeLease(it) } }
+        assertEquals(32, store.runtimeLeases().size)
+        assertTrue(runCatching { database.registryTransaction(write = true) { insertNativeRuntimeLease(lease()) } }.isFailure)
+        val original = leases.first()
+        val forged = NativeRuntimeLease(original.nonce, original.packageKey, original.artifact, "different-host", original.abi, original.instance, original.createdAt)
+        assertTrue(runCatching { database.registryTransaction(write = true) { releaseNativeRuntimeLease(forged) } }.isFailure)
+        assertEquals(32, store.runtimeLeases().size)
+        database.registryTransaction(write = true) { execSQL("UPDATE extension_native_runtime_leases SET payload='{}' WHERE nonce=?", arrayOf(original.nonce)) }
+        assertTrue(runCatching { store.runtimeLeases() }.isFailure)
+        assertTrue(runCatching { store.collectFiles(NativeExtensionFiles(context)) }.isFailure)
+    }
+
     @Test fun configurationChangesRetirePendingConsentAndDamagedBindingsCannotLoad() = runBlocking<Unit> {
         val original = code(); val before = install(original)
         val update = code(8); val offer = offer(update)

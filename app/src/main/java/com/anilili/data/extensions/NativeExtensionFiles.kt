@@ -134,9 +134,10 @@ internal class NativeExtensionFiles(
     /** Explicit reviewed-byte repair only. Caller still owns registry/profile/publisher authority.
      * Replace atomically: never delete damaged recovery bytes before a verified replacement exists.
      */
-    suspend fun repair(staged: Staged): File = withContext(Dispatchers.IO) {
+    suspend fun repair(staged: Staged, requireIdle: () -> Unit = {}): File = withContext(Dispatchers.IO) {
         admission.withLock {
             directory()
+            requireIdle()
             val operation = currentCoroutineContext()
             synchronized(staged) {
                 check(staged.store === this@NativeExtensionFiles && !staged.completed) { "Native staging is not current" }
