@@ -229,4 +229,23 @@ class CloudStreamCatalogTest {
         assertEquals("license.example", drm.url.host); assertEquals("private-fixture", drm.headers["Authorization"])
         assertEquals("private-parameter", drm.parameters["customData"]); assertEquals("SourceLicenseDrm", drm.toString())
     }
+
+    @Test fun typedPlaylistAndExternalAudioPreserveOrderDurationAndPerTrackHeaders() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                callback(ExtractorLinkPlayList("fixture", "Split", listOf(PlayListItem("https://video.example/one.mp4", 2_000_000),
+                    PlayListItem("https://other.example/two.mp4", 3_000_000)), "https://source.example/", 1080,
+                    mapOf("Authorization" to "parts-private-fixture"), type = ExtractorLinkType.VIDEO,
+                    audioTracks = listOf(newAudioFile("https://audio.example/track.m4a") { headers = mapOf("Cookie" to "audio-private-fixture") })))
+                return true
+            }
+        }
+        val result = cloudStreamVideo(api, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }).single()
+        assertEquals("https://video.example/one.mp4", result.url)
+        assertEquals(listOf(2_000_000L, 3_000_000L), result.parts.map { it.durationUs })
+        assertEquals("https://other.example/two.mp4", result.parts[1].url)
+        assertEquals("parts-private-fixture", result.parts[1].headers["Authorization"])
+        assertEquals("audio-private-fixture", result.audioTracks.single().headers["Cookie"])
+        assertTrue(runCatching { cloudStreamCall(api, source, SourceMethod.STREAMS, buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }) }.isFailure)
+    }
 }

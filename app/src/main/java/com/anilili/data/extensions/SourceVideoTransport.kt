@@ -40,6 +40,7 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     private val closed = AtomicBoolean()
     private val verification = SupervisorJob()
     private val calls = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
+    private val responses = ConcurrentHashMap<ResponseBody, Call>()
     private val transfers = Semaphore(2, true)
     private class ReferenceHeaders(val target: HttpUrl, val headers: Headers) {
         override fun toString() = "SourceReferenceHeaders"
@@ -177,6 +178,7 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
                     require(body.contentLength() <= limit)
                     val released = AtomicBoolean()
                     fun release() { if (released.compareAndSet(false, true)) transfers.release() }
+                    lateinit var guardedBody: ResponseBody
                     val input = object : ForwardingSource(body.source()) {
                         var bytes = 0L
                         override fun read(sink: Buffer, byteCount: Long): Long {
@@ -192,14 +194,16 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
                                 throw IOException("Source video read failed")
                             }
                         }
-                        override fun close() { try { super.close() } finally { release() } }
+                        override fun close() { try { super.close() } finally { responses.remove(guardedBody); release() } }
                     }.buffer()
-                    val guardedBody = object : ResponseBody() {
+                    guardedBody = object : ResponseBody() {
                         override fun contentType(): MediaType? = body.contentType()
                         override fun contentLength(): Long = body.contentLength()
                         override fun source(): BufferedSource = input
                     }
+                    responses[guardedBody] = chain.call()
                     acquired = false
+                    if (closed.get()) { chain.call().cancel(); guardedBody.close(); throw IOException("Source video session retired") }
                     return response.newBuilder().body(guardedBody).build()
                 } catch (error: Throwable) { response.close(); throw error }
             }
@@ -212,7 +216,14 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            try { verification.cancel(); calls.forEach { it.cancel() }; client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
+            try {
+                verification.cancel(); calls.forEach { it.cancel() }
+                val active = responses.entries.map { it.key to it.value }
+                active.map { it.second }.distinct().forEach { it.cancel() }
+                active.forEach { try { it.first.close() } catch (_: Exception) { } }
+                responses.clear()
+                client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
+            }
             finally { privateContext?.close() }
         }
     }

@@ -330,17 +330,17 @@ class PlaybackService : MediaSessionService() {
                 "bytes=${devicePolicy.targetBufferBytes ?: -1}",
         )
         val regularDrm = androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider()
+        val mediaSources = DefaultMediaSourceFactory(playbackDataSource)
+            .setDrmSessionManagerProvider { item ->
+                val key = activeSourceProxyKey
+                if (key == null) regularDrm.get(item)
+                else LocalStreamProxy.sourceDrmManager(key, requireNotNull(item.localConfiguration).uri.toString())
+            }
+            // A refused segment should let the viewer choose another source promptly.
+            .setLoadErrorHandlingPolicy(StreamRefusalLoadErrorPolicy())
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(playbackDataSource)
-                    .setDrmSessionManagerProvider { item ->
-                        val key = activeSourceProxyKey
-                        if (key == null) regularDrm.get(item)
-                        else LocalStreamProxy.sourceDrmManager(key, requireNotNull(item.localConfiguration).uri.toString())
-                    }
-                    // A refused segment is a decision, not a hiccup; retrying it only delays the
-                    // switch to the provider's other stream. See StreamRefusalLoadErrorPolicy.
-                    .setLoadErrorHandlingPolicy(StreamRefusalLoadErrorPolicy()),
+                SourceMediaSourceFactory(mediaSources, playbackDataSource) { activeSourceProxyKey },
             )
             .setRenderersFactory(SubtitleDelayRenderersFactory(this))
             .setLoadControl(loadControl)

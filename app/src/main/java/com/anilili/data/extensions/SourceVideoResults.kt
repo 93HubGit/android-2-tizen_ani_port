@@ -11,6 +11,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 internal enum class SourceVideoContainer { HLS, DASH, MP4, TORRENT, UNKNOWN }
 internal enum class SourceVideoAudio { SUB, DUB, RAW, UNKNOWN }
 
+internal class SourceVideoPart(val url: String, val durationUs: Long, val headers: Headers) {
+    init { require(url.length in 1..8192); requireSourceUrl(url.toHttpUrl()); require(durationUs in 1..604800000000L) }
+    override fun toString() = "SourceVideoPart"
+}
+internal class SourceVideoAudioTrack(val url: String, val headers: Headers) {
+    init { require(url.length in 1..8192); requireSourceUrl(url.toHttpUrl()) }
+    override fun toString() = "SourceVideoAudioTrack"
+}
+
 internal class SourceVideoSubtitle(val url: String, val language: String, val label: String?, val providerName: String?,
     val format: String?, val isDefault: Boolean, val headers: Headers = Headers.Builder().build()) {
     val displayLabel: String get() = (label ?: language) + providerName?.trim()?.takeIf(String::isNotEmpty)?.let { " · $it" }.orEmpty()
@@ -20,7 +29,11 @@ internal class SourceVideoSubtitle(val url: String, val language: String, val la
 /** Metadata only; actual playback must retain the receipt and guard every native connection. */
 internal class SourceVideoSource(val url: String, val quality: String?, val label: String?, val container: SourceVideoContainer,
     val headers: Headers, val audio: SourceVideoAudio, val audioLanguage: String?, val subtitles: List<SourceVideoSubtitle>,
-    val subtitleSkewSeconds: Double?, val subtitleSkewAfterSeconds: Double?, val drm: SourceVideoDrm? = null) {
+    val subtitleSkewSeconds: Double?, val subtitleSkewAfterSeconds: Double?, val drm: SourceVideoDrm? = null,
+    parts: List<SourceVideoPart> = emptyList(), audioTracks: List<SourceVideoAudioTrack> = emptyList()) {
+    val parts = parts.toList()
+    val audioTracks = audioTracks.toList()
+    init { require(this.parts.size <= 128 && this.audioTracks.size <= 16 && this.parts.sumOf { it.durationUs } <= 604800000000L) }
     override fun toString() = "SourceVideoSource"
 }
 

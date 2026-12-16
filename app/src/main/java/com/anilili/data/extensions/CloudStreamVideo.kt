@@ -11,6 +11,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
+private class NativeVideoLink(val value: JsonObject, val drm: SourceVideoDrm?, val parts: List<SourceVideoPart>, val audio: List<SourceVideoAudioTrack>)
+
 /** Typed SDK conversion retains subtitle headers outside the script JSON contract. */
 internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<SourceVideoSource> {
     require(arguments.size in 1..2)
@@ -22,7 +24,7 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
     require(audio == null || requested == null || requested == audio) { "Native unit audio selection changed" }
     val operation = currentCoroutineContext()
     val lock = Any()
-    val links = mutableListOf<Pair<JsonObject, SourceVideoDrm?>>()
+    val links = mutableListOf<NativeVideoLink>()
     val subtitles = mutableListOf<SourceVideoSubtitle>()
     var finished = false
     var bytes = 0L
@@ -48,26 +50,41 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
                 SourceLicenseDrm.fromNative(uuid, license, it.getAllHeaders(), it.keyRequestParameters)
             } else SourceInlineClearKey.fromNative(uuid, it.kid, it.key, it.kty, it.keyRequestParameters)
         }
-        require(link !is ExtractorLinkPlayList && link.audioTracks.isEmpty()
-            && link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.DASH, ExtractorLinkType.VIDEO)) { "Native stream needs additional typed capabilities" }
+        require(link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.DASH, ExtractorLinkType.VIDEO)) { "Native stream needs additional typed capabilities" }
+        val commonHeaders = sourceRequestHeaders(JsonObject(link.getAllHeaders().toMap().mapValues { JsonPrimitive(it.value) }))
+        val parts = (link as? ExtractorLinkPlayList)?.playlist?.let { playlist ->
+            require(playlist.size in 1..128)
+            playlist.map { SourceVideoPart(it.url, it.durationUs, commonHeaders) }
+        }.orEmpty()
+        require(link.audioTracks.size <= 16)
+        val audioTracks = link.audioTracks.toList().map { track ->
+            SourceVideoAudioTrack(track.url, sourceRequestHeaders(JsonObject(track.headers.orEmpty().toMap().mapValues { JsonPrimitive(it.value) })))
+        }
+        account(buildJsonObject {
+            put("parts", JsonArray(parts.map { buildJsonObject { put("url", it.url); put("durationUs", it.durationUs) } }))
+            put("audio", JsonArray(audioTracks.map { track -> buildJsonObject {
+                put("url", track.url); put("headers", JsonObject(track.headers.names().associateWith { JsonPrimitive(track.headers.values(it).joinToString(", ")) }))
+            } }))
+        })
         val row = buildJsonObject {
-            put("url", link.url); put("label", link.name); audio?.let { put("kind", it) }
+            put("url", parts.firstOrNull()?.url ?: link.url); put("label", link.name); audio?.let { put("kind", it) }
             if (link.quality > 0 && link.quality != 400) put("quality", "${link.quality}p")
             put("container", when (link.type) { ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "mp4" })
             put("headers", JsonObject(link.getAllHeaders().toMap().mapValues { JsonPrimitive(it.value) }))
         }
         account(row); bytes += drm?.metadataBytes ?: 0L; require(bytes <= 4L * 1024 * 1024) { "Native video metadata limit" }
-        links += row to drm
+        links += NativeVideoLink(row, drm, parts, audioTracks)
     } })
     operation.ensureActive()
     val snapshot = synchronized(lock) {
         finished = true
         check(ok || links.isNotEmpty()) { "Native source could not resolve playback" }
-        require(links.size.toLong() * subtitles.size <= 2000) { "Native subtitle reference limit" }
-        Triple(JsonArray(links.map { it.first }), subtitles.toList(), links.map { it.second })
+        require(links.size.toLong() * subtitles.size + links.sumOf { it.parts.size.toLong() + it.audio.size } <= 2000) { "Native video reference limit" }
+        Triple(JsonArray(links.map { it.value }), subtitles.toList(), links.toList())
     }
     return decodeSourceVideoSources(snapshot.first).mapIndexed { index, video ->
         SourceVideoSource(video.url, video.quality, video.label, video.container, video.headers, video.audio,
-            video.audioLanguage, snapshot.second, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds, snapshot.third[index])
+            video.audioLanguage, snapshot.second, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds,
+            snapshot.third[index].drm, snapshot.third[index].parts, snapshot.third[index].audio)
     }
 }

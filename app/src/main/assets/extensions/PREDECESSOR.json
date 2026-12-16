@@ -14,8 +14,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamVideo.kt",
-      "adaptedSha256": "7af8322af8e1d6c38e9f9cc46498a5fd8e7810e3d6f5d52d358a55309c887961",
-      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1144, reshaped for the installed native invocation and guarded relay. Snapshot values and bound metadata; retain subtitle headers, inline ClearKey and typed license metadata outside script JSON. Normalize the SDK Kotlin UUID at the Media3 Java boundary. Audio follows resolved anime unit provenance, otherwise remains unknown. Do not copy global cookie enrichment or unmanaged jobs. Playlists, external audio, progressive resolution and SDK links specifying conflicting key delivery remain unfinished; no whole-file parity claim."
+      "adaptedSha256": "74549da6c65ef757519c1fabc980c18669fca7fd198783cc162ce86c69b65610",
+      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1144, reshaped for installed native invocation and guarded relay. Snapshot values and bound metadata; retain subtitle headers, typed DRM, known-duration split video and external audio outside script JSON. Normalize Kotlin UUID at the Media3 boundary. Audio follows resolved anime unit provenance. Do not copy global cookie enrichment or unmanaged jobs. Progressive resolution, unknown-duration parts, unlabelled extensionless adaptive audio and conflicting DRM delivery remain unfinished; no whole-file parity claim."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
@@ -389,7 +389,7 @@
       "upstreamBlob": "2031b8763f5ee44147714896661a0a3636fe95c6",
       "originalSha256": "6441c441b6d960fc9981a96d653cae31c212baabbe5f21e3083af02c55b85910",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceVideoResults.kt",
-      "adaptedSha256": "8ad9f2e2aa53ebd553bdcc4c63479f9425fd5883f86201c9854e5a422e977c13"
+      "adaptedSha256": "a82dfc0687a19884805ba8daa0752b0982d916faf1e45c3235855facf4de1f3e"
     }
   ],
   "readingTranslationPorts": [

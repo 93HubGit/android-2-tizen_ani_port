@@ -7,6 +7,8 @@ import com.anilili.data.settings.DefaultQuality
 import com.anilili.playback.*
 import com.anilili.ui.watch.declaredVideoHeight
 import java.io.IOException
+import androidx.media3.common.MimeTypes
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 internal fun sourceVideoSupported(source: SourceVideoSource): Boolean =
     source.container in setOf(SourceVideoContainer.HLS, SourceVideoContainer.DASH, SourceVideoContainer.MP4) &&
@@ -41,6 +43,17 @@ internal fun sourceVideoMedia(source: SourceVideoSource, transport: SourceVideoT
         val type = when (source.container) { SourceVideoContainer.HLS -> "hls"; SourceVideoContainer.DASH -> "dash"; else -> "mp4" }
         val role = when (source.container) { SourceVideoContainer.HLS -> SourceVideoResource.MANIFEST; SourceVideoContainer.DASH -> SourceVideoResource.DASH_MANIFEST; else -> SourceVideoResource.MEDIA }
         val relay = LocalStreamProxy.publishSource(source.url, role, transport).also { session = it }
+        if (source.parts.isNotEmpty() || source.audioTracks.isNotEmpty()) {
+            val mime = when (source.container) { SourceVideoContainer.HLS -> MimeTypes.APPLICATION_M3U8; SourceVideoContainer.DASH -> MimeTypes.APPLICATION_MPD; else -> MimeTypes.VIDEO_MP4 }
+            val parts = source.parts.map { part -> SourcePlayerPart(relay.registerReference(part.url, role, headers = part.headers), mime, part.durationUs) }
+            val audio = source.audioTracks.map { track ->
+                val path = track.url.toHttpUrl().encodedPath.lowercase()
+                val audioRole = when { path.endsWith(".m3u8") -> SourceVideoResource.MANIFEST; path.endsWith(".mpd") -> SourceVideoResource.DASH_MANIFEST; else -> SourceVideoResource.MEDIA }
+                val audioMime = when (audioRole) { SourceVideoResource.MANIFEST -> MimeTypes.APPLICATION_M3U8; SourceVideoResource.DASH_MANIFEST -> MimeTypes.APPLICATION_MPD; else -> null }
+                SourcePlayerPart(relay.registerReference(track.url, audioRole, headers = track.headers), audioMime, null)
+            }
+            relay.configureComposition(SourcePlayerComposition(parts, audio))
+        }
         val tracks = source.subtitles.sortedByDescending { it.isDefault }.map { subtitle ->
             val mime = requireNotNull(sourceSubtitleMime(subtitle))
             SubtitleItem(relay.registerReference(subtitle.url, SourceVideoResource.SUBTITLES,

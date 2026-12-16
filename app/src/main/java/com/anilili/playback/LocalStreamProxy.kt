@@ -89,6 +89,7 @@ internal object LocalStreamProxy {
             references += count; characters += weight
         })
         internal val subtitles = mutableSetOf<String>()
+        @Volatile private var composition: SourcePlayerComposition? = null
         internal val responses = Collections.newSetFromMap(ConcurrentHashMap<ResponseBody, Boolean>())
         internal val nativePending = ConcurrentHashMap<okhttp3.Call, okhttp3.Call>()
         internal val nativeClient = lazy {
@@ -102,6 +103,12 @@ internal object LocalStreamProxy {
                 .addInterceptor { chain -> sourceResponse(key, chain.request(), chain.call()) }.build()
         }
         val url = registerReference(remote, resource)
+        fun configureComposition(value: SourcePlayerComposition) = synchronized(this) {
+            upstream.requireCurrent(); check(!retired && composition == null)
+            require((value.parts + value.audio).all { sourceEntry(key, it.uri)?.source === this })
+            composition = value
+        }
+        internal fun composition(): SourcePlayerComposition? { upstream.requireCurrent(); check(!retired); return composition }
         fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false,
             headers: Headers = Headers.Builder().build()): String {
             val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
@@ -114,6 +121,7 @@ internal object LocalStreamProxy {
                 retired = true
                 sourceSessions.remove(key, this)
                 subtitles.clear()
+                composition = null
                 dash.clear()
                 nativePending.values.toList().forEach { it.cancel() }
                 responses.toList().forEach { runCatching { it.close() } }
@@ -236,8 +244,15 @@ internal object LocalStreamProxy {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun sourceDrmManager(key: String, address: String): androidx.media3.exoplayer.drm.DrmSessionManager {
         val session = sourceSessions[key] ?: throw IOException("Source DRM session unavailable")
-        require(address == session.url && !session.retired)
+        val entry = sourceEntry(key, address) ?: throw IOException("Source DRM session unavailable")
+        require(entry.source === session && !session.retired && entry.resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST, SourceVideoResource.DASH_MANIFEST))
         return sourceDrmSessionManager(session.upstream, address)
+    }
+
+    internal fun sourceComposition(key: String, address: String): SourcePlayerComposition? {
+        val session = sourceSessions[key] ?: throw IOException("Source player session unavailable")
+        require(address == session.url && !session.retired)
+        return session.composition()
     }
 
     private val retiredSourceClient by lazy {

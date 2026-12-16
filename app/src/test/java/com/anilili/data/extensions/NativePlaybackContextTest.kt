@@ -73,9 +73,11 @@ class NativePlaybackContextTest {
         val video = transport { response(it) }
         val call = video.newCall(Request.Builder().url(url).build())
         val result = call.execute()
+        assertEquals('m'.code.toByte(), result.body.source().readByte())
         preferences.pause()
         assertTrue(call.isCanceled())
-        assertTrue(runCatching { result.body.string() }.exceptionOrNull() is IOException)
+        val closed = runCatching { result.body.string() }.exceptionOrNull()
+        assertTrue(closed is IOException || closed is IllegalStateException)
         assertTrue(runCatching { video.newCall(Request.Builder().url(url).build()).execute() }.isFailure)
         result.close(); video.close()
     }
