@@ -3,6 +3,7 @@
 package com.anilili.data.extensions
 
 import android.content.Context
+import android.app.Activity
 import android.content.res.Resources
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.CloudStreamApp
@@ -15,6 +16,7 @@ import dalvik.system.DexClassLoader
 import java.io.Closeable
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,28 +45,31 @@ internal class CloudStreamPluginLoader(
     },
     private val recovery: NativeRuntimeRecovery = NativeRuntimeRecovery(context),
 ) {
-    internal class Loaded internal constructor(private val providers: List<MainAPI>, private val settings: Boolean) {
+    internal class Loaded internal constructor(private val providers: List<MainAPI>, private val settings: Boolean,
+        private val requireOwned: () -> Unit, private val settingsAction: suspend (Activity) -> Unit) {
         fun describe(code: NativePackageCode, discriminators: Map<String, String> = emptyMap()): List<NativeSourceDescription> =
-            describeCloudStreamSources(code, providers, settings, discriminators)
-        fun discover(code: NativePackageCode): NativeDiscoveryDraft = discoverCloudStreamSources(code, providers, settings)
+            requireOwned().let { describeCloudStreamSources(code, providers, settings, discriminators) }
+        fun discover(code: NativePackageCode): NativeDiscoveryDraft = requireOwned().let { discoverCloudStreamSources(code, providers, settings) }
+        suspend fun openSettings(activity: Activity) { requireOwned(); settingsAction(activity); requireOwned() }
         suspend fun video(source: NativeSourceDescription, arguments: JsonArray) = cloudStreamVideo(provider(source), arguments)
         suspend fun observeVideo(source: NativeSourceDescription, arguments: JsonArray, update: suspend (List<SourceVideoSource>) -> Unit) =
             cloudStreamVideos(provider(source), arguments).collect { update(it) }
         suspend fun call(source: NativeSourceDescription, method: SourceMethod, arguments: JsonArray) = cloudStreamCall(
             provider(source), source, method, arguments)
-        private fun provider(source: NativeSourceDescription) = requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == source.selector.className && provider.name == source.selector.name
+        private fun provider(source: NativeSourceDescription) = requireOwned().let { requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == source.selector.className && provider.name == source.selector.name
                 && extensionSha256(provider.mainUrl.toByteArray(Charsets.UTF_8)) == source.selector.mainUrlSha256 }) {
                 "The approved native source binding changed; rediscovery is required"
-            }
+            } }
         /** Bundle identity plus all selector fields must match; never fall back to another name. */
-        fun source(className: String, name: String, mainUrl: String): MainAPI = requireNotNull(providers.singleOrNull {
+        fun source(className: String, name: String, mainUrl: String): MainAPI = requireOwned().let { requireNotNull(providers.singleOrNull {
             it.javaClass.name == className && it.name == name && it.mainUrl == mainUrl
-        }) { "The reviewed native source is unavailable or ambiguous" }
+        }) { "The reviewed native source is unavailable or ambiguous" } }
         override fun toString(): String = "LoadedCloudStreamPlugin"
     }
 
     suspend fun <T> withPlugin(archive: CloudStreamArchive, packageOwner: String, sourceContext: Context,
-        requireCurrent: suspend () -> Unit, network: OkHttpClient? = null, action: suspend (Loaded) -> T): T {
+        requireCurrent: suspend () -> Unit, network: OkHttpClient? = null, dedicatedSettings: Boolean = false, action: suspend (Loaded) -> T): T {
+        require(!dedicatedSettings || network != null) { "Native settings need their owned network" }
         val invoke: suspend () -> T = {
             withContext(Dispatchers.IO) {
                 require(EXTENSION_HASH.matches(packageOwner))
@@ -95,6 +100,7 @@ internal class CloudStreamPluginLoader(
                     val extractorOwners = beforeExtractors.map { it to it.sourcePlugin }
                     var instance: BasePlugin? = null
                     var registrations: Closeable? = null
+                    val owned = AtomicBoolean(true)
                     var failure: Throwable? = null
                     try {
                         registrations = CloudStreamApp.bindPluginRegistrations(loader, token)
@@ -113,9 +119,19 @@ internal class CloudStreamPluginLoader(
                         requireCurrent(); currentCoroutineContext().ensureActive()
                         val providers = APIHolder.allProviders.withLock { APIHolder.allProviders.filter { it.sourcePlugin == token }.toList() }
                         require(providers.size <= 128 && extractorApis.withLock { extractorApis.count { it.sourcePlugin == token } } <= 256) { "Native registration limit" }
-                        action(Loaded(providers, (pluginInstance as? Plugin)?.openSettings != null)).also { requireCurrent(); currentCoroutineContext().ensureActive() }
+                        val loaded = Loaded(providers, (pluginInstance as? Plugin)?.openSettings != null,
+                            requireOwned = { check(owned.get()) { "Native plugin scope has ended" } }, settingsAction = { activity ->
+                                requireCurrent()
+                                withContext(Dispatchers.Main.immediate) {
+                                    check(owned.get()); requireCurrent()
+                                    requireNotNull((pluginInstance as? Plugin)?.openSettings) { "This source has no native settings" }.invoke(activity)
+                                    requireCurrent()
+                                }
+                            })
+                        action(loaded).also { requireCurrent(); currentCoroutineContext().ensureActive() }
                     } catch (error: Throwable) { failure = error; throw error }
                     finally {
+                        owned.set(false)
                         withContext(NonCancellable) {
                             try { instance?.beforeUnload() }
                             catch (cleanup: Throwable) { failure?.addSuppressed(cleanup) ?: throw cleanup }
@@ -139,7 +155,8 @@ internal class CloudStreamPluginLoader(
                 } finally { codeLease.close() }
             }
         }
-        return if (network == null) CloudStreamApp.withPluginContext(sourceContext, invoke)
+        return if (dedicatedSettings) CloudStreamApp.withSettingsPluginNetwork(sourceContext, requireNotNull(network), invoke)
+            else if (network == null) CloudStreamApp.withPluginContext(sourceContext, invoke)
             else CloudStreamApp.withPluginNetwork(sourceContext, network, invoke)
     }
 }

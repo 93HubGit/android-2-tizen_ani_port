@@ -13,6 +13,9 @@ import java.util.jar.JarOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
 import kotlinx.serialization.json.*
 import org.junit.After
 import org.junit.Assert.*
@@ -44,10 +47,12 @@ class CloudStreamPluginLoaderTest {
         root = File(context.noBackupFilesDir, "native-extensions")
         prefs().edit().clear().putBoolean("valid", true).commit()
         com.anilili.data.extensions.fixture.NativeFixtureCapture.owner = null
+        com.anilili.data.extensions.fixture.NativeFixtureCapture.settingsActivity = null
         APIHolder.allProviders.add(unrelated); APIHolder.addPluginMapping(unrelated)
     }
     @After fun clean() {
         com.anilili.data.extensions.fixture.NativeFixtureCapture.owner = null
+        com.anilili.data.extensions.fixture.NativeFixtureCapture.settingsActivity = null
         assertTrue(APIHolder.allProviders.withLock { APIHolder.allProviders.any { it === unrelated } })
         assertFalse(APIHolder.allProviders.withLock { APIHolder.allProviders.any { it.javaClass.name.startsWith(prefix) } })
         assertFalse(APIHolder.apis.withLock { APIHolder.apis.any { it.javaClass.name.startsWith(prefix) } })
@@ -120,6 +125,31 @@ class CloudStreamPluginLoaderTest {
             assertNotNull(loaded.source("$prefix\$First", "Shared display name", "https://first.example.invalid"))
         }
         assertEquals(1, prefs().getInt("unloads", 0))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun nativeSettingsGetTheActualActivityAndCannotRunAfterScopeRetires() = runBlocking<Unit> {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            prefs().edit().putBoolean("settings_ui", true).commit()
+            lateinit var escaped: CloudStreamPluginLoader.Loaded
+            loader().withPlugin(archive(resources = true), packageOwner, context, ::current) { loaded ->
+                escaped = loaded
+                loaded.openSettings(activity.get())
+                assertSame(activity.get(), com.anilili.data.extensions.fixture.NativeFixtureCapture.settingsActivity)
+                assertEquals(1, prefs().getInt("settings_opened", 0))
+            }
+            assertEquals(1, prefs().getInt("unloads", 0))
+            assertTrue(runCatching { escaped.openSettings(activity.get()) }.isFailure)
+            assertTrue(runCatching { escaped.source("$prefix\$First", "Shared display name", "https://first.example.invalid") }.isFailure)
+            assertEquals(1, prefs().getInt("settings_opened", 0))
+            prefs().edit().putBoolean("throw_settings", true).commit()
+            assertTrue(runCatching {
+                loader().withPlugin(archive(), packageOwner, context, ::current) { it.openSettings(activity.get()) }
+            }.isFailure)
+            assertEquals(2, prefs().getInt("unloads", 0))
+        } finally { activity.pause().stop().destroy(); Dispatchers.resetMain() }
     }
 
     @Test fun partialLoadFailureAndLostAuthorityCannotPublishAProvider() = runBlocking<Unit> {

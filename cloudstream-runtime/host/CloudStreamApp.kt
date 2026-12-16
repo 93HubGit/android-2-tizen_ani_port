@@ -3,6 +3,10 @@
 package com.lagradost.cloudstream3
 
 import android.content.Context
+import android.app.ActivityManager
+import android.app.Application
+import android.os.Build
+import android.os.Process
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -54,11 +58,26 @@ class CloudStreamApp {
         }
 
         /** Client must belong exclusively to the approved source/profile, never an app account. */
-        suspend fun <T> withPluginNetwork(context: Context, client: OkHttpClient, action: suspend () -> T): T = sourceContext.withLock {
+        suspend fun <T> withPluginNetwork(context: Context, client: OkHttpClient, action: suspend () -> T): T =
+            ownedNetwork(context, client, false, action)
+
+        /** Only this fresh private process can bind raw View/Dialog/thread callbacks to an owner. */
+        suspend fun <T> withSettingsPluginNetwork(context: Context, client: OkHttpClient, action: suspend () -> T): T {
+            val process = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else
+                (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
+                    ?.singleOrNull { it.pid == Process.myPid() }?.processName
+            check(process == "${context.packageName}:native_settings") { "Native settings need a dedicated process" }
+            return ownedNetwork(context, client, true, action)
+        }
+
+        private suspend fun <T> ownedNetwork(context: Context, client: OkHttpClient, settings: Boolean, action: suspend () -> T): T = sourceContext.withLock {
             val bound = context.applicationContext
             val requests = ScopedPluginRequests(client, pluginParser)
             val binding = PluginSdkBinding(bound, requests)
-            try { withContext(binding) { action() } }
+            try {
+                if (settings) PluginSdkBinding.bindSettings(binding)
+                withContext(binding) { action() }
+            }
             finally { binding.retire() }
         }
 

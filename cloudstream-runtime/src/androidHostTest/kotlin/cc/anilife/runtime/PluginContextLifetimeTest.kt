@@ -180,4 +180,42 @@ class PluginContextLifetimeTest {
             }
         } finally { detachedJob.cancel() }
     }
+
+    @Test fun rawSettingsCallbacksKeepOneOwnerAndCannotBorrowAnotherAfterRetirement() = runBlocking<Unit> {
+        val slot = com.lagradost.cloudstream3.PluginSettingsCallbackOwner()
+        assertNull(slot.current())
+        val first = context("settings-first"); val second = context("settings-second")
+        CloudStreamApp.withPluginContext(first) {
+            val binding = com.lagradost.cloudstream3.PluginSdkBinding(first, app)
+            slot.bind(binding)
+            val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+            val worker = Thread {
+                try {
+                    val owner = requireNotNull(slot.current())
+                    assertSame(first, owner.context)
+                    owner.context.getSharedPreferences("dialog", Context.MODE_PRIVATE).edit().putString("login", "owned").commit()
+                } catch (error: Throwable) { failure.set(error) }
+            }
+            worker.start(); worker.join(5000); assertFalse(worker.isAlive); failure.get()?.let { throw it }
+            assertEquals("owned", first.getSharedPreferences("dialog", Context.MODE_PRIVATE).getString("login", null))
+            assertNull(second.getSharedPreferences("dialog", Context.MODE_PRIVATE).getString("login", null))
+            binding.retire()
+        }
+        CloudStreamApp.withPluginContext(second) {
+            assertTrue(runCatching { slot.current() }.isFailure)
+            assertTrue(runCatching { slot.bind(com.lagradost.cloudstream3.PluginSdkBinding(second, app)) }.isFailure)
+            assertSame(second, CloudStreamApp.getContext())
+        }
+    }
+
+    @Test fun ordinaryProcessCannotEnableRawSettingsCallbackRouting() = runBlocking<Unit> {
+        val client = okhttp3.OkHttpClient()
+        var invoked = false
+        try {
+            assertTrue(runCatching {
+                CloudStreamApp.withSettingsPluginNetwork(context("ordinary-process"), client) { invoked = true }
+            }.isFailure)
+            assertFalse(invoked)
+        } finally { client.dispatcher.cancelAll(); client.connectionPool.evictAll() }
+    }
 }

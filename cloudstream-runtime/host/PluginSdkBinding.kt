@@ -15,14 +15,29 @@ internal class PluginSdkBinding(val context: Context, val requests: Requests) :
     ThreadContextElement<PluginSdkBinding?>, AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<PluginSdkBinding> {
         private val thread = ThreadLocal<PluginSdkBinding?>()
-        fun current(): PluginSdkBinding? = thread.get()?.also { check(it.active) { "Native SDK call has ended" } }
+        private val settings = PluginSettingsCallbackOwner()
+        fun current(): PluginSdkBinding? = (thread.get() ?: settings.current())?.requireActive()
+        internal fun bindSettings(binding: PluginSdkBinding) = settings.bind(binding)
     }
     @Volatile private var active = true
+    internal fun requireActive() = also { check(active) { "Native SDK call has ended" } }
     @Volatile internal var registration: PluginRegistrationState? = null
     fun retire() { active = false; registration?.active = false; registration = null }
     override fun updateThreadContext(context: CoroutineContext): PluginSdkBinding? =
         thread.get().also { thread.set(this) }
     override fun restoreThreadContext(context: CoroutineContext, oldState: PluginSdkBinding?) { thread.set(oldState) }
+}
+
+/** One immutable owner for raw UI callbacks in a verified, single-use settings process.
+ * Keep the retired binding until process death so a late callback cannot borrow unbound defaults.
+ */
+internal class PluginSettingsCallbackOwner {
+    @Volatile private var owner: PluginSdkBinding? = null
+    @Synchronized fun bind(binding: PluginSdkBinding) {
+        check(owner == null) { "Native settings process was already used" }
+        owner = binding
+    }
+    fun current(): PluginSdkBinding? = owner?.requireActive()
 }
 
 internal actual fun currentPluginRequests(): Requests? = PluginSdkBinding.current()?.requests

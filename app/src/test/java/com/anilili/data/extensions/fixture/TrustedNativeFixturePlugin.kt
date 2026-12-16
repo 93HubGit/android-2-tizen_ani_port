@@ -28,6 +28,15 @@ class TrustedNativeFixturePlugin : Plugin() {
     override fun load(context: Context) {
         owner = context
         val prefs = context.getSharedPreferences("native_fixture", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("settings_ui", false)) openSettings = { ui ->
+            check(ui is android.app.Activity) { "Settings need the actual Activity" }
+            val settings = com.lagradost.cloudstream3.CloudStreamApp.getContext()
+                ?.getSharedPreferences("native_fixture", Context.MODE_PRIVATE) ?: error("No owned settings context")
+            check(settings.getBoolean("valid", false))
+            settings.edit().putInt("settings_opened", settings.getInt("settings_opened", 0) + 1).commit()
+            NativeFixtureCapture.settingsActivity = ui
+            check(!settings.getBoolean("throw_settings", false)) { "fixture settings failure" }
+        }
         if (prefs.getBoolean("sdk_write", false)) com.lagradost.cloudstream3.CloudStreamApp.setKey("login", "staged-native-fixture")
         check(!prefs.getBoolean("needs_resources", false) || resources != null)
         registerMainAPI(First())

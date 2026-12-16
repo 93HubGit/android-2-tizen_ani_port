@@ -38,8 +38,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
-      "adaptedSha256": "5e21937aa1f8502f4ab32da5217d6c2d7eafee4b6edc52acbd30118f8cd89457",
-      "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Require exact bundle/class/name/URL selection without the old display-name fallback. Caller-owned encrypted settings/registry consent and product engine routing remain required; no native sandbox or whole-file parity claim."
+      "adaptedSha256": "c59f08d049a0b771783379506681341f3a55808d2a2f85f70913671755e79eb6",
+      "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424 and settings opener lines425-534. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Invoke the current plugin settings opener with the actual Activity on the main dispatcher inside the owned scope; reject escaped use after unload. Raw callback routing requires a fresh verified dedicated settings process with one immutable profile/package owner. Require exact bundle/class/name/URL selection without the old display-name fallback. Encrypted settings, registry consent and the actual product settings/engine flow remain required; no native sandbox or whole-file parity claim."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUmVwb01hbmFnZXIua3Q=",
