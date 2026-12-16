@@ -15,14 +15,16 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
     now: () -> Long = System::currentTimeMillis, session: String = context.cookieSession) : Closeable {
     private val closed = AtomicBoolean(false)
     private val responses = mutableMapOf<ResponseBody, Call>()
+    private val cookies = NativeSourceCookies(context, now, session, ::current)
+    private val requestHeaders = NativeSourceRequestHeaders(cookies)
     val client: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors()
         .dns(SourceNetworkGuard(AppDns)).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
         .dispatcher(Dispatcher().apply { maxRequests = 8; maxRequestsPerHost = 4 })
-        .cookieJar(NativeSourceCookies(context, now, session, ::current)).connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
+        .cookieJar(cookies).connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             current(); publicUrl(chain.request().url)
-            val response = chain.proceed(chain.request())
+            val response = chain.proceed(requestHeaders.bind(chain.request()))
             try {
                 current()
                 requireBodySize(response.body.contentLength())
@@ -36,7 +38,7 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
         }
         .addNetworkInterceptor { chain ->
             current(); publicUrl(chain.request().url); chain.proceed(chain.request())
-        }.build()
+        }.addNetworkInterceptor(requestHeaders).build()
     init { context.onClose(this) }
 
     private fun current() {
