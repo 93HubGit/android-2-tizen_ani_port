@@ -122,6 +122,11 @@ class NativeSettingsActivity : ComponentActivity() {
     private fun requestClose() { dismissed.complete(Unit); runner?.cancel() }
     override fun finish() { if (ownsProcess && !finished) requestClose() else super.finish() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); requestClose() }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // A recreated screen always needs a fresh capability; do not persist plugin form values.
+        outState.clear(); outState.putBoolean("nativeSettingsRetry", true)
+    }
     override fun onDestroy() { if (ownsProcess) requestClose(); super.onDestroy() }
     private fun finishOwnedProcess() {
         if (finished) return
