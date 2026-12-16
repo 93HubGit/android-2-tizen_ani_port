@@ -10,6 +10,7 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.cloudstream3.utils.AtomicList
 import dalvik.system.DexClassLoader
 import java.io.Closeable
 import java.io.File
@@ -61,8 +62,15 @@ internal class CloudStreamPluginLoader(
                 requireCurrent(); currentCoroutineContext().ensureActive()
                 val loader = classLoader(file, requireNotNull(Plugin::class.java.classLoader))
                 val token = "$packageOwner:${UUID.randomUUID()}"
-                val before = APIHolder.allProviders.withLock { APIHolder.allProviders.toSet() }
-                val beforeExtractors = extractorApis.withLock { extractorApis.toSet() }
+                // The SDK registry is process-global; its host mutex serializes every managed load.
+                // Constructors can register SDK-owned classes before filename is assigned, and can
+                // even register the same existing object twice. Classloader/equality filters miss it.
+                val before = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
+                val beforeMapped = APIHolder.apis.withLock { APIHolder.apis.toList() }
+                val beforeMap = APIHolder.apiMap?.toMap()
+                val beforeExtractors = extractorApis.withLock { extractorApis.toList() }
+                val providerOwners = (before + beforeMapped).map { it to it.sourcePlugin }
+                val extractorOwners = beforeExtractors.map { it to it.sourcePlugin }
                 var instance: BasePlugin? = null
                 var failure: Throwable? = null
                 try {
@@ -88,17 +96,14 @@ internal class CloudStreamPluginLoader(
                         try { instance?.beforeUnload() }
                         catch (cleanup: Throwable) { failure?.addSuppressed(cleanup) ?: throw cleanup }
                         finally {
-                            // Also retire partial constructor/load registrations from this classloader.
-                            val owned = APIHolder.allProviders.withLock { APIHolder.allProviders.filter {
-                                it.sourcePlugin == token || it !in before && it.javaClass.classLoader === loader
-                            }.toList() }
-                            owned.forEach(APIHolder::removePluginMapping)
-                            APIHolder.allProviders.removeAll(owned.toSet())
-                            val extractors = extractorApis.withLock { extractorApis.filter {
-                                it.sourcePlugin == token || it !in beforeExtractors && it.javaClass.classLoader === loader
-                            }.toList() }
-                            extractorApis.removeAll(extractors.toSet())
-                            (loader as? Closeable)?.close()
+                            try {
+                                providerOwners.forEach { (provider, owner) -> provider.sourcePlugin = owner }
+                                extractorOwners.forEach { (extractor, owner) -> extractor.sourcePlugin = owner }
+                                APIHolder.allProviders.withLock { APIHolder.allProviders.clear(); APIHolder.allProviders.addAll(before) }
+                                APIHolder.apis = AtomicList(beforeMapped)
+                                APIHolder.apiMap = beforeMap
+                                extractorApis.withLock { extractorApis.clear(); extractorApis.addAll(beforeExtractors) }
+                            } finally { (loader as? Closeable)?.close() }
                         }
                     }
                 }

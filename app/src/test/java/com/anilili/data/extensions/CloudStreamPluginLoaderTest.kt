@@ -173,4 +173,27 @@ class CloudStreamPluginLoaderTest {
         assertTrue(runCatching { loader().withPlugin(archive, packageOwner, context, ::current) {} }.isFailure)
         assertEquals(0, prefs().getInt("unloads", 0))
     }
+
+    @Test fun constructorSdkClassesAndDuplicateExistingObjectsRestoreExactRegistryOnSuccessOrFailure() = runBlocking<Unit> {
+        val archive = archive()
+        val providers = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
+        val mapped = APIHolder.apis.withLock { APIHolder.apis.toList() }
+        val map = APIHolder.apiMap?.toMap()
+        val extractors = extractorApis.withLock { extractorApis.toList() }
+        val owners = (providers + mapped).map { it.sourcePlugin }
+        val extractorOwners = extractors.map { it.sourcePlugin }
+        for (constructorFailure in listOf(false, true)) {
+            prefs().edit().putBoolean("constructor_parent", true).putBoolean("throw_constructor", constructorFailure).commit()
+            val result = runCatching { loader().withPlugin(archive, packageOwner, context, ::current) {} }
+            assertEquals(constructorFailure, result.isFailure)
+            val after = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
+            val afterMapped = APIHolder.apis.withLock { APIHolder.apis.toList() }
+            val afterExtractors = extractorApis.withLock { extractorApis.toList() }
+            assertEquals(providers.size, after.size); providers.zip(after).forEach { (a, b) -> assertSame(a, b) }
+            assertEquals(mapped.size, afterMapped.size); mapped.zip(afterMapped).forEach { (a, b) -> assertSame(a, b) }
+            assertEquals(extractors.size, afterExtractors.size); extractors.zip(afterExtractors).forEach { (a, b) -> assertSame(a, b) }
+            assertEquals(owners, (providers + mapped).map { it.sourcePlugin })
+            assertEquals(extractorOwners, extractors.map { it.sourcePlugin }); assertEquals(map, APIHolder.apiMap)
+        }
+    }
 }
