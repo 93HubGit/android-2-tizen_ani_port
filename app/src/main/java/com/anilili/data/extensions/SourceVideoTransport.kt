@@ -71,6 +71,7 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     }
     internal fun requireCurrent() = current(true)
     internal fun checkCurrent() = current()
+    internal fun inlineDrm(): SourceInlineClearKey? { current(true); return source.drm }
     internal val subtitleSkewSeconds: Double get() = source.subtitleSkewSeconds ?: 0.0
     internal val subtitleSkewAfterSeconds: Double get() = source.subtitleSkewAfterSeconds ?: 0.0
 

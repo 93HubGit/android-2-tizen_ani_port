@@ -22,7 +22,7 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
     require(audio == null || requested == null || requested == audio) { "Native unit audio selection changed" }
     val operation = currentCoroutineContext()
     val lock = Any()
-    val links = mutableListOf<JsonObject>()
+    val links = mutableListOf<Pair<JsonObject, SourceInlineClearKey?>>()
     val subtitles = mutableListOf<SourceVideoSubtitle>()
     var finished = false
     var bytes = 0L
@@ -40,7 +40,11 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
         subtitles += SourceVideoSubtitle(url, language, null, null, null, false, headers)
     } }, { link -> synchronized(lock) {
         operation.ensureActive(); check(!finished); require(links.size < 500)
-        require(link !is DrmExtractorLink && link !is ExtractorLinkPlayList && link.audioTracks.isEmpty()
+        val drm = (link as? DrmExtractorLink)?.let {
+            require(it.licenseUrl.isNullOrBlank() && it.keyRequestParameters.isEmpty()) { "Native DRM license transport is required" }
+            SourceInlineClearKey.fromNative(it.uuid, it.kid, it.key, it.kty)
+        }
+        require(link !is ExtractorLinkPlayList && link.audioTracks.isEmpty()
             && link.type in setOf(ExtractorLinkType.M3U8, ExtractorLinkType.DASH, ExtractorLinkType.VIDEO)) { "Native stream needs additional typed capabilities" }
         val row = buildJsonObject {
             put("url", link.url); put("label", link.name); audio?.let { put("kind", it) }
@@ -48,17 +52,17 @@ internal suspend fun cloudStreamVideo(api: MainAPI, arguments: JsonArray): List<
             put("container", when (link.type) { ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "mp4" })
             put("headers", JsonObject(link.getAllHeaders().toMap().mapValues { JsonPrimitive(it.value) }))
         }
-        account(row); links += row
+        account(row); links += row to drm
     } })
     operation.ensureActive()
     val snapshot = synchronized(lock) {
         finished = true
         check(ok || links.isNotEmpty()) { "Native source could not resolve playback" }
         require(links.size.toLong() * subtitles.size <= 2000) { "Native subtitle reference limit" }
-        JsonArray(links.toList()) to subtitles.toList()
+        Triple(JsonArray(links.map { it.first }), subtitles.toList(), links.map { it.second })
     }
-    return decodeSourceVideoSources(snapshot.first).map { video ->
+    return decodeSourceVideoSources(snapshot.first).mapIndexed { index, video ->
         SourceVideoSource(video.url, video.quality, video.label, video.container, video.headers, video.audio,
-            video.audioLanguage, snapshot.second, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds)
+            video.audioLanguage, snapshot.second, video.subtitleSkewSeconds, video.subtitleSkewAfterSeconds, snapshot.third[index])
     }
 }

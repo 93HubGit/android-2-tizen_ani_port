@@ -14,8 +14,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamVideo.kt",
-      "adaptedSha256": "3343832caa8cea70a55f475ecdf5fd368bc36aa7d303f5cd46c1b562abc9e613",
-      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1144, reshaped for the installed native invocation and guarded relay. Snapshot callback values, bound total metadata and preserve subtitle-specific headers outside script JSON. Audio comes from resolved anime unit provenance, otherwise remains unknown. Do not copy global cookie enrichment or unmanaged progressive jobs. DRM, playlists, external audio and progressive resolution remain unfinished typed capabilities; no whole-file parity claim."
+      "adaptedSha256": "be6be66c3d62e8887bb90c6d0b6299e4b3bdc4e3283a802a6487893c4b49d766",
+      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1144, reshaped for the installed native invocation and guarded relay. Snapshot callback values, bound metadata, preserve subtitle headers and inline ClearKey outside script JSON. Audio comes from resolved anime unit provenance, otherwise remains unknown. Do not copy global cookie enrichment or unmanaged jobs. Network DRM licenses, playlists, external audio and progressive resolution remain unfinished typed capabilities; no whole-file parity claim."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
@@ -389,7 +389,7 @@
       "upstreamBlob": "2031b8763f5ee44147714896661a0a3636fe95c6",
       "originalSha256": "6441c441b6d960fc9981a96d653cae31c212baabbe5f21e3083af02c55b85910",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceVideoResults.kt",
-      "adaptedSha256": "73163549f71dfd769c635e1a4c5eb579582284aee1b847dd3eebb5ff946f9d1e"
+      "adaptedSha256": "dcbb046884dcc9c9634daf61823a2f26c07fcb084532ff239430ae8f635e4b99"
     }
   ],
   "readingTranslationPorts": [

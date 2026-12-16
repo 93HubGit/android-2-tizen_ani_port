@@ -18,10 +18,10 @@ import org.xml.sax.SAXException
 import org.xmlpull.v1.XmlPullParser
 
 /** Rewrites only public media references. DRM needs a separate typed native owner, never an XML flag. */
-internal fun rewriteSourceDashManifest(xml: String, documentUrl: String, references: SourceDashReferences): String =
-    references.transaction { rewriteDashManifest(xml, documentUrl, it) }
+internal fun rewriteSourceDashManifest(xml: String, documentUrl: String, references: SourceDashReferences, protected: Boolean = false): String =
+    references.transaction { rewriteDashManifest(xml, documentUrl, it, protected) }
 
-private fun rewriteDashManifest(xml: String, documentUrl: String, references: SourceDashReferences): String {
+private fun rewriteDashManifest(xml: String, documentUrl: String, references: SourceDashReferences, protected: Boolean): String {
     require(xml.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024 && xml.none { it < ' ' && it !in "\t\r\n" })
     require(!Regex("<!DOCTYPE|<!ENTITY", RegexOption.IGNORE_CASE).containsMatchIn(xml)) { "DASH external declarations are not permitted" }
     // Stop hostile nesting/comment floods before a DOM can allocate the entire input tree.
@@ -70,7 +70,7 @@ private fun rewriteDashManifest(xml: String, documentUrl: String, references: So
     fun absolute(raw: String, role: SourceVideoResource): String = references.base(documentAddress.toString()) + references.reference(raw, role, ids)
     fun validate(element: Element, depth: Int) {
         require(++nodes <= 10000 && depth <= 64 && element.attributes.length <= 128) { "DASH manifest shape limit" }
-        require(element.namespaceURI != "http://www.w3.org/2001/XInclude" && element.localName != "ContentProtection") { "DASH requires typed protected transport" }
+        require(element.namespaceURI != "http://www.w3.org/2001/XInclude" && (protected || element.localName != "ContentProtection")) { "DASH requires typed protected transport" }
         var attributeCharacters = 0L
         for (i in 0 until element.attributes.length) {
             val attribute = element.attributes.item(i)
@@ -86,6 +86,14 @@ private fun rewriteDashManifest(xml: String, documentUrl: String, references: So
     }
     fun walk(element: Element, inherited: List<Mirror>, depth: Int) {
         validate(element, depth)
+        if (element.localName == "ContentProtection") {
+            // The typed inline callback owns key delivery. Never forward XML license endpoints.
+            element.elements().filterNot { it.localName == "pssh" && it.namespaceURI == "urn:mpeg:cenc:2013" }
+                .forEach { element.removeChild(it) }
+            val attributes = (0 until element.attributes.length).map { element.attributes.item(it) }
+            attributes.filterNot { it.localName in setOf("schemeIdUri", "value", "default_KID") || it.nodeName.startsWith("xmlns") }
+                .forEach { element.removeAttributeNode(it as org.w3c.dom.Attr) }
+        }
         var parentBases = inherited
         val xmlBase = element.getAttributeNS("http://www.w3.org/XML/1998/namespace", "base")
         if (xmlBase.isNotEmpty()) {

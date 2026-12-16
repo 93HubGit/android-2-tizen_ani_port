@@ -1034,6 +1034,9 @@ fun PlayerSurface(
             .setMediaId(activeStream.url)
             .setUri(activeStream.url)
             .setMediaMetadata(metadata)
+            .apply {
+                sourceProxyKey?.let { key -> com.anilili.playback.LocalStreamProxy.sourceDrmConfiguration(key, activeStream.url)?.let { setDrmConfiguration(it) } }
+            }
             // Media3 1.8.x's Cast converter requires a MIME type for every item. Omitting it for
             // direct MP4s makes the local-to-Cast hand-off throw before the receiver can load.
             .setMimeType(videoMimeType(activeStream.type, activeStream.url))

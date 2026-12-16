@@ -22,6 +22,19 @@ class SourceDashManifestTest {
     private val documentUrl = "https://manifest.example/path/master.mpd?auth=private-manifest"
     private fun refs(reserve: (Int, Long) -> Unit = { _, _ -> }) = SourceDashReferences(Any(), reserve)
     private fun wrap(inner: String) = """<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" mediaPresentationDuration="PT20S" minBufferTime="PT1S">$inner</MPD>"""
+    @Test fun protectedManifestNeedsTypedOwnerAndPreservesInitDataWithoutXmlLicenseEndpoints() {
+        val xml = wrap("""<Period><AdaptationSet mimeType="video/mp4">
+            <ContentProtection xmlns:cenc="urn:mpeg:cenc:2013" schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"
+                cenc:default_KID="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" licenseUrl="https://private-license.example/token">
+                <Laurl>https://private-license.example/other-token</Laurl>
+            </ContentProtection><Representation id="v" bandwidth="1"><BaseURL>video.mp4</BaseURL></Representation>
+            </AdaptationSet></Period>""")
+        assertTrue(runCatching { rewriteSourceDashManifest(xml, documentUrl, refs()) }.isFailure)
+        val rewritten = rewriteSourceDashManifest(xml, documentUrl, refs(), protected = true)
+        assertFalse(rewritten.contains("private-license")); assertFalse(rewritten.contains("licenseUrl")); assertFalse(rewritten.contains("Laurl"))
+        val manifest = DashManifestParser().parse(Uri.parse(documentUrl), ByteArrayInputStream(rewritten.toByteArray()))
+        assertNotNull(manifest.getPeriod(0).adaptationSets.single().representations.single().format.drmInitData)
+    }
     private fun parse(xml: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
         .newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray()))
     private fun elements(xml: String, name: String): List<Element> {

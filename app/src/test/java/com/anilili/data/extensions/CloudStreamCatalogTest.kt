@@ -183,12 +183,32 @@ class CloudStreamCatalogTest {
         val drm = object : MainAPI() {
             override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
                 callback(newDrmExtractorLink("fixture", "Protected", "https://video.example/manifest.mpd", ExtractorLinkType.DASH,
-                    androidx.media3.common.C.CLEARKEY_UUID) { kid = "a".repeat(32); key = "b".repeat(32) })
+                    androidx.media3.common.C.CLEARKEY_UUID) { kid = "a".repeat(32); key = "b".repeat(32); licenseUrl = "https://license.example/private" })
                 return true
             }
         }
         val failure = runCatching { cloudStreamVideo(drm, args) }.exceptionOrNull()
-        assertEquals("Native stream needs additional typed capabilities", failure?.message)
+        assertEquals("Native DRM license transport is required", failure?.message)
         assertFalse(failure.toString().contains("b".repeat(32)))
+    }
+
+    @Test fun typedInlineClearKeyNeverEntersTheOrdinaryJsonVideoContract() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
+                callback(newDrmExtractorLink("fixture", "Protected", "https://video.example/manifest.mpd", ExtractorLinkType.DASH,
+                    androidx.media3.common.C.CLEARKEY_UUID) { kid = "a".repeat(32); key = "b".repeat(32) })
+                return true
+            }
+        }
+        val args = buildJsonArray { add(CloudStreamLocator.encodeUnit("opaque")) }
+        val typed = cloudStreamVideo(api, args).single()
+        assertNotNull(typed.drm); assertEquals(SourceVideoContainer.DASH, typed.container)
+        assertEquals("SourceInlineClearKey", typed.drm.toString())
+        assertTrue(runCatching { cloudStreamCall(api, source, SourceMethod.STREAMS, args) }.isFailure)
+        val ordinary = decodeSourceVideoSources(buildJsonArray { add(buildJsonObject {
+            put("url", "https://video.example/manifest.mpd"); put("container", "dash")
+            put("drm", buildJsonObject { put("kid", "a".repeat(32)); put("key", "b".repeat(32)) })
+        }) }).single()
+        assertNull(ordinary.drm)
     }
 }
