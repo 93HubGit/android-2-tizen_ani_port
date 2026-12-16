@@ -18,7 +18,7 @@ private val PLUGIN_CLASS = Regex("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0
 internal class CloudStreamArchive private constructor(
     val artifact: NativeExtensionArtifact,
     val pluginClassName: String,
-    val pluginVersion: Int,
+    val pluginVersion: Int?,
     val requiresResources: Boolean,
 ) {
     override fun toString(): String = "CloudStreamArchive"
@@ -26,8 +26,8 @@ internal class CloudStreamArchive private constructor(
     companion object {
         /** Inspection never instantiates code and never grants permission to execute it. */
         suspend fun inspect(files: NativeExtensionFiles, artifact: NativeExtensionArtifact,
-            expectedClass: String, expectedVersion: Int): CloudStreamArchive = withContext(Dispatchers.IO) {
-            require(expectedClass.length <= 512 && PLUGIN_CLASS.matches(expectedClass) && expectedVersion > 0)
+            expectedClass: String, expectedVersion: Int?): CloudStreamArchive = withContext(Dispatchers.IO) {
+            require(expectedClass.length <= 512 && PLUGIN_CLASS.matches(expectedClass) && (expectedVersion == null || expectedVersion >= -1))
             val operation = currentCoroutineContext()
             val file = files.verifiedFile(artifact)
             read(file, artifact, operation).also {
@@ -81,7 +81,11 @@ internal class CloudStreamArchive private constructor(
                 require(count == entries) { "Damaged native archive directory" }
                 val value = extensionJson(requireNotNull(manifest) { "Native manifest is missing" }, MAX_PLUGIN_MANIFEST_BYTES)
                 val className = value.getValue("pluginClassName").extensionString(512, PLUGIN_CLASS)
-                val version = value.getValue("version").extensionInteger(1, Int.MAX_VALUE.toLong()).toInt()
+                // Native archives may omit a version or declare the legacy -1 sentinel. Their
+                // reviewed code hash/lifecycle remains authoritative; never invent version1.
+                val version = (value["version"] as? JsonPrimitive)?.takeIf {
+                    Regex("-?(?:0|[1-9][0-9]*)").matches(it.content)
+                }?.longOrNull?.takeIf { it in -1..Int.MAX_VALUE.toLong() }?.toInt()
                 val resources = value.sourceBoolean("requiresResources") ?: false
                 operation.ensureActive()
                 CloudStreamArchive(artifact, className, version, resources)

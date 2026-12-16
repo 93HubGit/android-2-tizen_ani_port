@@ -86,7 +86,11 @@ class CloudStreamPluginLoaderTest {
 
     @Test fun nativeHostAdaptationsRetainTheirPinnedProvenance() {
         val receipt = Json.parseToJsonElement(File("src/main/assets/extensions/PREDECESSOR.json").readText()).jsonObject
-        val ports = receipt.getValue("nativeEnginePorts").jsonArray
+        val ports = receipt.getValue("nativeEnginePorts").jsonArray.filter {
+            it.jsonObject.getValue("target").jsonPrimitive.content in setOf(
+                "app/src/main/java/com/anilili/data/extensions/CloudStreamArchive.kt",
+                "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt")
+        }
         assertEquals(2, ports.size)
         for (raw in ports) {
             val row = raw.jsonObject

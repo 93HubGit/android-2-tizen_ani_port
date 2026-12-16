@@ -42,7 +42,7 @@ class CloudStreamArchiveTest {
         }
         return output.toByteArray()
     }
-    private suspend fun inspect(bytes: ByteArray, expectedClass: String = pluginClass, version: Int = 7): CloudStreamArchive {
+    private suspend fun inspect(bytes: ByteArray, expectedClass: String = pluginClass, version: Int? = 7): CloudStreamArchive {
         val artifact = NativeExtensionArtifact(bytes.size.toLong(), extensionSha256(bytes))
         store.stage(artifact) { bytes.inputStream() }.use { store.commit(it) }
         return CloudStreamArchive.inspect(store, artifact, expectedClass, version)
@@ -65,6 +65,15 @@ class CloudStreamArchiveTest {
         } finally { staged.close() }
         assertTrue(runCatching { CloudStreamArchive.inspectStaged(store, staged) }.isFailure)
         assertTrue(root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun nativeLegacyVersionsStayDistinctFromSignedFeedVersionRequirements() = runBlocking<Unit> {
+        for (version in listOf(0, -1)) {
+            assertEquals(version, inspect(zip(manifest.replace("\"version\":7", "\"version\":$version")), version = version).pluginVersion)
+        }
+        val bytes = zip(manifest.replace("\"version\":7,", ""))
+        assertNull(inspect(bytes, version = null).pluginVersion)
+        assertTrue(runCatching { inspect(bytes, version = 1) }.isFailure)
     }
 
     @Test fun manifestCannotSelectAnotherClassVersionOrAmbiguousResourceFlag() = runBlocking<Unit> {
