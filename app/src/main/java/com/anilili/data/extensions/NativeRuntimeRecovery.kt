@@ -71,14 +71,14 @@ internal class NativeRuntimeRecovery(context: Context,
         require(retained.size <= 1024)
         val keep = retained.mapTo(mutableSetOf()) { identity(it.packageKey, it.artifact) }
         val markers = requireNotNull(root.listFiles()).also { require(it.size <= 256) }
-        val protected = active.keys.toMutableSet()
+        val protectedIds = active.keys.toMutableSet()
         markers.forEach { file ->
             operation.ensureActive()
             require(owned(root, file) && file.name.matches(Regex("[a-f0-9]{64}\\.json"))) { "Unknown recovery receipt preserved" }
             val id = file.name.removeSuffix(".json")
             val value = requireNotNull(read(id))
             validateIdentity(id, value, interrupted = true)
-            protected += id
+            protectedIds += id
         }
         val records = requireNotNull(cacheReceipts.listFiles()).also { require(it.size <= 256) }
         val indexed = records.associate { file ->
@@ -100,12 +100,12 @@ internal class NativeRuntimeRecovery(context: Context,
             total += bytes; require(total <= 256L * 1024 * 1024) { "Native optimized cache scan limit" }
             Cache(directory, tree, bytes, indexed.getValue(directory.name).lastModified())
         }
-        val obsolete = candidates.filter { it.directory.name !in keep && it.directory.name !in protected }
+        val obsolete = candidates.filter { it.directory.name !in keep && it.directory.name !in protectedIds }
         var remaining = total - obsolete.sumOf { it.bytes }
         var remainingCount = candidates.size - obsolete.size
         val victims = obsolete.toMutableList()
         // Derived caches can be regenerated. Prefer current/rollback entries, then oldest caches.
-        candidates.filter { it.directory.name in keep && it.directory.name !in protected }.sortedBy { it.modified }.forEach {
+        candidates.filter { it.directory.name in keep && it.directory.name !in protectedIds }.sortedBy { it.modified }.forEach {
             if (remaining > 128L * 1024 * 1024 || remainingCount > 128) { victims += it; remaining -= it.bytes; remainingCount-- }
         }
         victims.forEach { cache ->
@@ -116,7 +116,7 @@ internal class NativeRuntimeRecovery(context: Context,
             AtomicFile(indexed.getValue(cache.directory.name)).delete()
         }
         val existing = directories.mapTo(mutableSetOf()) { it.name }
-        indexed.filterKeys { it !in existing && it !in protected }.values.forEach { AtomicFile(it).delete() }
+        indexed.filterKeys { it !in existing && it !in protectedIds }.values.forEach { AtomicFile(it).delete() }
         victims.size
     }
 
