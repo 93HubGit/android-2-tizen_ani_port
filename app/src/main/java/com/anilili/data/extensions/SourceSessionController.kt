@@ -44,7 +44,8 @@ internal class SourceSessionController(
     val foregroundBusy = _foregroundBusy.asStateFlow()
     private val entries = linkedMapOf<Pair<String, String>, Entry>()
     private val requests = linkedMapOf<Job, Request>()
-    private var closed = false
+    @Volatile private var closed = false
+    @Volatile private var paused = false
 
     private class Entry(val key: Pair<String, String>) {
         val use = Mutex()
@@ -91,9 +92,11 @@ internal class SourceSessionController(
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
     suspend fun requireCurrent(result: SourceResourceAuthority) {
+        check(!closed && !paused) { "Source controller is unavailable during profile handoff" }
         check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)
             && registry.installedAuthority(result.installation.ownerKey) == result.authoritySha256
             && configuration(settings(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
+        check(!closed && !paused) { "Source controller changed during result validation" }
     }
 
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
@@ -108,7 +111,7 @@ internal class SourceSessionController(
                 val request = Request(currentCoroutineContext().job, profileId() to ownerKey, route, background)
                 check(expectedProfile == null || request.key.first == expectedProfile) { "Source request profile changed" }
                 mutex.withLock {
-                    check(!closed) { "Source controller is closed" }
+                    check(!closed && !paused) { "Source controller is closed or paused for profile handoff" }
                     if (background && playing.value) throw SourceWorkCancelled()
                     if (requests.size >= limit + 8) throw SourceQueueFull()
                     requests[request.job] = request
@@ -171,6 +174,19 @@ internal class SourceSessionController(
         scope.coroutineContext.job.cancelAndJoin()
     }
 
+    /** Freeze admission and await owned cleanup before profile credentials/settings can move. */
+    suspend fun pauseForProfileSwitch() = withContext(NonCancellable) {
+        val jobs = mutex.withLock {
+            paused = true
+            requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
+        }
+        jobs.joinAll()
+    }
+
+    suspend fun resumeAfterFailedProfileSwitch() = mutex.withLock {
+        if (!closed) { paused = false; signal() }
+    }
+
     private fun configuration(value: JsonObject): String = extensionSha256(extensionCanonical(value).also {
         extensionJson(it, 32768)
     })
@@ -185,7 +201,7 @@ internal class SourceSessionController(
             currentCoroutineContext().ensureActive()
             var granted: Entry? = null
             val version = mutex.withLock {
-                check(!closed) { "Source controller is closed" }
+                check(!closed && !paused) { "Source controller is closed or paused for profile handoff" }
                 val foreground = requests.values.any { !it.background && it.job.isActive }
                 if (!request.background || !foreground && !playing.value) {
                     val existing = entries[request.key]

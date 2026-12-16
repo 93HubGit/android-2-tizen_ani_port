@@ -25,6 +25,7 @@ import com.anilili.data.extensions.SourceSessionController
 import com.anilili.data.extensions.SourceCatalogRepository
 import com.anilili.data.extensions.SourceImageRepository
 import com.anilili.data.extensions.SourcePackageInstaller
+import com.anilili.data.extensions.NativeSourcePreferences
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -155,6 +156,12 @@ object AppGraph {
     internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.capture()
         com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+        if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+        if (sourceSessionsHolder.isInitialized()) sourceSessions.pauseForProfileSwitch()
+    }
+    internal suspend fun resumeSourceWorkAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.resume()
+        if (sourceSessionsHolder.isInitialized()) sourceSessions.resumeAfterFailedProfileSwitch()
     }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
@@ -253,7 +260,11 @@ object AppGraph {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
     }
-    internal val sourceSessions by lazy {
+    private val nativeSourcePreferencesHolder = lazy {
+        NativeSourcePreferences(applicationContext) { Profiles.activeId.value ?: "default" }
+    }
+    internal val nativeSourcePreferences by nativeSourcePreferencesHolder
+    private val sourceSessionsHolder = lazy {
         SourceSessionController(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
             profileId = { Profiles.activeId.value ?: "default" },
@@ -266,6 +277,7 @@ object AppGraph {
             } },
         )
     }
+    internal val sourceSessions by sourceSessionsHolder
     lateinit var repository: MiruroRepository
         private set
 

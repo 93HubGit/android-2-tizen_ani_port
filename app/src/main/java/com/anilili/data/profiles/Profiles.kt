@@ -604,6 +604,7 @@ object Profiles {
                 }
                 if (originalStillOwnsFiles) {
                     if (settingsPaused) SettingsStore.resumeAfterFailedProfileSwitch()
+                    com.anilili.data.AppGraph.resumeSourceWorkAfterFailedProfileSwitch()
                     com.anilili.data.library.LibraryStore.resumePlaybackAfterFailedProfileSwitch()
                 } else {
                     _restartRequired.value = true

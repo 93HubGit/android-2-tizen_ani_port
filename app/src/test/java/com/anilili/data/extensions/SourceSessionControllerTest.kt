@@ -418,6 +418,24 @@ class SourceSessionControllerTest {
         assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "background-resumed", SourceMethod.INFO, background = true))
     }
 
+    @Test fun profileHandoffDrainsActiveAndQueuedSourcesAndFailedSwitchCanResumeFreshWork() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val receipt = runtime.callWithReceipt(first.ownerKey, "receipt-before-handoff", SourceMethod.INFO)
+        val active = async { search(runtime, first, "hold-handoff") }; assertEquals("hold-handoff", next())
+        val queued = async(start = CoroutineStart.UNDISPATCHED) { search(runtime, second, "queued-handoff") }
+        withTimeout(5000) { runtime.pauseForProfileSwitch() }
+        cancelled(active); cancelled(queued); assertEquals(0, live.get())
+        assertTrue(runCatching { runtime.call(first.ownerKey, "paused", SourceMethod.INFO) }.isFailure)
+        assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
+        gate.complete(Unit)
+        runtime.resumeAfterFailedProfileSwitch()
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "retry-after-failed-switch", SourceMethod.INFO))
+        runtime.requireCurrent(receipt)
+        runtime.close(); runtime.resumeAfterFailedProfileSwitch()
+        assertTrue(runCatching { runtime.call(first.ownerKey, "closed-stays-closed", SourceMethod.INFO) }.isFailure)
+        assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
+    }
+
     @Test fun aQueuedTimeoutLeavesTheActiveSourceAloneAndCloseDrainsAllContexts() = runBlocking<Unit> {
         val runtime = runtime()
         val active = async { search(runtime, first, "hold-active") }
