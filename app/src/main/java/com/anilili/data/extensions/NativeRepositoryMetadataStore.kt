@@ -23,6 +23,7 @@ internal class NativeRepositoryOfferState(val list: NativeRepositoryListState, v
 
 /** Subordinate metadata cache of ExtensionRepositoryRegistry's database. Never grants code trust. */
 internal class NativeRepositoryMetadataStore(private val database: MediaDatabase, private val clock: () -> Long) {
+    internal val mihon by lazy { NativeMihonMetadataCache(database, clock) }
     suspend fun get(address: String): NativeRepositoryState? {
         val url = CloudStreamRepositoryFormat.repositoryUrl(address)
         return database.registryTransaction { root(url) }

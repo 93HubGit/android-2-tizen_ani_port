@@ -76,6 +76,16 @@ internal class ExtensionRepositoryRegistry(
     suspend fun reviewCloudStreamOffer(repository: NativeRepositoryState, key: String) = nativeMetadata.offer(repository, key)
     suspend fun requireCurrentCloudStreamOffer(expected: NativeRepositoryOfferState) = nativeMetadata.requireCurrent(expected)
 
+    suspend fun mihonRepositories() = nativeMetadata.mihon.active()
+    suspend fun mihonRepository(address: String) = nativeMetadata.mihon.get(address)
+    suspend fun addMihonRepository(catalog: MihonRepositoryCatalog, expectedLifecycle: Long) = nativeMetadata.mihon.add(catalog, expectedLifecycle)
+    suspend fun refreshMihonRepository(expected: NativeMihonRepositoryState, catalog: MihonRepositoryCatalog) = nativeMetadata.mihon.refresh(expected, catalog)
+    suspend fun removeMihonRepository(expected: NativeMihonRepositoryState) = nativeMetadata.mihon.remove(expected)
+    suspend fun mihonRefreshFailed(expected: NativeMihonRepositoryState) = nativeMetadata.mihon.failed(expected)
+    suspend fun mihonOffers(address: String, offset: Int = 0, limit: Int = 50) = nativeMetadata.mihon.page(address, offset, limit)
+    suspend fun reviewMihonOffer(repository: NativeMihonRepositoryState, key: String) = nativeMetadata.mihon.offer(repository, key)
+    suspend fun requireCurrentMihonOffer(expected: NativeMihonOfferState) = nativeMetadata.mihon.requireCurrent(expected)
+
     suspend fun repositories(): List<ExtensionRepositoryRecord> = database.registryTransaction {
         query("extension_repositories", null, "active=1", null, null, null, "last_synced_at DESC, base_url").use { rows ->
             buildList { while (rows.moveToNext()) add(readRow(rows)) }

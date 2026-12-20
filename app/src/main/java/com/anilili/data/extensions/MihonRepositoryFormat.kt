@@ -13,12 +13,20 @@ internal class MihonRepositoryCatalog(
     offers: List<MihonExtensionOffer>,
 ) {
     val offers = offers.toList()
+    init {
+        require(MihonRepositoryFormat.repositoryUrl(url) == url && EXTENSION_HASH.matches(metadataSha256))
+        require(name == null || name.isNotBlank() && name.codePointCount(0, name.length) <= 256
+            && name.none { it < ' ' || it == '\u007f' } && Charsets.UTF_8.newEncoder().canEncode(name))
+        require(offers.size <= 5000 && offers.map { it.offerKey }.distinct().size == offers.size
+            && offers.all { it.repositoryUrl == url } && offers.sumOf { it.sources.size } <= 20_000)
+    }
     override fun toString() = "MihonRepositoryCatalog"
 }
 
 internal class MihonSourceOffer(val id: String, val name: String, val language: String, val homeUrlSha256: String?) {
     // A collision is a review group, not permission to merge publishers or transfer saved bindings.
     val collisionKey = mihonIdentity("mihon-source-collision-v1", id, language)
+    init { MihonRepositoryFormat.validateSource(this) }
     override fun toString() = "MihonSourceOffer"
 }
 
@@ -38,6 +46,7 @@ internal class MihonExtensionOffer(
     val sources = sources.toList()
     val packageKey = mihonPackageKey(repositoryUrl, packageName)
     val offerKey = mihonIdentity("mihon-offer-v1", packageKey, metadataSha256)
+    init { MihonRepositoryFormat.validateOffer(this) }
     override fun toString() = "MihonExtensionOffer"
 }
 
@@ -53,6 +62,27 @@ internal object MihonRepositoryFormat {
     private val apkPattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,254}\\.apk")
 
     fun repositoryUrl(address: String): String = CloudStreamRepositoryFormat.repositoryUrl(address)
+
+    internal fun validateSource(value: MihonSourceOffer) {
+        require(value.id.toLongOrNull()?.takeIf { it != 0L }?.toString() == value.id) { "Invalid Comics source ID" }
+        label(value.name, 256); label(value.language, 32)
+        require(value.homeUrlSha256 == null || EXTENSION_HASH.matches(value.homeUrlSha256))
+    }
+
+    internal fun validateOffer(value: MihonExtensionOffer) {
+        require(repositoryUrl(value.repositoryUrl) == value.repositoryUrl)
+        require(value.packageName.length <= 255 && packagePattern.matches(value.packageName))
+        label(value.name, 256); label(value.versionName, 128)
+        require(value.versionCode > 0 && value.declaredLibrary.length <= 32 && libraryPattern.matches(value.declaredLibrary))
+        require(publicUrl(value.downloadUrl) == value.downloadUrl && (value.iconUrl == null || publicUrl(value.iconUrl) == value.iconUrl))
+        require(value.visibility in setOf("general", "adult", "unknown-conservative") && EXTENSION_HASH.matches(value.metadataSha256))
+        require(value.sources.size in 1..256 && value.sources.map { it.id }.distinct().size == value.sources.size)
+    }
+
+    private fun label(value: String, maximum: Int) {
+        require(value.isNotBlank() && value.codePointCount(0, value.length) <= maximum
+            && value.none { it < ' ' || it == '\u007f' } && Charsets.UTF_8.newEncoder().canEncode(value))
+    }
 
     suspend fun catalog(address: String, bytes: ByteArray): MihonRepositoryCatalog = withContext(Dispatchers.Default) {
         val url = repositoryUrl(address)
