@@ -20,7 +20,7 @@ class NativeMihonModelsTest {
     }
     private fun source(code: NativePackageCode = comicsCode(), id: String = "9007199254740993", language: String = "en",
         name: String = "Original", implementation: String = "fixture.Comics", entry: String = code.entryClass,
-        visibility: String = "unknown", version: String = requireNotNull(code.mihonArchive).versionName) =
+        visibility: String = "unknown-conservative", version: String = requireNotNull(code.mihonArchive).versionName) =
         NativeSourceDescription(code.packageKey, null, NativeMihonSelector(entry, implementation, name, id, language), code.nativeVersion,
             setOf(MediaKind.MANGA, MediaKind.COMIC), listOf(language), setOf("search", "detail", "chapters", "pages"), visibility, version)
 
@@ -48,7 +48,7 @@ class NativeMihonModelsTest {
         assertEquals(code.snapshotSha256, restored.code.snapshotSha256)
         assertEquals(code.mihonArchive!!.fingerprint, restored.code.mihonArchive!!.fingerprint)
         assertEquals(listOf("9007199254740993", Long.MIN_VALUE.toString()), restored.sources.map { (it.selector as NativeMihonSelector).declaredId })
-        assertEquals(listOf("unknown", "unknown"), restored.sources.map { it.visibility })
+        assertEquals(listOf("unknown-conservative", "unknown-conservative"), restored.sources.map { it.visibility })
         assertNull(restored.code.mihonArchive!!.adult)
         assertFalse(discovery.toString().contains("viewer")); assertFalse(first.selector.toString().contains("Original"))
     }
@@ -63,6 +63,12 @@ class NativeMihonModelsTest {
             val reviewed = comicsCode(adult = adult)
             NativeProfileDiscovery("viewer", reviewed, 0, listOf(source(reviewed, visibility = if (adult) "adult" else "general")))
         }
+        // A legacy package's zero flag must not upgrade an unknown repository declaration to general.
+        val legacy = comicsCode(adult = false)
+        NativeProfileDiscovery("viewer", legacy, 0, listOf(source(legacy)))
+        NativeProfileDiscovery("viewer", code, 0, listOf(source(code, visibility = "adult")))
+        val adult = comicsCode(adult = true)
+        assertTrue(runCatching { NativeProfileDiscovery("viewer", adult, 0, listOf(source(adult, visibility = "general"))) }.isFailure)
         val streaming = NativeSourceDescription(code.packageKey, null, NativeCloudStreamSelector("fixture.Provider", "Same name", "b".repeat(64)),
             code.nativeVersion, setOf(MediaKind.ANIME), listOf("en"), setOf("search"), "general")
         assertTrue(runCatching { NativeProfileDiscovery("viewer", code, 0, listOf(streaming)) }.isFailure)

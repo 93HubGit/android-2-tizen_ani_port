@@ -83,7 +83,7 @@ internal class NativeSourceDescription(val packageKey: String, val discriminator
             is NativeMihonSelector -> {
                 require(discriminator == null && nativeVersion != null && nativeVersion > 0 && humanLanguages == listOf(selector.language))
                 nativeLabel(requireNotNull(nativeVersionName), 128)
-                require(visibility in setOf("general", "adult", "unknown"))
+                require(visibility in setOf("general", "adult", "unknown-conservative"))
             }
         }
     }
@@ -105,7 +105,7 @@ internal class NativeProfileDiscovery(val profileId: String, val code: NativePac
         code.mihonArchive?.let { archive ->
             require(sources.all { source -> source.nativeVersionName == archive.versionName &&
                 (source.selector as NativeMihonSelector).entryClass in archive.classes &&
-                source.visibility == when (archive.adult) { true -> "adult"; false -> "general"; null -> "unknown" } })
+                when (archive.adult) { true -> source.visibility == "adult"; false -> true; null -> source.visibility != "general" } })
             require(sources.map { (it.selector as NativeMihonSelector).declaredId }.distinct().size == sources.size)
         }
     }
@@ -159,7 +159,7 @@ internal object NativePackageCodec {
             selector,
             version(value.getValue("nativeVersion")), value.getValue("kinds").extensionStrings(3, 1, 16).map(MediaKind::valueOf).toSet(),
             value.getValue("languages").extensionStrings(16, 1, if (engine == "mihon") 32 else 16), value.getValue("capabilities").extensionStrings(5, 0, 16).toSet(),
-            value.getValue("visibility").extensionString(16), if (engine == "mihon") value.getValue("versionName").extensionString(128) else null)
+            value.getValue("visibility").extensionString(if (engine == "mihon") 32 else 16), if (engine == "mihon") value.getValue("versionName").extensionString(128) else null)
     }
     fun discovery(value: NativeProfileDiscovery) = buildJsonObject {
         put("profile", value.profileId); put("code", code(value.code)); put("configurationRevision", value.configurationRevision)
