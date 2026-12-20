@@ -371,6 +371,18 @@ class NativePackageStoreTest {
         assertTrue(store.runtimeLeases().isEmpty())
     }
 
+    @Test fun schemaFifteenUpgradeKeepsApprovalsAndCreatesNoBrowserOwnerOrRestoredGrant() = runBlocking<Unit> {
+        val code = code(); install(code)
+        val installed = store.load(profile, sources(code).first().ownerKey)
+        database.writableDatabase.apply { execSQL("DROP TABLE extension_native_browser_profiles"); version = 15 }
+        database.close(); reconnect()
+        assertEquals(MEDIA_DATABASE_VERSION, database.readableDatabase.version)
+        assertEquals(installed.authoritySha256, store.load(profile, installed.installation.ownerKey).authoritySha256)
+        assertTrue(store.browserProfiles.records().isEmpty())
+        profile = "unapproved-profile"
+        assertTrue(store.installedSources(profile).isEmpty())
+    }
+
     @Test fun nativeInventorySeparatesPublicCodeGroupsFromTheOriginalProfilesApprovedSources() = runBlocking<Unit> {
         val code = code(); val first = install(code, 2, "First profile")
         val originalOwners = store.installedSources(profile).map { it.source.ownerKey }.toSet()

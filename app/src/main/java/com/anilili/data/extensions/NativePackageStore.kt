@@ -33,6 +33,7 @@ internal class NativeInstalledPackage(val installation: InstalledExtensionSource
 internal class NativePackageStore(private val database: MediaDatabase, private val metadata: NativeRepositoryMetadataStore,
     private val preferences: NativeSourcePreferences, private val clock: () -> Long) {
     private val reviews = ConcurrentHashMap<String, NativeCodeReview>()
+    val browserProfiles = NativeBrowserProfiles(database)
     fun discard(review: NativeCodeReview) { reviews.remove(review.nonce, review) }
 
     /** Keep the registry lock until deletion completes so a concurrent commit cannot lose its bytes. */
@@ -110,7 +111,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         com.anilili.data.storage.validateLocalId(profile)
         return database.registryTransaction {
             val tables = listOf("extension_native_profile_bindings", "extension_native_children",
-                "extension_native_code_grants", "extension_native_pending_approvals")
+                "extension_native_code_grants", "extension_native_pending_approvals", "extension_native_browser_profiles")
             val sql = tables.joinToString(" UNION ") { "SELECT package_key FROM $it WHERE profile_id=?" } + " ORDER BY package_key LIMIT 257"
             rawQuery(sql, Array(tables.size) { profile }).use { rows ->
                 require(rows.count <= 256) { "Native historical package limit" }

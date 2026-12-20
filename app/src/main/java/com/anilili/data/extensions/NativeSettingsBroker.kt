@@ -44,6 +44,12 @@ internal class NativeSettingsBroker(private val context: Context, private val pa
         val owners = packages.historicalPackages(profile)
         if (owners.isEmpty()) return@withLock
         check(current == null && processPresent() == false) { "Close native source settings before removing a profile" }
+        if (packages.browserProfiles.records(profile).isNotEmpty()) withContext(Dispatchers.Main.immediate) {
+            packages.browserProfiles.removeInactive(profile, ::requireInactive) {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE))
+                    nativeBrowserProfileAccess(androidx.webkit.ProfileStore.getInstance()) else null
+            }
+        }
         withContext(Dispatchers.IO) {
             owners.forEach { key -> NativeSettingsBrowserFiles.remove(context, nativeSettingsBrowserDomain(profile, key), ::requireInactive) }
         }

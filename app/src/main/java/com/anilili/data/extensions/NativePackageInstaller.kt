@@ -134,7 +134,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
             NativeSourceNetwork(context).use { network ->
                 val discovery = loader.withPlugin(archive, code.packageKey, context,
                     requireCurrent = { context.requireStamp(review.review.stamp); packages.requireConsent(approved) }, network = network.client,
-                    browser = NativeSourceBrowserFactory(context)) { loaded ->
+                    browser = NativeSourceBrowserFactory(context, browserProfiles = packages.browserProfiles)) { loaded ->
                     loaded.discover(code)
                 }
                 NativeDiscoveryReview(this@NativePackageInstaller, review, approved, discovery).also { prepared = it }

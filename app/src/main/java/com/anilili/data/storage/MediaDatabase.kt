@@ -24,7 +24,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.util.UUID
 
-internal const val MEDIA_DATABASE_VERSION = 15
+internal const val MEDIA_DATABASE_VERSION = 16
 
 internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
     override fun equals(other: Any?) = other is AccountScope && profileId == other.profileId && binding == other.binding
@@ -99,6 +99,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         createNativeRepositoryMetadataTables(db)
         createNativePackageTables(db)
         createNativeRuntimeLeaseTables(db)
+        createNativeBrowserProfileTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -157,6 +158,12 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         if (oldVersion < 13) createNativeRepositoryMetadataTables(db)
         if (oldVersion < 14) createNativePackageTables(db)
         if (oldVersion < 15) createNativeRuntimeLeaseTables(db)
+        if (oldVersion < 16) createNativeBrowserProfileTable(db)
+    }
+
+    private fun createNativeBrowserProfileTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS extension_native_browser_profiles (name TEXT NOT NULL PRIMARY KEY CHECK(length(name) BETWEEN 1 AND 128), profile_id TEXT NOT NULL CHECK(length(profile_id) BETWEEN 1 AND 128), package_key TEXT NOT NULL CHECK(length(package_key)=64))")
+        db.execSQL("CREATE INDEX IF NOT EXISTS extension_native_browser_owner ON extension_native_browser_profiles(profile_id,package_key,name)")
     }
 
     /** Device-local derived-code lifetime across processes; never credentials or a code grant. */
@@ -270,6 +277,9 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         return atomic(registryWrite = true) { db ->
             check((activeProfile() ?: "default") != profileId) { "Switch away before removing this profile" }
             check(recordedScopes.containsAll(profileScopes(db, profileId))) { "Profile ownership changed; capture cleanup ownership again" }
+            db.rawQuery("SELECT COUNT(*) FROM extension_native_browser_profiles WHERE profile_id=?", arrayOf(profileId)).use {
+                it.moveToFirst(); check(it.getInt(0) == 0) { "Native browser cleanup is unfinished" }
+            }
             var removed = 0
             // All scopes, including device-local settings, claimed outbox and immutable recovery.
             for (collection in LocalCollection.entries) removed += db.delete(collection.table, "profile_id=?", arrayOf(profileId))
@@ -301,6 +311,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     /** Device-local source authority/cache never enters a profile's cloud outbox. */
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
         atomic(registryWrite = write) { db -> AtomicChange(db.block(), write) }
+
+    /** Browser crash-cleanup metadata is device-local cache ownership, not execution authority. */
+    internal suspend fun <T> nativeBrowserCacheTransaction(block: SQLiteDatabase.() -> T): T =
+        atomic { db -> AtomicChange(db.block(), false) }
 
     /** Recovery receipts are device-local, not library, cloud or extension-registry mutations. */
     internal suspend fun <T> trackerReviewTransaction(block: SQLiteDatabase.() -> TrackerReviewChange<T>): T =
