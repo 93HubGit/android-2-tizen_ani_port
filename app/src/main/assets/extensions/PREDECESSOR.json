@@ -30,8 +30,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamArchive.kt",
-      "adaptedSha256": "0df809b7183114ded6935312e286d920ce5a740b7a47db54a864845627fa1fc3",
-      "adaptation": "Partial manifest inspection adaptation from reviewed loadPlugin lines248-284. Bound archive metadata, expanded-entry sizes and JSON; identify unreviewed staged class/version without publication, then require exact reviewed metadata on installed inspection. Preserve zero, legacy unversioned and absent native version metadata without weakening signed JS version requirements. No code execution or installation authority."
+      "adaptedSha256": "3fe08e71f1dc930c1a64be6d4a125eda0958c1eb231da43aedb2f58cc851194e",
+      "adaptation": "Partial manifest inspection adaptation from reviewed loadPlugin lines248-284. Bound archive metadata, expanded-entry sizes and JSON; identify unreviewed staged class/version without publication, then require exact reviewed metadata on installed inspection. Preserve zero, legacy unversioned and absent native version metadata without weakening signed JS version requirements. No code execution or installation authority. R67: share the existing bounded ZIP directory/manifest guard with Comics APK inspection, preserving CloudStream JSON metadata/version semantics and byte limits."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
@@ -1428,6 +1428,29 @@
       "target": "app/src/main/java/com/anilili/data/extensions/NativeMihonBindings.kt",
       "adaptedSha256": "c555bdaad5ebb1ef13f3e8ae45814a0c2ef1cd275d8d39163eedf9151192b85e",
       "adaptation": "Reuse the reviewed SDK registration types and Apache notice with a per-call original encrypted context, scoped Application adapter, private network/clear callback and Json/ProtoBuf. Replace global singleton/profile/browser/cache state with existing NativePrivateAccess and coroutine-owned dependency routing. This adapter grants neither package trust nor runtime admission."
+    }
+  ],
+  "mihonArchivePorts": [
+    {
+      "node": "R1-f0c5ff94a61b04a9",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvbWlob24vTWlob25FeHRlbnNpb25Mb2FkZXIua3Q=",
+      "upstreamBlob": "85950652862e3e9d6a7bc1a9e2d7b2fa8fb943db",
+      "originalSha256": "d41cb06bc5d123acf00b643098f85009981e72089e2db105a71bbff62e6f3bfd",
+      "target": "app/src/main/java/com/anilili/data/extensions/MihonArchive.kt",
+      "adaptedSha256": "486a1073c376e159d86b2d02c88f439ce3dc5d6a491b8e0e74663fa4933a84b0",
+      "adaptation": "Reuse exact package/version/feature/class metadata and leading-dot class resolution from the pinned Apache2 loader. Separate immutable archive review from all DEX/injection/execution/consent; validate explicit min/max Android, certificate metadata and exact1.6 tuple without Double rounding or guessed parser-failure SDK claims. Preserve unknown adult flags. Platform metadata and installed fingerprint are revalidated; no runtime/source success claim."
+    }
+  ],
+  "nativeArchiveGuardExtractions": [
+    {
+      "sourceLabel": "Existing Anilife bounded archive guard",
+      "upstreamCommit": "16d2f09c4581d536a7762b9cdf30b47341ed0d42",
+      "sourcePathB64": "YXBwL3NyYy9tYWluL2phdmEvY29tL2FuaWxpbGkvZGF0YS9leHRlbnNpb25zL0Nsb3VkU3RyZWFtQXJjaGl2ZS5rdA==",
+      "upstreamBlob": "a7903ef2305a88f49cf219c97f7fd64a47d76549",
+      "originalSha256": "0df809b7183114ded6935312e286d920ce5a740b7a47db54a864845627fa1fc3",
+      "target": "app/src/main/java/com/anilili/data/extensions/NativeArchiveManifest.kt",
+      "adaptedSha256": "c240c16ac7337764973e8a4cfd3c28794bd54d659956e73385ab2556d39738cc",
+      "adaptation": "Extract current Anilife ZIP byte/entry/directory/path/expanded-size/manifest/cancellation checks into the common native file review owner. Add bounded manifest-name/limit/required-entry parameters for APK metadata. No extraction, code loading, permission or package approval."
     }
   ]
 }
