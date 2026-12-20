@@ -3,8 +3,9 @@ package com.anilili.data.extensions
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A new original-profile lease for streaming, never the resolver's already-closed SDK context. */
-internal class NativePlaybackContext internal constructor(private val context: NativeSourcePreferences.NativePreferenceContext) : Closeable {
+/** A fresh original-profile lease for HTTP images/streaming, never a closed SDK invocation. */
+internal class NativePlaybackContext internal constructor(private val context: NativeSourcePreferences.NativePreferenceContext,
+    private val verify: suspend () -> Unit = {}) : Closeable {
     private val stamp = context.stamp()
     private val closed = AtomicBoolean(false)
     private val lock = Any()
@@ -15,6 +16,7 @@ internal class NativePlaybackContext internal constructor(private val context: N
         check(!closed.get()) { "Native playback context ended" }
         context.requireStamp(stamp)
     }
+    suspend fun verifyAuthority() { requireCurrent(); verify(); requireCurrent() }
     fun attach(resource: Closeable) {
         try { synchronized(lock) { requireCurrent(); check(transport == null); transport = resource } }
         catch (failure: Throwable) { try { resource.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }; throw failure }

@@ -29,6 +29,26 @@ class NativeSourcePreferencesTest {
         storage = NativeSourcePreferences(context) { profile }
     }
 
+    @Test fun cachedLeaseValidationSeesOtherOwnersRuntimeAndUserWritesWithoutAdoptingTheirConfiguration() {
+        storage.open(profile, owner).use { source ->
+            val stamp = source.stamp()
+            repeat(8) { source.requireStamp(stamp) }
+            val other = NativeSourcePreferences(context) { profile }
+            try {
+                other.open(profile, owner).use { writer ->
+                    writer.runtimePreferences("cache").edit().putString("value", "runtime-refresh").commit()
+                }
+                source.requireStamp(stamp)
+                assertEquals("runtime-refresh", source.runtimePreferences("cache").getString("value", null))
+                other.open(profile, owner, NativePreferencePurpose.USER_SETTINGS).use { writer ->
+                    writer.getSharedPreferences("settings", 0).edit().putString("value", "user-edit").commit()
+                }
+                assertTrue(runCatching { source.requireStamp(stamp) }.isFailure)
+                assertTrue(runCatching { source.requireCurrent() }.isFailure)
+            } finally { other.pause() }
+        }
+    }
+
     @Test fun allSharedPreferenceTypesRoundTripEncryptedAndNamespaceScoped() {
         storage.open(profile, owner).use { source ->
             assertSame(source, source.applicationContext)

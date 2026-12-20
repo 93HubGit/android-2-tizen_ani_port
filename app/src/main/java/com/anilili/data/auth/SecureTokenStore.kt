@@ -41,6 +41,9 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
     }
     internal fun isPresent(): Boolean = prefs.contains(slotKey)
 
+    /** Opaque storage-change receipt for native lease validation. Never log or export it. */
+    internal fun encryptedReceipt(): String? = prefs.getString(slotKey, null)
+
     fun save(token: String) {
         write(encrypt(token))
     }

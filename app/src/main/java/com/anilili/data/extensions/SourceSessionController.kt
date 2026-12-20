@@ -134,12 +134,23 @@ internal class SourceSessionController(
     suspend fun videoTransport(result: SourceVideoResult, index: Int, verifyAccount: suspend () -> Unit): SourceVideoTransport {
         requireCurrent(result.authority); verifyAccount()
         val source = result.sources[index]
-        val privateContext = nativeRuntime?.playback(result.authority)
+        val privateContext = nativeResourceContext(result.authority)
         try {
             requireCurrent(result.authority); verifyAccount()
             return SourceVideoTransport(source, { requireCurrent(result.authority); verifyAccount() }, privateContext = privateContext)
         } catch (failure: Throwable) {
             try { privateContext?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
+    /** Image and streaming requests share exact native authority without reloading SDK code. */
+    suspend fun nativeResourceContext(authority: SourceResourceAuthority): NativePlaybackContext? {
+        requireCurrent(authority)
+        val context = nativeRuntime?.playback(authority) { requireCurrent(authority) }
+        try { requireCurrent(authority); return context }
+        catch (failure: Throwable) {
+            try { context?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
             throw failure
         }
     }

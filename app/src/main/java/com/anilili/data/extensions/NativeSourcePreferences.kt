@@ -171,6 +171,11 @@ internal class NativeSourcePreferences(private val application: Context, private
         private var stagedRoot = stagedBase
         private var frozen = false
         private var closed = false
+        private val identity = profile to packageKey
+        private val privateStore = store(profile, packageKey)
+        private val privateJournal = journalStore(profile, packageKey)
+        private var checkedReceipt: String? = null
+        private var checkedConfiguration = -1L
         private val resources = mutableSetOf<Closeable>()
         private val preferences = mutableMapOf<Pair<String, NativePreferencePurpose>, PrivatePreferences>()
         override fun getApplicationContext(): Context = this
@@ -178,7 +183,17 @@ internal class NativeSourcePreferences(private val application: Context, private
             require(mode == Context.MODE_PRIVATE); preference(requireNotNull(name), purpose)
         }
         override fun runtimePreferences(name: String): SharedPreferences = synchronized(lock) { preference(name, NativePreferencePurpose.RUNTIME_CACHE) }
-        override fun requireCurrent() = synchronized(lock) { root(); Unit }
+        override fun requireCurrent() = synchronized(lock) {
+            current()
+            val receipt = privateStore.encryptedReceipt()
+            if (checkedConfiguration != configuration || checkedReceipt != receipt) {
+                // Validate strictly after any storage/config change; byte reads need only the
+                // same original lease and unchanged encrypted packet, not another decryption.
+                root()
+                checkedReceipt = receipt; checkedConfiguration = configuration
+            }
+            Unit
+        }
         internal fun owner(): NativeSourcePreferences = this@NativeSourcePreferences
         internal fun storageIdentity(): Pair<String, String> = profile to packageKey
         internal fun preparePrivateCommit(before: NativeBindingProof, after: NativeBindingProof): NativePrivateCommit = synchronized(lock) {
@@ -193,7 +208,7 @@ internal class NativeSourcePreferences(private val application: Context, private
         internal fun stamp(): NativePreferenceStamp = synchronized(lock) { root(); NativePreferenceStamp(profile, packageKey, configuration) }
         internal fun requireStamp(expected: NativePreferenceStamp) = synchronized(lock) {
             check(expected.profileId == profile && expected.packageKey == packageKey && expected.configurationRevision == configuration) { "Native private binding changed" }
-            root(); Unit
+            requireCurrent()
         }
         internal fun isStaged(): Boolean = stagedBase != null
         internal fun requireUserSettings() = synchronized(lock) {
@@ -220,6 +235,7 @@ internal class NativeSourcePreferences(private val application: Context, private
         override fun close() {
             val active = synchronized(lock) {
                 closed = true; preferences.values.forEach { it.listeners.clear() }; leases.remove(this)
+                checkedReceipt = null; checkedConfiguration = -1L
                 stagedBase = null; stagedRoot = null
                 resources.toList().also { resources.clear() }
             }
@@ -229,9 +245,9 @@ internal class NativeSourcePreferences(private val application: Context, private
         }
         private fun current() {
             check(this in leases && !closed && !paused && profile == activeProfile()) { "Native settings lease was retired" }
-            val committing = commits[profile to packageKey]
+            val committing = commits[identity]
             check(committing == null || committing.context === this) { "Native source settings are being committed" }
-            if (committing == null) noJournal(profile, packageKey)
+            if (committing == null) check(!privateJournal.isPresent()) { "Native source settings require interrupted-update recovery" }
         }
         private fun root(): JsonObject {
             current()

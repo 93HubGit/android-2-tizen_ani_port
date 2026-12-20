@@ -204,7 +204,8 @@ object AppGraph {
     internal val sourceRegistry by lazy { ExtensionRepositoryRegistry(mediaDatabase) }
     internal val sourceCatalog by lazy { SourceCatalogRepository(sourceSessions) }
     internal val sourceImages by lazy {
-        SourceImageRepository(applicationContext, hasConservativeMemoryBudget(applicationContext), sourceSessions::requireCurrent)
+        SourceImageRepository(applicationContext, hasConservativeMemoryBudget(applicationContext), sourceSessions::requireCurrent,
+            nativeContext = sourceSessions::nativeResourceContext)
     }
     private val readingScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     internal val readingDownloads by lazy { ReadingDownloadStore(mediaDatabase) }

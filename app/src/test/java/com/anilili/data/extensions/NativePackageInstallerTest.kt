@@ -16,6 +16,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -325,6 +326,20 @@ class NativePackageInstallerTest {
             assertEquals(MediaKind.ANIME, item.ref.kind); assertEquals("MOVIE", item.ref.format)
             val detail = catalogue.detail(owner, "fixture-route", item)
             assertEquals(item.ref.target, detail.item.ref.target)
+            val image = requireNotNull(detail.item.cover)
+            val imageUrl = image.url.toHttpUrl()
+            preferences.open(profile, packageKey).use { NativeSourceCookies(it).saveFromResponse(imageUrl,
+                listOf(Cookie.Builder().name("image-auth").value("native-private-fixture").hostOnlyDomain(imageUrl.host).path("/").secure().build())) }
+            val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
+            val imageCalls = OkHttpClient.Builder().addInterceptor { chain ->
+                assertEquals("image-auth=native-private-fixture", chain.request().header("Cookie"))
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture").body(png.toResponseBody()).build()
+            }.build()
+            val images = SourceImageRepository(context, true, controller::requireCurrent, nativeContext = controller::nativeResourceContext,
+                nativeBroker = { SourceHttpBroker(imageCalls, it) })
+            val loadsBeforeImage = loads
+            images.load(image).use { assertArrayEquals(png, it.file.readBytes()) }
+            assertEquals(loadsBeforeImage, loads) // Authenticated images do not reload the plugin.
             val unit = catalogue.units(owner, "fixture-route", detail.item).single()
             val video = catalogue.streams(owner, "fixture-route", unit)
             assertEquals("1080p", video.sources.single().quality); assertEquals(SourceVideoContainer.HLS, video.sources.single().container)

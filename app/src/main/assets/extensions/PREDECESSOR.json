@@ -736,7 +736,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "1007059b86cae54c987cc0434bfe9f5538548baa2463f4993dc613776aae7f99"
+      "adaptedSha256": "d3b513fe3c795e1fe522751b12f70adfd09f2867f8a1301f986634674b44bd77"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -782,7 +782,7 @@
       "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
       "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceImageRepository.kt",
-      "adaptedSha256": "120c1379ed7e7e221c4925e977d4a949f2006be66279a16f07935353b5ca4cc2"
+      "adaptedSha256": "9407875c4358d8620e9c445725b7155785907e3fdeb1733b6c276a40830579e2"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",

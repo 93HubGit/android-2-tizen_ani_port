@@ -76,7 +76,9 @@ class TrustedNativeFixturePlugin : Plugin() {
             check(query == "fixture-query")
             return emptyList()
         }
-        override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Native anime film", url, TvType.AnimeMovie, "fixture-video")
+        override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Native anime film", url, TvType.AnimeMovie, "fixture-video") {
+            posterUrl = "https://images.example/protected.png"
+        }
         override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit,
             callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
             check(data == "fixture-video")
