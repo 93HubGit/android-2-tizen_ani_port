@@ -32,6 +32,12 @@ object MihonSourceBindings {
     private val thread = ThreadLocal<Binding?>()
     private var installed: InjektScope? = null
 
+    /** Capture for owned network/preferences objects that may later run on an SDK worker thread. */
+    fun ownedGuard(): () -> Unit {
+        val owner = requireNotNull(thread.get()) { "Comics SDK setup requires its original source call" }.current()
+        return { owner.current(); Unit }
+    }
+
     /** Lazy host setup only. No source, credentials, application context or private values live here. */
     @Synchronized private fun routing(): InjektScope {
         installed?.let {
@@ -62,9 +68,13 @@ object MihonSourceBindings {
         check(thread.get() == null) { "Nested Comics source owners are not supported" }
         routing()
         requireCurrent()
-        val registrar = DefaultRegistrar().apply(configure)
+        val registrar = DefaultRegistrar()
         val binding = Binding(registrar, requireCurrent)
-        try { return withContext(binding) { binding.current(); action().also { binding.current() } } }
+        try { return withContext(binding) {
+            binding.current()
+            registrar.configure()
+            action().also { binding.current() }
+        } }
         finally { binding.active.set(false) }
     }
 }

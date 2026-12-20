@@ -13,6 +13,20 @@ import uy.kohesive.injekt.api.get
 class MihonSourceBindingsTest {
     private class ProfileValue(val profile: String)
 
+    @Test fun dependenciesConstructedDuringSetupCaptureAnOwnerThatCannotBeBorrowedLater() = runBlocking<Unit> {
+        var oldGuard: (() -> Unit)? = null
+        MihonSourceBindings.withBindings({}, {
+            oldGuard = MihonSourceBindings.ownedGuard()
+            addSingleton(ProfileValue("first"))
+        }) { requireNotNull(oldGuard).invoke() }
+        assertTrue(runCatching { requireNotNull(oldGuard).invoke() }.isFailure)
+        MihonSourceBindings.withBindings({}, { addSingleton(ProfileValue("second")) }) {
+            assertTrue(runCatching { requireNotNull(oldGuard).invoke() }.isFailure)
+            assertEquals("second", Injekt.get<ProfileValue>().profile)
+            MihonSourceBindings.ownedGuard().invoke()
+        }
+    }
+
     @Test fun concurrentCallsAndDispatcherChangesKeepTheOriginalPrivateDependencies() = runBlocking<Unit> {
         coroutineScope {
             val ready = CompletableDeferred<Unit>()
