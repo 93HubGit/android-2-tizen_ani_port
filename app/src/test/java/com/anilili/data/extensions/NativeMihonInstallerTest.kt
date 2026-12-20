@@ -9,9 +9,12 @@ import java.net.URLClassLoader
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.int
+import eu.kanade.tachiyomi.source.model.SManga
+import com.anilili.data.extensions.fixture.MihonFixtureCapture
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -53,6 +56,7 @@ class NativeMihonInstallerTest {
     }.build()
 
     @Before fun open() = runBlocking<Unit> {
+        MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null
         context.deleteDatabase("mihon-installer.db")
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         database = MediaDatabase(context, "mihon-installer.db"); registry = ExtensionRepositoryRegistry(database)
@@ -80,6 +84,7 @@ class NativeMihonInstallerTest {
     @After fun close() {
         preferences.pause(); database.close(); context.deleteDatabase("mihon-installer.db")
         com.anilili.data.extensions.fixture.MihonFixtureCapture.application = null
+        MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null
         val root = File(context.noBackupFilesDir, "native-extensions")
         root.listFiles()?.forEach { assertTrue(it.delete()) }; if (root.exists()) assertTrue(root.delete())
         calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
@@ -109,6 +114,122 @@ class NativeMihonInstallerTest {
         assertNotNull(review.staged); review.close()
         assertTrue(File(context.noBackupFilesDir, "native-extensions").listFiles()!!.isEmpty())
         assertTrue(runCatching { installer.approve(review) }.isFailure); assertEquals(0, loads)
+    }
+
+    private fun sessions() = MihonSourceSessions(preferences, files, mihonLoader, mihonInspector) { expected ->
+        val actual = packages.load(expected.profileId, expected.installation.ownerKey)
+        check(actual.authoritySha256 == expected.authoritySha256)
+        check(preferences.configuration(expected.profileId, expected.source.packageKey) == expected.configurationRevision)
+    }
+    private suspend fun popular(lease: MihonSourceSessions.Lease, installed: NativeInstalledPackage): SManga =
+        lease.execute({}, { execution -> execution.loaded.withSource(installed.source) { it.getPopularManga(1).mangas.single() } })
+
+    @Test fun retainedFactoryScopePreservesInstancesAndOnlyTheLastOwnerRetiresItsBindings() = runBlocking<Unit> {
+        installer.approve(installer.review(offer))
+        val installed = packages.installedSources(profile)
+        val first = packages.load(profile, installed[0].installation.ownerKey)
+        val second = packages.load(profile, installed[1].installation.ownerKey)
+        val sessions = sessions(); val one = sessions.acquire(first); val two = sessions.acquire(second)
+        try {
+            val before = loads
+            assertEquals(1, popular(one, first).memo.getValue("calls").jsonPrimitive.int)
+            val application = requireNotNull(MihonFixtureCapture.application)
+            assertEquals(2, popular(one, first).memo.getValue("calls").jsonPrimitive.int)
+            assertEquals(1, popular(two, second).memo.getValue("calls").jsonPrimitive.int)
+            assertEquals(before + 1, loads)
+            one.close()
+            assertEquals(2, popular(two, second).memo.getValue("calls").jsonPrimitive.int)
+            assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0).getString("label", "Fixture") }.isSuccess)
+            two.close()
+            assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0).getString("label", "Fixture") }.isFailure)
+        } finally { one.close(); two.close() }
+    }
+
+    @Test fun aSourceFailureDoesNotPoisonThePackageAndProfileRetirementCannotBorrowReplacementBindings() = runBlocking<Unit> {
+        installer.approve(installer.review(offer))
+        val installed = packages.load(profile, packages.installedSources(profile).first().installation.ownerKey)
+        val sessions = sessions(); val old = sessions.acquire(installed)
+        try {
+            popular(old, installed)
+            val previousApplication = requireNotNull(MihonFixtureCapture.application)
+            assertTrue(runCatching { old.execute({}, { execution -> execution.loaded.withSource(installed.source) {
+                it.getSearchManga(1, "fixture-failure", it.getFilterList())
+            } }) }.isFailure)
+            assertTrue(old.current); assertEquals(2, popular(old, installed).memo.getValue("calls").jsonPrimitive.int)
+            preferences.pause(); profile = "other"; preferences.resume()
+            assertTrue(runCatching { previousApplication.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+            profile = "viewer"
+            val replacement = sessions.acquire(installed)
+            try {
+                assertEquals(1, popular(replacement, installed).memo.getValue("calls").jsonPrimitive.int)
+                old.close()
+                assertEquals(2, popular(replacement, installed).memo.getValue("calls").jsonPrimitive.int)
+                assertTrue(runCatching { previousApplication.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+            } finally { replacement.close() }
+        } finally { old.close() }
+    }
+
+    @Test fun cancellingTheActualSdkCallRetiresItsPackageContextAndDrainsItsOriginalWorker() = runBlocking<Unit> {
+        installer.approve(installer.review(offer))
+        val installed = packages.load(profile, packages.installedSources(profile).first().installation.ownerKey)
+        val lease = sessions().acquire(installed)
+        val entered = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>()
+        MihonFixtureCapture.searchEntered = entered; MihonFixtureCapture.searchGate = gate
+        try {
+            val request = async { lease.execute({}, { execution -> execution.loaded.withSource(installed.source) {
+                it.getSearchManga(1, "blocked", it.getFilterList())
+            } }) }
+            withTimeout(10_000) { entered.await() }
+            val application = requireNotNull(MihonFixtureCapture.application)
+            request.cancelAndJoin()
+            assertFalse(lease.current)
+            assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+            withTimeout(10_000) { lease.close() }
+        } finally { gate.complete(Unit); lease.close(); MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null }
+    }
+
+    @Test fun pendingRediscoveryRetiresLiveSdkAndKeepsOnlyItsPackageFrozenThroughTheChoiceDialog() = runBlocking<Unit> {
+        val parent = installer.approve(installer.review(offer))
+        val installed = packages.load(profile, packages.installedSources(profile).first().installation.ownerKey)
+        val sessions = sessions(); val lease = sessions.acquire(installed)
+        val other = preferences.open(profile, "d".repeat(64))
+        try {
+            popular(lease, installed)
+            val oldApplication = requireNotNull(MihonFixtureCapture.application)
+            val discovery = withTimeout(10_000) { installer.rediscoverInstalled(installer.reviewInstalled(parent)) }
+            try {
+                assertFalse(lease.current)
+                assertTrue(runCatching { oldApplication.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+                assertTrue(runCatching { preferences.open(profile, packageKey).close() }.isFailure)
+                assertTrue(other.getSharedPreferences("unrelated", 0).edit().putString("value", "preserved").commit())
+            } finally { discovery.cancel() }
+            preferences.open(profile, packageKey).use { it.requireCurrent() }
+            assertEquals("preserved", other.getSharedPreferences("unrelated", 0).getString("value", null))
+            val second = installer.rediscoverInstalled(installer.reviewInstalled(requireNotNull(packages.parent(packageKey))))
+            installer.commit(second)
+            preferences.open(profile, packageKey).use { it.requireCurrent() }
+            assertEquals(2, packages.installedSources(profile).size)
+            assertTrue(runCatching { oldApplication.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+        } finally { lease.close(); other.close() }
+    }
+
+    @Test fun uninstallRevokesRetainedSdkContextsButKeepsSourceSettingsAndUnrelatedPackages() = runBlocking<Unit> {
+        val parent = installer.approve(installer.review(offer))
+        val installed = packages.load(profile, packages.installedSources(profile).first().installation.ownerKey)
+        val lease = sessions().acquire(installed)
+        val other = preferences.open(profile, "d".repeat(64))
+        try {
+            popular(lease, installed)
+            val application = requireNotNull(MihonFixtureCapture.application)
+            application.getSharedPreferences("retained", 0).edit().putString("value", "source settings").commit()
+            packages.uninstall(parent)
+            assertFalse(lease.current)
+            assertTrue(runCatching { application.getSharedPreferences("retained", 0) }.isFailure)
+            assertTrue(other.getSharedPreferences("unrelated", 0).edit().putBoolean("alive", true).commit())
+            preferences.open(profile, packageKey).use {
+                assertEquals("source settings", it.getSharedPreferences("retained", 0).getString("value", null))
+            }
+        } finally { lease.close(); other.close() }
     }
 
     @Test fun approvedComicsUseNativeControllerCatalogueAndExactLibraryProgressWithoutJs() = runBlocking<Unit> {

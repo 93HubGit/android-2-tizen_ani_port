@@ -27,6 +27,7 @@ internal class NativeSourcePreferences(private val application: Context, private
     private val lock get() = STORE_LOCK
     private val leases = mutableSetOf<NativePreferenceContext>()
     private var paused = false
+    private val mutations = mutableMapOf<String, PackageMutation>()
     private val commits = mutableMapOf<Pair<String, String>, NativePrivateCommit>()
     private val _configurationChanges = MutableStateFlow(0L)
     val configurationChanges = _configurationChanges.asStateFlow()
@@ -37,6 +38,7 @@ internal class NativeSourcePreferences(private val application: Context, private
     private fun openInternal(profile: String, packageKey: String, purpose: NativePreferencePurpose, staged: Boolean): NativePreferenceContext = synchronized(lock) {
         validateLocalId(profile); require(EXTENSION_HASH.matches(packageKey))
         check(!paused && profile == activeProfile()) { "Native settings profile is no longer current" }
+        check(packageKey !in mutations) { "Native package is being updated" }
         require(leases.size < 16) { "Native private settings lease limit" }
         noJournal(profile, packageKey)
         val root = read(profile, packageKey)
@@ -52,6 +54,41 @@ internal class NativeSourcePreferences(private val application: Context, private
         failure?.let { throw it }
     }
     fun resume() = synchronized(lock) { paused = false }
+
+    /** Keep the reviewed staged owner exclusive through discovery and the final identity choice.
+     * Closing it or switching profiles releases this barrier; unrelated packages remain usable.
+     */
+    internal fun freezePackage(owner: NativePreferenceContext): Closeable {
+        val (mutation, active) = synchronized(lock) {
+            check(owner in leases && owner.isStaged())
+            val stamp = owner.stamp()
+            check(stamp.packageKey !in mutations) { "Native package is already being updated" }
+            val mutation = PackageMutation(owner, stamp.packageKey)
+            val active = leases.filter { it !== owner && it.belongsTo(stamp.packageKey) }
+            mutations[stamp.packageKey] = mutation
+            owner.onClose(mutation)
+            mutation to active
+        }
+        var failure: Throwable? = null
+        active.forEach { try { it.close() } catch (cleanup: Throwable) { if (failure == null) failure = cleanup else if (failure !== cleanup) failure!!.addSuppressed(cleanup) } }
+        if (failure != null) { mutation.close(); throw failure!! }
+        return mutation
+    }
+
+    /** Revoke existing SDK handles without deleting retained settings or library/progress. */
+    internal fun retirePackage(packageKey: String) {
+        val active = synchronized(lock) { leases.filter { it.belongsTo(packageKey) } }
+        var failure: Throwable? = null
+        active.forEach { try { it.close() } catch (cleanup: Throwable) { if (failure == null) failure = cleanup else if (failure !== cleanup) failure!!.addSuppressed(cleanup) } }
+        failure?.let { throw it }
+    }
+
+    private inner class PackageMutation(val owner: NativePreferenceContext, val key: String) : Closeable {
+        override fun close() = synchronized(lock) {
+            if (mutations[key] === this) mutations.remove(key)
+            owner.release(this)
+        }
+    }
 
     fun configuration(profile: String, packageKey: String): Long = synchronized(lock) {
         check(!paused && profile == activeProfile()) { "Native settings profile changed" }
@@ -172,6 +209,7 @@ internal class NativeSourcePreferences(private val application: Context, private
         private var frozen = false
         private var closed = false
         private val identity = profile to packageKey
+        internal fun belongsTo(key: String) = packageKey == key
         private val privateStore = store(profile, packageKey)
         private val privateJournal = journalStore(profile, packageKey)
         private var checkedReceipt: String? = null
@@ -245,6 +283,7 @@ internal class NativeSourcePreferences(private val application: Context, private
         }
         private fun current() {
             check(this in leases && !closed && !paused && profile == activeProfile()) { "Native settings lease was retired" }
+            check(mutations[packageKey]?.owner.let { it == null || it === this }) { "Native package is being updated" }
             val committing = commits[identity]
             check(committing == null || committing.context === this) { "Native source settings are being committed" }
             if (committing == null) check(!privateJournal.isPresent()) { "Native source settings require interrupted-update recovery" }

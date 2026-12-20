@@ -9,7 +9,7 @@ import java.io.File
 import java.net.URLClassLoader
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.After
 import org.junit.Assert.*
@@ -79,6 +79,33 @@ class MihonPluginLoaderTest {
             assertEquals(port.getValue("adaptedSha256").jsonPrimitive.content,
                 extensionSha256(File(port.getValue("target").jsonPrimitive.content.removePrefix("app/")).readBytes()))
         }
+    }
+
+    @Test fun separatePackageLoadsDoNotBlockBehindAnotherPackagesRetainedSdkScope() = runBlocking<Unit> {
+        val archive = fixtureArchive(); val primary = packageCode(archive)
+        val fork = NativePackageCode("https://fork.example/index.json", archive.packageName, true,
+            archive.artifact, archive.classes.first(), archive.versionCode, true, archive)
+        configure(primary, "Primary"); configure(fork, "Fork")
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val loader = loader()
+        val first = async {
+            preferences.open(profile, primary.packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+                loader.withSources(archive, primary.packageKey, owner, network, ::current) { loaded ->
+                    entered.complete(Unit); release.await()
+                    assertEquals("Primary", loaded.describe(primary, "unknown-conservative").first().name)
+                }
+            } }
+        }
+        try {
+            withTimeout(10_000) { entered.await() }
+            withTimeout(10_000) {
+                preferences.open(profile, fork.packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+                    loader.withSources(archive, fork.packageKey, owner, network, ::current) { loaded ->
+                        assertEquals("Fork", loaded.describe(fork, "unknown-conservative").first().name)
+                    }
+                } }
+            }
+        } finally { release.complete(Unit); first.await() }
     }
 
     @Test fun actualFactoryAndDirectSourceSelectExactLongIdsAndRetireEscapedHandles() = runBlocking<Unit> {

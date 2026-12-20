@@ -6,11 +6,16 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.sync.withLock
 
 /** Native dispatch reuses the registry, private owner and controller; preparation does not load code. */
 internal class NativeSourceRuntime(private val packages: NativePackageStore, private val preferences: NativeSourcePreferences,
     private val files: NativeExtensionFiles, private val loader: CloudStreamPluginLoader,
     private val mihonLoader: MihonPluginLoader? = null, private val mihonInspector: MihonArchiveInspector? = null) {
+    private val mihonSessions by lazy { MihonSourceSessions(preferences, files, requireNotNull(mihonLoader), requireNotNull(mihonInspector)) { expected ->
+        val actual = requireNotNull(load(expected.profileId, expected.installation.ownerKey))
+        check(actual.authoritySha256 == expected.authoritySha256) { "Comics package approval changed" }
+    } }
     val configurationChanges get() = preferences.configurationChanges
     suspend fun installedSources(profile: String): List<InstalledExtensionSource> =
         packages.installedSources(profile).map { it.installation }
@@ -45,6 +50,8 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
         private val lock = Any()
         private var closed = false
         private val work = mutableMapOf<Job, NativeSourcePreferences.NativePreferenceContext?>()
+        private val mihonUse = kotlinx.coroutines.sync.Mutex()
+        private var mihonLease: MihonSourceSessions.Lease? = null
         private suspend fun current() {
             synchronized(lock) { check(!closed) { "Native source session ended" } }
             val actual = requireNotNull(load(installed.profileId, installed.installation.ownerKey))
@@ -52,14 +59,9 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
             currentCoroutineContext().ensureActive()
         }
         override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement =
-            if (installed.source.engine == "mihon") withOwner(method, arguments, timeoutMillis) { context, network, code ->
-                val archive = requireNotNull(mihonInspector) { "Comics package review is unavailable" }
-                    .installed(files, requireNotNull(code.mihonArchive))
-                requireNotNull(mihonLoader) { "Comics package loading is unavailable" }.withSources(archive, code.packageKey,
-                    context, network, requireCurrent = { context.requireCurrent(); current() }) { loaded ->
-                    loaded.withSource(installed.source) { api -> mihonCall(api, installed.source, method, arguments) }
+            if (installed.source.engine == "mihon") invokeMihon(method, arguments, timeoutMillis) { execution ->
+                    execution.loaded.withSource(installed.source) { api -> mihonCall(api, installed.source, method, arguments) }
                         .also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
-                }
             } else invokeOwned(method, arguments, timeoutMillis) { loaded ->
                 loaded.call(installed.source, method, arguments).also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
             }
@@ -74,6 +76,27 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                 loaded.observeVideo(installed.source, arguments) { send(SourceInvocation.NativeVideo(it)) }
             }
         }.buffer(Channel.CONFLATED)
+
+        private suspend fun <T> invokeMihon(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
+            action: suspend (MihonSourceSessions.Execution) -> T): T = coroutineScope {
+            require(timeoutMillis in 1..60000 && extensionCanonical(arguments).size <= 1024 * 1024)
+            method.capability?.let { require(it in installed.source.capabilities) }
+            val job = currentCoroutineContext().job
+            synchronized(lock) { check(!closed && job !in work); work[job] = null }
+            try { withTimeout(timeoutMillis.toLong()) {
+                current()
+                val lease = mihonUse.withLock {
+                    synchronized(lock) { check(!closed) }
+                    mihonLease?.takeIf { it.current } ?: run {
+                        mihonLease?.close(); mihonLease = null
+                        mihonSessions.acquire(installed).also { mihonLease = it }
+                    }
+                }
+                lease.execute(::current, action)
+            } } catch (_: NotImplementedError) { throw SourceMethodUnavailable(method) }
+            catch (_: LinkageError) { throw IllegalStateException("Native source requires an incompatible API") }
+            finally { synchronized(lock) { work.remove(job) } }
+        }
 
         private suspend fun <T> invokeOwned(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
             action: suspend (CloudStreamPluginLoader.Loaded) -> T): T = withOwner(method, arguments, timeoutMillis) { context, network, code ->
@@ -117,7 +140,10 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
             try { active.values.filterNotNull().forEach {
                 try { it.close() } catch (cleanup: Throwable) { if (failure == null) failure = cleanup else failure!!.addSuppressed(cleanup) }
             } }
-            finally { active.keys.joinAll() }
+            finally {
+                try { mihonUse.withLock { mihonLease.also { mihonLease = null } }?.close() }
+                finally { active.keys.joinAll() }
+            }
             failure?.let { throw it }
             Unit
         }

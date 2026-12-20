@@ -29,7 +29,8 @@ internal class NativeInstallReview internal constructor(internal val owner: Nati
  * The UI owner must await cancel on dismissal, including route/profile disposal.
  */
 internal class NativeDiscoveryReview internal constructor(internal val owner: NativePackageInstaller,
-    internal val installation: NativeInstallReview, internal val consent: NativeCodeConsent, val discovery: NativeDiscoveryDraft) {
+    internal val installation: NativeInstallReview, internal val consent: NativeCodeConsent, val discovery: NativeDiscoveryDraft,
+    private val mutation: Closeable? = null) {
     private val claimed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     val code get() = installation.code
@@ -38,7 +39,9 @@ internal class NativeDiscoveryReview internal constructor(internal val owner: Na
     }
     suspend fun cancel() {
         if (!closed.compareAndSet(false, true)) return
-        withContext(NonCancellable) { try { owner.cancel(consent) } finally { installation.close() } }
+        withContext(NonCancellable) { try { owner.cancel(consent) } finally {
+            try { installation.close() } finally { mutation?.close() }
+        } }
     }
     override fun toString() = "NativeDiscoveryReview"
 }
@@ -151,10 +154,13 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         review.claim(this)
         var consent: NativeCodeConsent? = null
         var prepared: NativeDiscoveryReview? = null
+        var mutation: Closeable? = null
         var failure: Throwable? = null
         try { return admission.nativeWork(review.code.packageKey) {
             val context = review.review.context
-            context.requireStamp(review.review.stamp); context.rebaseStagedBeforeExecution()
+            context.requireStamp(review.review.stamp)
+            if (review.code.engine == "mihon") mutation = preferences.freezePackage(context)
+            context.rebaseStagedBeforeExecution()
             val approved = (if (existingGrant) packages.approveGranted(review.review) else packages.approve(review.review)).also { consent = it }
             packages.requireConsent(approved)
             val staged = review.staged
@@ -182,7 +188,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
                     loader.withPlugin(archive, code.packageKey, context, requireCurrent = current, network = network.client,
                         browser = NativeSourceBrowserFactory(context, browserProfiles = packages.browserProfiles)) { loaded -> loaded.discover(code) }
                 }
-                NativeDiscoveryReview(this@NativePackageInstaller, review, approved, discovery).also { prepared = it }
+                NativeDiscoveryReview(this@NativePackageInstaller, review, approved, discovery, mutation).also { prepared = it }
             }
         } } catch (error: Throwable) {
             failure = error
@@ -194,7 +200,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
             if (prepared == null) {
                 try { consent?.let { packages.cancel(it) } }
                 catch (cleanup: Throwable) { if (failure != null) failure.addSuppressed(cleanup) else throw cleanup }
-                finally { review.close() }
+                finally { try { review.close() } finally { mutation?.close() } }
             }
         } }
     }

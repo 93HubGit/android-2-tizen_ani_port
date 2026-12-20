@@ -22,15 +22,24 @@ class TrustedMihonFixtureFactory : SourceFactory {
         }
     }
     class MangaSource(private val sourceId: Long = 9_007_199_254_740_993L) : Source {
+        private var calls = 0
         override val id get() = MihonFixtureCapture.idOverride ?: sourceId
         override val name get() = Injekt.get<Application>().getSharedPreferences("mihon_fixture", 0).getString("label", "Fixture")!!
         override val lang = "en"
         override val supportsLatest = false
-        override suspend fun getPopularManga(page: Int) = MangasPage(listOf(SMangaImpl().apply {
-            title = name; url = "/manga/$page"; memo = buildJsonObject { put("fixtureContext", true) }
-        }), false)
+        override suspend fun getPopularManga(page: Int): MangasPage {
+            val call = ++calls
+            return MangasPage(listOf(SMangaImpl().apply {
+                title = name; url = "/manga/$page"; memo = buildJsonObject { put("fixtureContext", true); put("calls", call) }
+            }), false)
+        }
         override suspend fun getLatestUpdates(page: Int) = MangasPage(emptyList(), false)
-        override suspend fun getSearchManga(page: Int, query: String, filters: FilterList) = getPopularManga(page)
+        override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
+            if (query == "fixture-failure") error("Fixture source failure")
+            MihonFixtureCapture.searchEntered?.complete(Unit)
+            MihonFixtureCapture.searchGate?.await()
+            return getPopularManga(page)
+        }
         override suspend fun getMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
             check(manga.memo["fixtureContext"] == JsonPrimitive(true))
             val details = manga.copy().apply { if (fetchDetails) description = "Owned source details" }

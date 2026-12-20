@@ -400,6 +400,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     suspend fun uninstall(expected: NativeParentState) = database.registryTransaction(write = true) {
         val current = requireNotNull(parentRow(expected.packageKey))
         check(current.lifecycle == expected.lifecycle)
+        preferences.retirePackage(current.packageKey)
         saveParent(NativeParentState(current.packageKey, current.repositoryUrl, current.nativeId, false, next(current.lifecycle), null, null))
         delete("extension_native_code_grants", "package_key=?", arrayOf(current.packageKey))
         delete("extension_native_pending_approvals", "package_key=?", arrayOf(current.packageKey))

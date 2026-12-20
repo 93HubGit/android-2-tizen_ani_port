@@ -38,7 +38,9 @@ internal class MihonPluginLoader(private val files: NativeExtensionFiles, contex
     private val classLoader: ((File, ClassLoader) -> ClassLoader)? = null,
     private val recovery: NativeRuntimeRecovery = NativeRuntimeRecovery(context)) {
     // Recovery owns one optimized-cache load per artifact. No profile/context is retained here.
-    private val managed = Mutex()
+    private class LoadSlot(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private val admission = Mutex()
+    private val managed = mutableMapOf<String, LoadSlot>()
     internal class Bound(val entryClass: String, val source: Source, val selector: NativeMihonSelector)
     internal class Loaded internal constructor(private val archive: MihonArchive, private val packageOwner: String,
         private val sources: List<Bound>, private val requireOwned: () -> Unit, private val requireCurrent: suspend () -> Unit) {
@@ -64,7 +66,8 @@ internal class MihonPluginLoader(private val files: NativeExtensionFiles, contex
     }
 
     suspend fun <T> withSources(archive: MihonArchive, packageOwner: String, owner: NativeSourcePreferences.NativePreferenceContext,
-        network: NativeSourceNetwork, requireCurrent: suspend () -> Unit, action: suspend (Loaded) -> T): T = managed.withLock {
+        network: NativeSourceNetwork, requireCurrent: suspend () -> Unit, action: suspend (Loaded) -> T): T =
+        withManagedLoad(packageOwner, archive.artifact) {
         withContext(Dispatchers.IO) {
             require(EXTENSION_HASH.matches(packageOwner) && owner.stamp().packageKey == packageOwner)
             require(Build.VERSION.SDK_INT >= archive.minSdk && (archive.maxSdk == null || Build.VERSION.SDK_INT <= archive.maxSdk)) {
@@ -131,6 +134,19 @@ internal class MihonPluginLoader(private val files: NativeExtensionFiles, contex
                 }
             }
         }
+    }
+
+    private suspend fun <T> withManagedLoad(packageOwner: String, artifact: NativeExtensionArtifact, action: suspend () -> T): T {
+        val key = "$packageOwner:${artifact.sha256}"
+        val slot = admission.withLock {
+            require(key in managed || managed.size < 32) { "Comics load admission limit" }
+            managed.getOrPut(key) { LoadSlot() }.also { it.users++ }
+        }
+        try { return slot.mutex.withLock { action() } }
+        finally { withContext(NonCancellable) { admission.withLock {
+            check(slot.users > 0); slot.users--
+            if (slot.users == 0) { check(managed[key] === slot); managed.remove(key) }
+        } } }
     }
     private companion object {
         fun snapshot(entry: String, source: Source) = NativeMihonSelector(entry, source.javaClass.name, source.name, source.id.toString(), source.lang)
