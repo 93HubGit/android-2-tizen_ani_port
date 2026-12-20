@@ -12,6 +12,9 @@ import java.nio.charset.CodingErrorAction
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -19,9 +22,25 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Construct separately per source. Injected transports are for trusted test routing, never AppGraph's account client. */
-internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors().dns(AppDns).build()) : java.io.Closeable {
+internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors().dns(AppDns).build(),
+    private val privateContext: NativePlaybackContext? = null) : java.io.Closeable {
     @Volatile private var closed = false
+    private val callsLock = Any()
+    private val calls = mutableSetOf<Call>()
+    private val verification = SupervisorJob()
+    @Volatile private var checkedAt = 0L
     private val client = sourceHttpClient(transport)
+    init { privateContext?.attach(this) }
+
+    private fun current(force: Boolean = false) {
+        check(!closed); privateContext?.requireCurrent()
+        val now = System.nanoTime()
+        if (privateContext != null && (force || now - checkedAt >= 500_000_000L)) {
+            try { runBlocking(verification) { withTimeout(5000) { privateContext.verifyAuthority() } } }
+            catch (_: Exception) { throw IOException("Source HTTP owner was retired") }
+            check(!closed); checkedAt = now
+        }
+    }
 
     suspend fun fetch(payload: JsonObject): JsonElement = withContext(Dispatchers.IO) {
         check(!closed) { "Source HTTP broker is closed" }
@@ -68,15 +87,24 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         var headers = initialHeaders
         var body = initialBody
         for (redirect in 0..5) {
+            current(true)
             requireSourceUrl(url)
-            val request = Request.Builder().url(url).headers(headers).method(method, body).build()
-            val result = requestClient.newCall(request).readCancellable { response ->
+            val cookies = privateContext?.cookies?.loadForRequest(url).orEmpty()
+            val outgoing = if (headers["Cookie"] == null && cookies.isNotEmpty()) headers.newBuilder()
+                .set("Cookie", cookies.joinToString("; ") { "${it.name}=${it.value}" }).build() else headers
+            val request = Request.Builder().url(url).headers(outgoing).method(method, body).build()
+            val call = requestClient.newCall(request)
+            synchronized(callsLock) { check(!closed); calls += call }
+            val result = try { call.readCancellable { response ->
                 require(response.request.url == url) { "Source transport changed target" }
                 require(response.headers.size <= 128 && response.headers.byteCount() <= 32768)
+                current(true)
+                val received = Cookie.parseAll(url, response.headers)
+                if (received.isNotEmpty()) privateContext?.cookies?.saveFromResponse(url, received)
                 if (follow && response.code in setOf(301, 302, 303, 307, 308) && response.header("Location") != null) {
                     FetchResult.Redirect(response.code, requireNotNull(url.resolve(response.header("Location")!!)))
                 } else FetchResult.Content(consume(response))
-            }
+            } } finally { synchronized(callsLock) { calls.remove(call) } }
             when (result) {
                 is FetchResult.Content -> return result.value
                 is FetchResult.Redirect -> {
@@ -98,10 +126,16 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
     }
 
     override fun close() {
-        closed = true
+        val active = synchronized(callsLock) {
+            if (closed) return
+            closed = true; calls.toList().also { calls.clear() }
+        }
+        active.forEach { it.cancel() }
+        verification.cancel()
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
+        privateContext?.close()
     }
 
     private fun readResponse(response: Response): JsonObject {
@@ -126,6 +160,7 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         body.byteStream().use { input ->
             val buffer = ByteArray(8192)
             while (true) {
+                current()
                 val count = input.read(buffer, 0, minOf(buffer.size, limit + 1 - size))
                 if (count < 0) break
                 size += count

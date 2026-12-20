@@ -29,6 +29,45 @@ class SourceCatalogResultsTest {
         put("id", id); put("url", "https://catalogue.example/$id?sourceToken=private-fixture"); put("title", "Fixture title"); put("type", kind)
     }
 
+    @Test fun optionalDetailMetadataPreservesSourceOwnershipAndBoundsWithoutRecursiveRecommendations() = runBlocking<Unit> {
+        val origin = origin()
+        val member = buildJsonObject { put("name", "Author appearance"); put("role", "Guest"); put("image", "https://images.example/cast.png") }
+        val related = JsonObject(item("related") + ("recommendations" to JsonArray(listOf(item("nested")))))
+        val value = JsonObject(item() + mapOf("cast" to JsonArray(listOf(member)), "recommendations" to JsonArray(listOf(related, related)),
+            "omittedRecommendations" to JsonPrimitive(2)))
+        val detail = decodeSourceMediaDetail(origin, value)
+        assertEquals("Guest", detail.cast.single().role)
+        assertEquals("Author appearance", detail.cast.single().name)
+        assertEquals("https://images.example/cast.png", detail.cast.single().image!!.url)
+        assertEquals("related", detail.recommendations.single().locator.substringAfterLast('/').substringBefore('?'))
+        assertEquals(detail.item.ref.sourceRef!!.providerId, detail.recommendations.single().ref.sourceRef!!.providerId)
+        assertEquals(2L, detail.omittedRecommendations)
+        val old = decodeSourceMediaDetail(origin, item())
+        assertTrue(old.cast.isEmpty()); assertTrue(old.recommendations.isEmpty()); assertEquals(0L, old.omittedRecommendations)
+        fun withField(key: String, value: JsonElement) = JsonObject(item() + (key to value))
+        val badImage = JsonObject(member + ("image" to JsonPrimitive("http://images.example/cast.png")))
+        val invalid = listOf(withField("cast", JsonArray(List(129) { member })),
+            withField("recommendations", JsonArray(List(301) { related })),
+            withField("recommendations", JsonArray(listOf(item("foreign-kind", "movie")))),
+            withField("cast", JsonArray(listOf(badImage))))
+        invalid.forEach { assertTrue(runCatching { decodeSourceMediaDetail(origin, it) }.exceptionOrNull() is InvalidSourceCatalogResult) }
+    }
+
+    @Test fun contentClassificationIsAttributedToTheCurrentSourceAndNeverInventedFromOtherMetadata() = runBlocking<Unit> {
+        val basic = JsonObject(item() + mapOf("isAdult" to JsonPrimitive(true), "score" to JsonPrimitive(99),
+            "genres" to JsonArray(listOf(JsonPrimitive("Horror")))))
+        assertNull(decodeSourceMediaDetail(origin(), basic).contentClassification)
+        val rated = decodeSourceMediaDetail(origin(), JsonObject(basic + mapOf("contentRating" to JsonPrimitive("Teen"),
+            "contentRatingRegion" to JsonPrimitive("US"), "ratingSource" to JsonPrimitive("Forged authority"))))
+        assertEquals("Teen", rated.contentClassification!!.label)
+        assertEquals("Fixture", rated.contentClassification.source); assertEquals("US", rated.contentClassification.region)
+        assertEquals("source-reported", rated.contentClassification.scheme)
+        for (bad in listOf(JsonPrimitive("x".repeat(257)), JsonPrimitive(18), JsonPrimitive("TV-14\nInjected"), JsonNull)) {
+            val detail = decodeSourceMediaDetail(origin(), JsonObject(basic + ("contentRating" to bad)))
+            assertNull(detail.contentClassification); assertTrue(detail.item.isAdult == true)
+        }
+    }
+
     @Test fun animeFilmAndSpecialClassificationSurvivesDecodingAndModeFiltering() = runBlocking<Unit> {
         for (format in listOf("MOVIE", "OVA", "SPECIAL")) {
             val raw = JsonObject(item(kind = "anime") + ("format" to JsonPrimitive(format)))

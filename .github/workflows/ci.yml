@@ -10,6 +10,10 @@ on:
         description: Upload separate .debug tester APKs after successful builds
         type: boolean
         default: false
+      unit_test_filter:
+        description: Optional test class filter for manual investigation; PR checks always run full suites
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,6 +27,7 @@ env:
 
 jobs:
   runtime-compatibility:
+    if: github.event_name != 'workflow_dispatch' || inputs.unit_test_filter == ''
     name: Runtime API22 and ABI
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -118,7 +123,18 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Run unit tests
-        run: ./gradlew :app:${{ matrix.task }} --max-workers=2 --no-configuration-cache --console=plain
+        env:
+          UNIT_TEST_FILTER: ${{ github.event_name == 'workflow_dispatch' && inputs.unit_test_filter || '' }}
+        run: |
+          args=(--max-workers=2 --no-configuration-cache --console=plain)
+          if [[ -n "$UNIT_TEST_FILTER" ]]; then
+            if [[ ! "$UNIT_TEST_FILTER" =~ ^[A-Za-z0-9_.*\$]+$ ]]; then
+              echo 'Invalid test class filter'
+              exit 1
+            fi
+            args+=(--tests "$UNIT_TEST_FILTER")
+          fi
+          ./gradlew :app:${{ matrix.task }} "${args[@]}"
 
       - name: Upload unit-test report on failure
         if: failure()
@@ -130,6 +146,7 @@ jobs:
           retention-days: 7
 
   lint-and-assemble:
+    if: github.event_name != 'workflow_dispatch' || inputs.unit_test_filter == ''
     name: Lint and assemble (${{ matrix.form }})
     runs-on: ubuntu-24.04
     env:

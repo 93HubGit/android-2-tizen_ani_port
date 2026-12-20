@@ -97,7 +97,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     selected?.let { selection ->
         key(selection.source.ownerKey, selection.source.lifecycle, selection.saved.item.ref.target, selection.account, selection.unitId) {
             SourceBrowseDialog(selection.source, { selected = null }, onVideoReady = onVideoReady, initialItem = selection.saved.item,
-                initialAccount = selection.account, initialUnitId = selection.unitId, selection = contentSelection)
+                initialAccount = selection.account, initialUnitId = selection.unitId, selection = contentSelection, reconnectSaved = selection.saved)
         }
         return
     }
@@ -169,9 +169,19 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
                     if (copies.size > 1) { message = "More than one saved copy matches this chapter. Open Reading downloads to choose a copy."; return@launch }
                 }
                 val saved = AppGraph.sourceLibrary.open(account, row.ref)
-                if (saved == null) message = "Reconnect this title from its original source on this device."
+                if (saved == null) {
+                    val installed = AppGraph.sourceSessions.installedSources(account.profileId).filter { sourceLibrarySourceMatches(it, row.ref) }.singleOrNull()
+                    AppGraph.requireReadingAccount(account)
+                    if (installed == null) message = "Install the original source to reconnect this title on this device."
+                    else {
+                        val candidate = AppGraph.sourceLibrary.reconnectCandidate(account, installed, row.ref)
+                        AppGraph.requireReadingAccount(account)
+                        if (candidate == null) message = "This saved title changed. Reopen My List and try again."
+                        else selected = LibrarySelection(installed, candidate, account, if (resume) candidate.unitId else unitId)
+                    }
+                }
                 else {
-                    val installed = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == saved.ownerKey && it.active }
+                    val installed = AppGraph.sourceSessions.installedSources(account.profileId).firstOrNull { it.ownerKey == saved.ownerKey && it.active }
                     AppGraph.requireReadingAccount(account)
                     if (installed == null) message = "The saved source is not installed. Return to Sources to restore it."
                     else selected = LibrarySelection(installed, saved, account, if (resume) saved.unitId else unitId)

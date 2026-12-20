@@ -9,6 +9,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceBrowseStateTest {
+    @Test fun titleAudioUsesDeclaredAvailabilityAndExplicitChoiceWithoutChangingTheGlobalDefault() {
+        val base = item("dub-only", kind = MediaKind.ANIME)
+        fun withCounts(sub: Long?, dub: Long?, kind: MediaKind = MediaKind.ANIME) = SourceMediaItem(base.profileId,
+            base.configurationSha256, ref("dub-only", kind), base.locator, base.title, null, null, null, emptyList(), null,
+            false, null, null, null, sub, dub, emptyList())
+        assertEquals(listOf("sub" to 0L, "dub" to 12L), sourceTitleAudioChoices(withCounts(0, 12)).map { it.category to it.count })
+        assertTrue(sourceTitleAudioChoices(withCounts(null, null)).isEmpty())
+        assertTrue(sourceTitleAudioChoices(withCounts(12, 12, MediaKind.MOVIE)).isEmpty())
+        assertEquals("sub", SourceBrowseState().sourceAudioCategory(false))
+        assertEquals("dub", SourceBrowseState().sourceAudioCategory(true))
+        assertEquals("dub", SourceBrowseState(audioCategory = "dub").sourceAudioCategory(false))
+        assertEquals("sub", SourceBrowseState(audioCategory = "sub").sourceAudioCategory(true))
+    }
     private fun ref(id: String, kind: MediaKind = MediaKind.MANGA, format: String? = null): MediaRef {
         val source = MediaSourceRef("quickjs", "fixture", "fixture", id, IdentityProvenance("test"))
         return MediaRef(kind, source.mediaKey(kind), emptyList(), format = format, sourceRef = source)
@@ -67,6 +80,9 @@ class SourceBrowseStateTest {
         assertTrue(unknownPaging.more)
         assertFalse(hidden.withPage(SourceMediaPage(emptyList(), false), 2, true).more)
         assertEquals(2, SourceBrowseState().withPage(page, 1, false).items.size)
+        assertTrue(hidden.message!!.contains("no age classification"))
+        assertNull(SourceBrowseState().withPage(page, 1, false).message)
+        assertNull(SourceBrowseState().withPage(SourceMediaPage(listOf(item("adult-only", true)), false), 1, true).message)
     }
 
     @Test fun exactIdentityDedupKeepsOrderAndLatestMetadata() {

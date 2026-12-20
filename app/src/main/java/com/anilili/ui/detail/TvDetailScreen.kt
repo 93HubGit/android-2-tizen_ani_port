@@ -1025,6 +1025,7 @@ private fun TvSeasonSummary(
     onStudioClick: (StudioNode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val classification by rememberContentClassification(season)
     // The synopsis keeps to a readable measure; the line above may run on past it, so the studio at
     // its end does not cost the last genre its word.
     Column(modifier = modifier) {
@@ -1080,9 +1081,8 @@ private fun TvSeasonSummary(
                     letterSpacing = 0.6.sp,
                 )
             }
-            // AniList states no content rating at all, so this is the one thing it can say about
-            // who a title is for. Anything finer — a broadcaster's certificate — would have to come
-            // from a source this app does not read yet, and inventing one would be worse than none.
+            // Attribute the catalogue advisory; it does not change the independent adult gate.
+            classification?.let { TvSeasonSummaryMark("${it.label} · MAL") }
             if (season.isAdult) TvSeasonSummaryMark("18+")
             tvSeasonYears(season)?.let { years ->
                 TvSeasonSummaryRule()

@@ -40,6 +40,8 @@ internal class SourceImageFile(val file: File, val width: Int, val height: Int, 
 @OptIn(ExperimentalCoilApi::class)
 internal class SourceImageRepository(context: Context, conservativeMemory: Boolean,
     private val verify: suspend (SourceResourceAuthority) -> Unit,
+    private val nativeContext: suspend (SourceResourceAuthority) -> NativePlaybackContext? = { null },
+    private val nativeBroker: (NativePlaybackContext) -> SourceHttpBroker = { SourceHttpBroker(privateContext = it) },
     private val broker: () -> SourceHttpBroker = { SourceHttpBroker() }) {
     private val directory = File(requireNotNull(context.cacheDir), "source-page-staging")
     private val permits = Semaphore(if (conservativeMemory) 2 else 4)
@@ -81,7 +83,11 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                 val cache = runCatching { pageCache }.getOrNull()
                 val hit = cache?.let { cached(it, key, authority) }
                 if (hit != null) { handedOff = hit; return@withContext hit }
-                val fresh = stage(validate = { verify(authority) }) { output -> broker().use { it.copyImage(image, output) } }
+                val fresh = stage(validate = { verify(authority) }) { output ->
+                    val owner = nativeContext(authority)
+                    try { (if (owner == null) broker() else nativeBroker(owner)).use { it.copyImage(image, output) } }
+                    finally { owner?.close() }
+                }
                 var snapshot: DiskCache.Snapshot? = null
                 var transferred = false
                 try {

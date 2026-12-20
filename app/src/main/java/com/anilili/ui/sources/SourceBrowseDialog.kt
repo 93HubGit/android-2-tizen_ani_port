@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,11 +29,13 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
     onPictureInPictureReadyChanged: (Boolean) -> Unit = {}, initialItem: SourceMediaItem? = null,
     initialAccount: com.anilili.data.storage.AccountScope? = null, initialUnitId: String? = null,
-    selection: com.anilili.data.settings.ContentSelection? = null) {
+    selection: com.anilili.data.settings.ContentSelection? = null,
+    reconnectSaved: com.anilili.data.library.SavedSourceItem? = null) {
     val factory = remember(source.ownerKey, initialItem, initialAccount, initialUnitId, selection) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem,
-            initialAccount = initialAccount, initialUnitId = initialUnitId, selection = selection) as T
+            initialAccount = initialAccount, initialUnitId = initialUnitId, selection = selection,
+            startReconnecting = reconnectSaved != null && reconnectSaved.bindingReceipt == null) as T
     } }
     val store = remember(source.ownerKey, initialItem, initialAccount, initialUnitId, selection) { ViewModelStore() }
     val storeOwner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
@@ -40,8 +43,10 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     DisposableEffect(store) { onDispose { vm.stop(keepVideo = true); store.clear() } }
     val state by vm.state.collectAsState()
     val language by com.anilili.data.settings.SettingsStore.menuLanguage.collectAsState()
+    val hideAdult by com.anilili.data.settings.SettingsStore.hideAdultContent.collectAsState()
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
+    var homePicker by remember { mutableStateOf(false) }
     val resultsScroll = rememberLazyListState()
     val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -95,6 +100,19 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         return
     }
     if (downloadPicker) ReadingDownloadDialog(source.ownerKey, state.units.orEmpty(), vm::downloadChapters, { downloadPicker = false })
+    if (homePicker && !state.detailsOpen) MidnightModal(onDismiss = { homePicker = false }) {
+        MidnightModalTitle(source.name, "Catalogue", null)
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = state.homeSections.indexOfFirst { it.id == state.homeSection?.id }.coerceAtLeast(0))
+        val labels = remember(state.homeSections) { state.homeSections.groupingBy { it.label }.eachCount() }
+        LazyColumn(Modifier.weight(1f, fill = false), state = scroll) {
+            itemsIndexed(state.homeSections, key = { _, section -> section.id }) { index, section ->
+                MidnightChoiceRow(section.label, selected = section.id == state.homeSection?.id,
+                    trailing = (index + 1).toString().takeIf { labels.getValue(section.label) > 1 },
+                    onSelect = { homePicker = false; vm.homeSection(section.id) }, enabled = !state.busy)
+            }
+        }
+        MidnightFilledAction("Done", { homePicker = false })
+    }
     val back = { if (state.detailsOpen) vm.back() else onDismiss() }
     MidnightPage(onDismiss = back) {
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
@@ -104,12 +122,15 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             contentPadding = PaddingValues(vertical = 16.dp)) {
             if (!state.detailsOpen) {
                 item {
+                    if (state.reconnecting) Text("Reconnect ${reconnectSaved?.item?.title ?: initialItem?.title.orEmpty()}. Choose the original title from this source.")
                     selection?.let {
                         Text("Content: ${it.mode.label(language)}${it.streamingKind?.let { kind -> " · ${kind.name}" }.orEmpty()}${it.comicFormat?.let { format -> " · ${format.label()}" }.orEmpty()}")
                         if (it.comicFormat != null && it.mode == com.anilili.data.settings.ContentMode.COMICS)
                             Text("This view uses declared classifications. Unclassified reading titles remain available in Comics with All selected.")
                     }
                     PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
+                    if (state.homeSections.size > 1) MidnightQuietAction("Catalogue: ${state.homeSection?.label ?: "Choose"}",
+                        { homePicker = true }, enabled = !state.busy)
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
                 }
                 items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->
@@ -122,14 +143,50 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                 if (state.more) item { MidnightQuietAction("Load more", vm::more, enabled = !state.busy) }
             } else {
                 state.detail?.let { detail ->
-                    item { SourceLibraryControl(source, detail.item, enabled = !state.busy, expectedAccount = initialAccount) }
+                    item {
+                        if (state.reconnecting && reconnectSaved != null) SourceReconnectControl(source, detail.item,
+                            reconnectSaved, !state.busy, initialAccount)
+                        else SourceLibraryControl(source, detail.item, enabled = !state.busy, expectedAccount = initialAccount)
+                    }
                     detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
                     detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
+                    detail.contentClassification?.let { rating -> item {
+                        Text("Content rating: ${rating.label}${rating.region?.let { " ($it)" }.orEmpty()} · ${rating.source}",
+                            Modifier.focusHighlight().focusable(), style = MaterialTheme.typography.bodyMedium)
+                        rating.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
                     if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
-                    if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
+                    items(sourceTitleAudioChoices(detail.item), key = { "audio:${it.category}" }) { choice ->
+                        MidnightSettingRow("${choice.label} · ${choice.count} episodes",
+                            description = if (choice.category == state.audioCategory) "Selected for this title" else null,
+                            enabled = !state.busy && choice.count > 0, onClick = { vm.audioCategory(choice.category) })
+                    }
+                    if (detail.cast.isNotEmpty()) item { Text("Cast", style = MaterialTheme.typography.titleMedium) }
+                    itemsIndexed(detail.cast, key = { index, _ -> "cast:$index" }) { _, member ->
+                        Column(Modifier.fillMaxWidth().focusHighlight().focusable().padding(8.dp)) {
+                            member.image?.let { SourceArtwork(it, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) }
+                            Text(member.name, style = MaterialTheme.typography.titleMedium)
+                            member.role?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            member.voiceActor?.let { Text("Voiced by $it", style = MaterialTheme.typography.bodyMedium) }
+                            member.voiceImage?.let { SourceArtwork(it, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) }
+                        }
+                    }
+                    val related = detail.recommendations.filter { (!hideAdult || it.isAdult == false) && (selection == null || selection.matches(it.ref)) }
+                    if (related.isNotEmpty()) item { Text("Related titles", style = MaterialTheme.typography.titleMedium) }
+                    items(related, key = { "related:${it.ref.target}" }) { relatedItem ->
+                        MidnightSettingRow(relatedItem.title, description = relatedItem.ref.format, enabled = !state.busy,
+                            onClick = { vm.select(relatedItem) }, leading = relatedItem.cover?.let { cover ->
+                                { SourceArtwork(cover, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) }
+                            })
+                    }
+                    if (detail.omittedRecommendations > 0) item {
+                        Text("${detail.omittedRecommendations} additional recommendations are unavailable in this source's current list.",
+                            Modifier.focusHighlight().focusable(), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (state.units == null && !state.reconnecting) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
                 }
-                state.units?.let { units ->
+                state.units?.takeUnless { state.reconnecting }?.let { units ->
                     if (units.any { it.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL) && it.unavailable == null }) item {
                         MidnightQuietAction("Download chapters", { downloadPicker = true }, enabled = !state.busy)
                     }
@@ -161,6 +218,10 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             }
             if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.message?.let { message -> item { MidnightInlineNotice(message) } }
+            if (state.detailsOpen && state.detail == null && !state.busy && state.message != null &&
+                !state.reconnecting && reconnectSaved != null) item {
+                MidnightQuietAction("Find this title in the current source", vm::reconnectSavedTitle)
+            }
         }
         MidnightFilledAction(if (state.detailsOpen) "Back to results" else "Close", back)
     }

@@ -34,6 +34,16 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             .getOrNull()
     }
 
+    /** Native private settings preserve damaged ciphertext for explicit recovery. */
+    internal fun loadStrict(): String? {
+        migrateLegacyToken()
+        return prefs.getString(slotKey, null)?.let(::decrypt)
+    }
+    internal fun isPresent(): Boolean = prefs.contains(slotKey)
+
+    /** Opaque storage-change receipt for native lease validation. Never log or export it. */
+    internal fun encryptedReceipt(): String? = prefs.getString(slotKey, null)
+
     fun save(token: String) {
         write(encrypt(token))
     }

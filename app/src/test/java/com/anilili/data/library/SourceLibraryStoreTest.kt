@@ -53,6 +53,73 @@ class SourceLibraryStoreTest {
     private suspend fun counts(account: AccountScope, filter: SourceLibraryFilter = SourceLibraryFilter()) =
         store.counts(account, filter, database.libraryChanges.value)
 
+    @Test fun explicitReconnectChangesOnlyTheEncryptedBindingAndPreservesExactSavedIdentityAndProgress() = runBlocking<Unit> {
+        database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }
+        val account = database.accountScope("profile")
+        val title = item(format = "SPECIAL")
+        store.save(account, source, title, "PAUSED")
+        val episode = unit(title)
+        val history = store.prepareHistory(account, source, title, episode, false)!!
+        VideoProgressStore(database).save(account, title.ref, episode.unitId, 1234, 9999, false, history = history)
+        SourceListStore(database).create(account, "List", title.ref)
+        SourceGroupStore(database).create(account, "Group", title.ref)
+        val saved = store.open(account, title.ref)!!
+        suspend fun snapshot() = database.transaction("profile") {
+            LocalCollection.entries.filter { it != LocalCollection.SOURCE_BINDING }.associateWith { entities(it) } to outbox()
+        }
+        val before = snapshot()
+        val fresh = SourceMediaItem(title.profileId, "d".repeat(64), title.ref.copy(format = "TV"),
+            "https://provider.example/moved?token=new-private-fixture", "New provider label", null, null, null, emptyList(),
+            null, false, null, null, null, null, null, emptyList())
+        store.reconnect(account, source, saved, fresh)
+        assertEquals(before, snapshot())
+        val reopened = store.open(account, title.ref)!!
+        assertEquals(title.ref, reopened.item.ref); assertEquals(title.title, reopened.item.title)
+        assertEquals(fresh.locator, reopened.item.locator); assertEquals(fresh.configurationSha256, reopened.item.configurationSha256)
+        assertEquals(episode.unitId, reopened.unitId)
+        assertEquals(1234L, VideoProgressStore(database).get(account, title.ref, episode.unitId)!!.positionMs)
+        assertNotEquals(saved.bindingReceipt, reopened.bindingReceipt)
+        assertTrue(runCatching { store.reconnect(account, source, saved, fresh) }.isFailure)
+        assertEquals(before, snapshot())
+        assertFalse(before.toString().contains("new-private-fixture"))
+    }
+
+    @Test fun reconnectRejectsDifferentTitleSourceProfileAndACompetingSaveOrAccount() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val title = item()
+        store.save(account, source, title, "PLANNING")
+        val saved = store.open(account, title.ref)!!
+        assertTrue(runCatching { store.reconnect(account, source, saved, item(id = "different")) }.isFailure)
+        assertTrue(runCatching { store.reconnect(account, source.copy(ownerKey = "e".repeat(64)), saved, title) }.isFailure)
+        val otherProfile = SourceMediaItem("other", title.configurationSha256, title.ref, title.locator, title.title, null,
+            null, null, emptyList(), null, false, null, null, null, null, null, emptyList())
+        assertTrue(runCatching { store.reconnect(account, source, saved, otherProfile) }.isFailure)
+        store.save(account, source, title, "CURRENT")
+        assertTrue(runCatching { store.reconnect(account, source, saved, title) }.isFailure)
+        val current = store.open(account, title.ref)!!
+        database.transaction("profile") { activateBinding(CloudBinding("new-account", "remote")) }
+        assertTrue(runCatching { store.reconnect(account, source, current, title) }.exceptionOrNull() is StaleAccountScopeException)
+        assertNull(store.open(database.accountScope("profile"), title.ref))
+    }
+
+    @Test fun restoredPortableTitleReconnectRequiresItsExactInstalledOriginAndAnUnchangedMissingBinding() = runBlocking<Unit> {
+        val account = database.accountScope("profile"); val title = item(format = "SPECIAL")
+        database.transaction("profile") { put(metadata(title)); put(LocalEntity(LocalCollection.PROGRESS, buildJsonObject {
+            put("ref", storageJson.encodeToJsonElement(title.ref)); put("unitId", "saved-unit"); put("positionMs", 4321); put("durationMs", 9999)
+        })) }
+        assertNull(store.open(account, title.ref))
+        val candidate = store.reconnectCandidate(account, source, title.ref)!!
+        assertNull(candidate.bindingReceipt); assertNull(candidate.item.configurationSha256); assertEquals("", candidate.item.locator)
+        assertFalse(sourceLibrarySourceMatches(source.copy(identity = "quickjs:other"), title.ref))
+        assertFalse(sourceLibrarySourceMatches(source.copy(baseUrl = "https://foreign.example/"), title.ref))
+        assertTrue(runCatching { store.reconnectCandidate(account, source.copy(active = false), title.ref) }.isFailure)
+        store.reconnect(account, source, candidate, title)
+        assertEquals(title.locator, store.open(account, title.ref)!!.item.locator)
+        assertEquals("SPECIAL", store.open(account, title.ref)!!.item.ref.format)
+        assertEquals(4321L, VideoProgressStore(database).get(account, title.ref, "saved-unit")!!.positionMs)
+        assertTrue(runCatching { store.reconnect(account, source, candidate, title) }.isFailure)
+        assertTrue(runCatching { store.reconnectCandidate(account, source, title.ref) }.isFailure)
+    }
+
     @Test fun savedSourceBindingsAndReopenedTitlesRetainTheirReadingClassification() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         for (format in listOf("MANHWA", "WEBTOON")) {
@@ -471,7 +538,7 @@ class SourceLibraryStoreTest {
         database.writableDatabase.execSQL("DROP TABLE tracker_work_review")
         database.writableDatabase.version = 6
         database.close(); database = MediaDatabase(context, "source-library.db"); store = SourceLibraryStore(context, database)
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(com.anilili.data.storage.MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         assertEquals(1234L, VideoProgressStore(database).get(account, ref, "unit")!!.positionMs)
         database.transaction("profile") {
             assertEquals(row, entity(LocalCollection.LIBRARY, row.key))

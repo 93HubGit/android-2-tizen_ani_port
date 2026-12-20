@@ -3,6 +3,7 @@ package com.anilili.data.extensions
 import com.anilili.data.model.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Source-owned locators and headers are ephemeral, never portable library or route payloads. */
 internal class SourceMediaItem(val profileId: String, val configurationSha256: String?, val ref: MediaRef, val locator: String, val title: String, val englishTitle: String?,
@@ -13,8 +14,14 @@ internal class SourceMediaItem(val profileId: String, val configurationSha256: S
 }
 
 internal class SourceMediaPage(val items: List<SourceMediaItem>, val hasMore: Boolean?)
+internal class SourceCastMember(val name: String, val role: String?, val image: SourcePageImage?,
+    val voiceActor: String?, val voiceImage: SourcePageImage?) {
+    override fun toString(): String = "SourceCastMember"
+}
 internal class SourceMediaDetail(val item: SourceMediaItem, val description: String?, val author: String?, val artist: String?,
-    val units: List<SourceMediaUnit>?) {
+    val units: List<SourceMediaUnit>?, val cast: List<SourceCastMember> = emptyList(),
+    val recommendations: List<SourceMediaItem> = emptyList(), val omittedRecommendations: Long = 0,
+    val contentClassification: ContentClassification? = null) {
     override fun toString(): String = "SourceMediaDetail"
 }
 internal class SourceMediaUnit(val profileId: String, val configurationSha256: String?, val media: MediaRef, val unitId: String, val locator: String, val title: String,
@@ -25,11 +32,21 @@ internal class SourceMediaUnit(val profileId: String, val configurationSha256: S
     override fun toString(): String = "SourceMediaUnit"
 }
 
-internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default", val configurationSha256: String? = null,
+internal class SourceCatalogOrigin(val baseUrl: String, val source: SourceDescriptor, val profileId: String = "default", val configurationSha256: String? = null,
     val resourceAuthority: SourceResourceAuthority? = null) {
-    init { require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl) }
+    init {
+        require(EXTENSION_ID.matches(source.sourceId) && source.identity == "${source.engine}:${source.sourceId}")
+        if (source.engine == "quickjs") require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl)
+        else {
+            require(source.engine in setOf("cloudstream", "aniyomi", "mihon", "stremio", "lnreader", "mangayomi"))
+            val address = baseUrl.toHttpUrl()
+            require(baseUrl.length <= 512 && baseUrl == address.toString() && address.query == null
+                && baseUrl.none { it <= ' ' || it == '\\' || it == '\u007f' }) { "Invalid source repository identity" }
+            requireSourceUrl(address)
+        }
+    }
     private val repository = "origin-" + extensionSha256(baseUrl.toByteArray(Charsets.UTF_8))
-    private val evidence = IdentityProvenance("signed-extension-package")
+    private val evidence = IdentityProvenance(if (source.engine == "quickjs") "signed-extension-package" else "extension-source-contract")
     fun ref(id: String, kind: MediaKind, format: String?): MediaRef {
         require(kind in source.contentKinds)
         val bound = MediaSourceRef(source.engine, repository, source.sourceId, extensionSha256(id.toByteArray(Charsets.UTF_8)), evidence)
@@ -130,8 +147,19 @@ internal suspend fun decodeSourceMediaDetail(origin: SourceCatalogOrigin, value:
     val item = mediaItem(origin, row, expected)
     expected?.let { require(item.ref.target == it.target) }
     val units = row["chapters"]?.takeUnless { it == JsonNull } ?: row["episodes"]?.takeUnless { it == JsonNull }
+    val cast = row["cast"]?.takeUnless { it == JsonNull }?.extensionArray(128)?.map { raw ->
+        val member = raw.extensionObject()
+        val name = requireNotNull(member.sourceText("name", 1024)).also { require(it.isNotBlank()) }
+        SourceCastMember(name, member.sourceText("role", 1024), member.artwork("image", "imageHeaders", origin.resourceAuthority),
+            member.sourceText("voiceActor", 1024), member.artwork("voiceImage", "voiceImageHeaders", origin.resourceAuthority))
+    }.orEmpty()
+    val recommendations = row["recommendations"]?.takeUnless { it == JsonNull }?.extensionArray(300)
+        ?.map { mediaItem(origin, it) }?.distinctBy { it.ref.target }.orEmpty()
     SourceMediaDetail(item, row.sourceText("description", 128 * 1024), row.sourceText("author", 4096), row.sourceText("artist", 4096),
-        units?.let { decodeSourceMediaUnits(origin, item.ref, it) })
+        units?.let { decodeSourceMediaUnits(origin, item.ref, it) }, cast, recommendations, row.sourceCount("omittedRecommendations") ?: 0,
+        reportedContentClassification((row["contentRating"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+            origin.source.name, "source-reported",
+            (row["contentRatingRegion"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull))
 }
 
 internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: MediaRef, value: JsonElement): List<SourceMediaUnit> = decodeCatalog {
