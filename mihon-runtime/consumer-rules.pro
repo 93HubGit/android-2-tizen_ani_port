@@ -3,4 +3,5 @@
 -keep class eu.kanade.tachiyomi.network.** { *; }
 -keep class tachiyomi.core.util.lang.** { *; }
 -keep class rx.** { *; }
+-keep class uy.kohesive.injekt.** { *; }
 -keepattributes Signature,InnerClasses,EnclosingMethod

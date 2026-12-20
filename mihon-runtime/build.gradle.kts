@@ -22,10 +22,12 @@ kotlin {
     sourceSets {
         androidMain {
             kotlin.srcDir("upstream/src")
+            kotlin.srcDir("host")
             dependencies {
                 api(libs.cloudstream.coroutines)
                 api(libs.kotlinx.serialization.json)
                 api(libs.mihon.rxjava)
+                api(libs.mihon.injekt)
             }
         }
     }
