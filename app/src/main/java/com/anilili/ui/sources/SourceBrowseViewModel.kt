@@ -75,8 +75,13 @@ internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hi
     // shortcut: retain 2,000 catalogue rows per window; use search to narrow larger listings.
     val limited = merged.size >= 2000 || number >= 10_000
     val sourceHasMore = result.hasMore ?: result.items.isNotEmpty()
+    val hiddenUnclassified = hideAdult && result.items.any { it.isAdult == null && (selection == null || selection.matches(it.ref)) }
     return copy(items = merged.take(2000), page = number, more = sourceHasMore && !limited && number < 10_000,
-        message = if (limited && sourceHasMore) "Narrow your search to see additional results." else null)
+        message = when {
+            limited && sourceHasMore -> "Narrow your search to see additional results."
+            hiddenUnclassified -> "Some titles have no age classification and are hidden by your content filter. Review your content settings if you want to include unclassified titles."
+            else -> null
+        })
 }
 
 internal class SourceBrowseViewModel(private val owner: String,

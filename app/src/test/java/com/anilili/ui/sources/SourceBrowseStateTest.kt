@@ -80,6 +80,9 @@ class SourceBrowseStateTest {
         assertTrue(unknownPaging.more)
         assertFalse(hidden.withPage(SourceMediaPage(emptyList(), false), 2, true).more)
         assertEquals(2, SourceBrowseState().withPage(page, 1, false).items.size)
+        assertTrue(hidden.message!!.contains("no age classification"))
+        assertNull(SourceBrowseState().withPage(page, 1, false).message)
+        assertNull(SourceBrowseState().withPage(SourceMediaPage(listOf(item("adult-only", true)), false), 1, true).message)
     }
 
     @Test fun exactIdentityDedupKeepsOrderAndLatestMetadata() {
