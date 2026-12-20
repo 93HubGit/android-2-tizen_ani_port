@@ -19,7 +19,7 @@ internal class NativeSettingsCookieVisit(private val owner: NativePrivateAccess,
         var failure: Throwable? = null
         try { return action() }
         catch (error: Throwable) { failure = error; throw error }
-        finally { withContext(NonCancellable + Dispatchers.Main.immediate) {
+        finally { withContext(NonCancellable) {
             val original = failure
             try { withTimeout(3000) { bridge.finish() } }
             catch (cleanup: Throwable) { if (original == null) throw cleanup else original.addSuppressed(cleanup) }

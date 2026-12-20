@@ -152,7 +152,7 @@ class NativeBrowserCookieMergeTest {
         storage.open(profile, owner).use { assertTrue(NativeSourceCookies(it, now = { clock }).loadForRequest(url).isEmpty()) }
     }
 
-    @Test fun settingsLoginSeedsCurrentHttpStateAndExportsOnCancelledCloseWithoutBumpingConfiguration() = runBlocking<Unit> {
+    @Test(timeout = 30_000) fun settingsLoginSeedsCurrentHttpStateAndExportsOnCancelledCloseWithoutBumpingConfiguration() = runBlocking<Unit> {
         jar.saveFromResponse(url, listOf(cookie("current-http")))
         val browser = Browser().apply { cookies = listOf(cookie("stale-browser")) }
         val closed = CancellationException("fixture settings close")
@@ -169,13 +169,13 @@ class NativeBrowserCookieMergeTest {
         assertTrue(browser.inspected.all { it.query == null && it.fragment == null })
     }
 
-    @Test fun aLoggedOutHttpOwnerCannotBeReloggedByStaleSettingsBrowserCookies() = runBlocking<Unit> {
+    @Test(timeout = 30_000) fun aLoggedOutHttpOwnerCannotBeReloggedByStaleSettingsBrowserCookies() = runBlocking<Unit> {
         val browser = Browser().apply { cookies = listOf(cookie("old-login")) }
         NativeSettingsCookieVisit(privateOwner, browser).run(url.toString()) { assertTrue(browser.cookies.isEmpty()) }
         assertTrue(jar.loadForRequest(url).isEmpty())
     }
 
-    @Test fun failedSettingsActionRetainsItsFailureAndRevokedCleanupCannotImportIntoTheNextProfile() = runBlocking<Unit> {
+    @Test(timeout = 30_000) fun failedSettingsActionRetainsItsFailureAndRevokedCleanupCannotImportIntoTheNextProfile() = runBlocking<Unit> {
         val browser = Browser()
         val failed = IllegalStateException("fixture settings action")
         val result = runCatching {
