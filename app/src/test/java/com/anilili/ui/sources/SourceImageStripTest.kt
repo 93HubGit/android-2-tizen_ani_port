@@ -18,6 +18,21 @@ class SourceImageStripTest {
         pageIds = (0 until count).map { "image-sha256-" + it.toString(16).padStart(64, '0') },
         previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1), account = AccountScope("profile", null), chapters = units)
 
+    @Test fun modeEntryUsesTheLivePageAndFractionInTheExactChapterWindow() {
+        val previous = reader(0)
+        val current = reader(1, count = 12)
+        val snapshot = SourceStripSnapshot(listOf(previous, current))
+        val (index, fraction) = snapshot.startAt(current, 9, 0.73)
+        assertSame(current, snapshot.pages[index].reader)
+        assertEquals(9, snapshot.pages[index].page); assertEquals(12, index)
+        assertEquals(0.73, fraction, 0.0)
+        assertEquals(0, current.page); assertEquals(0.0, current.fraction, 0.0)
+        assertEquals(9 to 0.73, SourceStripSnapshot(listOf(current)).startAt(current, 9, 0.73))
+        assertTrue(runCatching { snapshot.startAt(reader(1, count = 12), 9, 0.73) }.isFailure)
+        assertTrue(runCatching { snapshot.startAt(current, 12, 0.5) }.isFailure)
+        assertTrue(runCatching { snapshot.startAt(current, 9, Double.NaN) }.isFailure)
+    }
+
     @Test fun appendIsLateSingleFlightAndKeepsOriginalChapterIdsAndRootIdentity() = runBlocking<Unit> {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = reader(0); val started = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>(); var calls = 0

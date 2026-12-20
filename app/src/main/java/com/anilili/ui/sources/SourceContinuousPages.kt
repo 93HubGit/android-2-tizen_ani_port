@@ -60,6 +60,7 @@ private data class StripPosition(val cursor: Int, val fraction: Double, val coun
 internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: ReaderPreferences, paused: Boolean,
     controlsVisible: Boolean, autoScroll: MutableState<Boolean>, onAction: (ReaderTapAction) -> Unit, onMenu: () -> Unit,
     modifier: Modifier, firstShape: SourceStripShape? = null,
+    initialPage: Int = reader.page, initialFraction: Double = reader.fraction,
     translations: List<ReaderTranslationPresentation> = emptyList(),
     onTranslationCounter: (SourceImageReaderState, Int) -> Unit = { _, _ -> },
     onTranslationViewports: (List<ReaderTranslationPage>) -> Unit = {},
@@ -67,6 +68,8 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
     val crop = preferences.flag("cropBorders")
     val strip = reader.strip
     val snapshot = strip?.snapshot?.collectAsState()?.value ?: remember(reader) { SourceStripSnapshot(listOf(reader)) }
+    // Capture the live paged cursor once on entry; scrolling then owns its own anchor.
+    val start = remember(reader) { snapshot.startAt(reader, initialPage, initialFraction) }
     val preparing = strip?.preparing?.collectAsState()?.value == true
     val preparationFailed = strip?.failed?.collectAsState()?.value == true
     val pageIds = remember(snapshot) { snapshot.pages.map { it.key } }
@@ -74,19 +77,21 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
     val pageIndices = remember(pageIds) { pageIds.withIndex().associate { it.value to it.index } }
     val pageSources = remember(snapshot) { snapshot.pages.associateBy { it.key } }
     val latestSources by rememberUpdatedState(pageSources)
-    val shapes = remember(reader, crop) { mutableStateMapOf<String, SourceStripShape>().apply { if (!crop && firstShape != null) put(pageIds.first(), firstShape) } }
+    val shapes = remember(reader, crop) { mutableStateMapOf<String, SourceStripShape>().apply {
+        if (!crop && firstShape != null) snapshot.pages.firstOrNull { it.reader === reader && it.page == 0 }?.let { put(it.key, firstShape) }
+    } }
     val failed = remember(reader, crop) { mutableStateMapOf<String, Boolean>() }
     val attempts = remember(reader, crop) { mutableStateMapOf<String, Int>() }
     val painted = remember(reader, crop) { mutableStateMapOf<String, Boolean>() }
     val views = remember(reader, crop) { mutableMapOf<String, SourcePageView>() }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = reader.page)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = start.first)
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
-    var currentKey by remember(reader) { mutableStateOf(pageIds[reader.page]) }
+    var currentKey by remember(reader) { mutableStateOf(pageIds[start.first]) }
     var counterKey by remember(reader) { mutableStateOf(currentKey) }
     val currentPage = pageIndices[currentKey] ?: 0
     val counterPage = pageIndices[counterKey] ?: currentPage
-    var currentFraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
+    var currentFraction by remember(reader) { mutableDoubleStateOf(start.second) }
     var zoom by remember(reader) { mutableDoubleStateOf(1.0) }
     var horizontal by remember(reader) { mutableDoubleStateOf(0.0) }
     var prepared by remember(reader) { mutableStateOf(false) }
