@@ -1,0 +1,32 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.android.multiplatform.library)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+kotlin {
+    android {
+        namespace = "cc.anilife.mihon.runtime"
+        compileSdk = 35
+        minSdk = 22
+        optimization.consumerKeepRules.publish = true
+        optimization.consumerKeepRules.files("consumer-rules.pro")
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_1_8)
+            // Retain DefaultImpls bridges used by already compiled legacy extensions.
+            freeCompilerArgs.add("-jvm-default=enable")
+        }
+    }
+    sourceSets {
+        androidMain {
+            kotlin.srcDir("upstream/src")
+            dependencies {
+                api(libs.cloudstream.coroutines)
+                api(libs.kotlinx.serialization.json)
+                api(libs.mihon.rxjava)
+            }
+        }
+    }
+}
