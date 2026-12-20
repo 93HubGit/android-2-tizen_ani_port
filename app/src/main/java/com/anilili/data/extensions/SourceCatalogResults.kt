@@ -175,8 +175,11 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
             primitive.content.also { text -> require(text.length <= 64 && SOURCE_ORDINAL.matches(text)) }
         }
         val season = row.sourceCount("season")
+        val nativeComics = origin.source is NativeSourceDescription && origin.source.engine == "mihon"
+        if (nativeComics) require(EXTENSION_HASH.matches(id)) { "Invalid native Comics chapter identity" }
         val identity = if (video) listOf(JsonPrimitive("video-unit-v1"), JsonPrimitive(id),
             season?.let(::JsonPrimitive) ?: JsonNull, ordinal?.let(::JsonPrimitive) ?: JsonNull, scanlator?.let(::JsonPrimitive) ?: JsonNull)
+        else if (nativeComics) listOf(JsonPrimitive("mihon-unit-v1"), JsonPrimitive(id), scanlator?.let(::JsonPrimitive) ?: JsonNull)
         else listOf(JsonPrimitive(id), JsonPrimitive(locator), scanlator?.let(::JsonPrimitive) ?: JsonNull)
         val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(identity)))
         SourceMediaUnit(origin.profileId, origin.configurationSha256, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,

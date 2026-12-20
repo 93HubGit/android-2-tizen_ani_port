@@ -10,6 +10,7 @@ import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -40,6 +41,8 @@ class NativeMihonInstallerTest {
     private lateinit var packages: NativePackageStore
     private lateinit var installer: NativePackageInstaller
     private lateinit var files: NativeExtensionFiles
+    private lateinit var mihonLoader: MihonPluginLoader
+    private lateinit var mihonInspector: MihonArchiveInspector
     private lateinit var repository: NativeMihonRepositoryState
     private lateinit var offer: NativeMihonOfferState
     private val calls = OkHttpClient.Builder().addInterceptor { chain ->
@@ -56,7 +59,7 @@ class NativeMihonInstallerTest {
         files = NativeExtensionFiles(context)
         repository = registry.addMihonRepository(catalog(), 0)
         offer = registry.reviewMihonOffer(repository, description().offerKey)
-        val loader = MihonPluginLoader(files, context, classLoader = { file, parent ->
+        mihonLoader = MihonPluginLoader(files, context, classLoader = { file, parent ->
             loads++
             object : URLClassLoader(arrayOf(file.toURI().toURL()), parent) {
                 override fun loadClass(name: String, resolve: Boolean): Class<*> {
@@ -65,13 +68,13 @@ class NativeMihonInstallerTest {
                 }
             }
         })
-        val inspector = MihonArchiveInspector(context, { file ->
+        mihonInspector = MihonArchiveInspector(context, { file ->
             val code = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("AndroidManifest.xml")).bufferedReader().use { it.readText().toInt() } }
             MihonApkMetadata(pkg, code.toLong(), "1.6.$code", null, true, prefix, 0, 22, null, listOf("c".repeat(64)))
         })
         installer = NativePackageInstaller(registry, packages, SourcePackageInstaller(registry, true, 7, 22, "armeabi-v7a"),
             preferences, files, NativePackageClient(files, calls), CloudStreamPluginLoader(files, context),
-            mihonLoader = loader, mihonInspector = inspector) { profile }
+            mihonLoader = mihonLoader, mihonInspector = mihonInspector) { profile }
     }
     @After fun close() {
         preferences.pause(); database.close(); context.deleteDatabase("mihon-installer.db")
@@ -105,6 +108,60 @@ class NativeMihonInstallerTest {
         assertNotNull(review.staged); review.close()
         assertTrue(File(context.noBackupFilesDir, "native-extensions").listFiles()!!.isEmpty())
         assertTrue(runCatching { installer.approve(review) }.isFailure); assertEquals(0, loads)
+    }
+
+    @Test fun approvedComicsUseNativeControllerCatalogueAndExactLibraryProgressWithoutJs() = runBlocking<Unit> {
+        val parent = installer.approve(installer.review(offer))
+        val installed = packages.installedSources(profile).first().installation
+        val owner = installed.ownerKey
+        val controller = SourceSessionController(registry, true, 7, 22, "armeabi-v7a",
+            profileId = { profile }, isEnabled = { true }, settings = { error("Comics used signed JS settings") },
+            preferenceChanges = MutableStateFlow(0), playing = MutableStateFlow(false), bootstrap = { error("Comics used JS bootstrap") },
+            host = { error("Comics used JS host") }, nativeRuntime = NativeSourceRuntime(packages, preferences, files,
+                CloudStreamPluginLoader(files, context), mihonLoader, mihonInspector))
+        try {
+            val beforeInventory = loads
+            assertEquals(2, controller.installedSources(profile).size); assertEquals(beforeInventory, loads)
+            val catalogue = SourceCatalogRepository(controller)
+            val sections = catalogue.homeSections(owner, "comics-route")
+            assertEquals(listOf("Popular"), sections.map { it.label })
+            assertTrue(EXTENSION_HASH.matches(sections.single().id))
+            assertEquals("Fixture", catalogue.popular(owner, "comics-route", 2, section = sections.single()).items.single().title)
+            val item = catalogue.search(owner, "comics-route", "query", 1).items.single()
+            val details = catalogue.detail(owner, "comics-route", item)
+            assertEquals(item.ref.target, details.item.ref.target); assertEquals("Owned source details", details.description)
+            val unit = catalogue.units(owner, "comics-route", details.item).single()
+            assertEquals("1.5", unit.ordinal)
+            assertEquals("/manga/1", MihonCatalogLocator.chapter(packages.load(profile, owner).source, unit.locator).memo.getValue("manga").jsonPrimitive.content)
+            val authority = controller.resourceAuthority(installed, profile, requireNotNull(item.configurationSha256))
+            com.anilili.data.privacy.IncognitoMode.init(context)
+            check(com.anilili.data.privacy.IncognitoMode.set(false))
+            val account = database.accountScope(profile)
+            val library = com.anilili.data.library.SourceLibraryStore(context, database)
+            library.save(account, installed, item, "CURRENT")
+            val history = requireNotNull(library.prepareHistory(account, installed, item, unit, false))
+            val progress = com.anilili.data.reading.ReadingProgressStore(database)
+            val origin = progress.captureProgressOrigin(account)
+            val pageIds = com.anilili.data.reading.sourcePageIds((1..3).map {
+                SourcePageImage("https://images.example/$it", Headers.Builder().build())
+            })
+            progress.save(profile, item.ref, unit.unitId, 1, 3, false, pageFraction = 0.42, pageId = pageIds[1],
+                account = account, history = history, origin = origin)
+            assertEquals(1 to 0.42, progress.imageResume(profile, item.ref, unit.unitId, pageIds))
+            val saved = requireNotNull(library.open(account, item.ref))
+            assertEquals(owner, saved.ownerKey); assertEquals(unit.unitId, saved.unitId)
+            assertEquals(item.locator, saved.item.locator)
+            profile = "other"
+            assertTrue(controller.installedSources(profile).isEmpty())
+            assertTrue(runCatching { catalogue.detail(owner, "comics-route", item) }.isFailure)
+            profile = "viewer"
+            packages.uninstall(parent)
+            assertTrue(controller.installedSources(profile).isEmpty())
+            assertTrue(runCatching { controller.requireCurrent(authority) }.isFailure)
+            assertTrue(runCatching { catalogue.search(owner, "comics-route", "query", 1) }.isFailure)
+            assertEquals(unit.unitId, library.open(account, item.ref)!!.unitId)
+            assertEquals(1 to 0.42, progress.imageResume(profile, item.ref, unit.unitId, pageIds))
+        } finally { controller.close() }
     }
 
     @Test fun actualFactoryUsesDeclaredIdsWithoutDuplicateClassChoicesOrLostVersionNames() = runBlocking<Unit> {

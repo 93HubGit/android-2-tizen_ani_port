@@ -9,7 +9,8 @@ import kotlinx.coroutines.flow.channelFlow
 
 /** Native dispatch reuses the registry, private owner and controller; preparation does not load code. */
 internal class NativeSourceRuntime(private val packages: NativePackageStore, private val preferences: NativeSourcePreferences,
-    private val files: NativeExtensionFiles, private val loader: CloudStreamPluginLoader) {
+    private val files: NativeExtensionFiles, private val loader: CloudStreamPluginLoader,
+    private val mihonLoader: MihonPluginLoader? = null, private val mihonInspector: MihonArchiveInspector? = null) {
     val configurationChanges get() = preferences.configurationChanges
     suspend fun installedSources(profile: String): List<InstalledExtensionSource> =
         packages.installedSources(profile).map { it.installation }
@@ -51,7 +52,15 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
             currentCoroutineContext().ensureActive()
         }
         override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement =
-            invokeOwned(method, arguments, timeoutMillis) { loaded ->
+            if (installed.source.engine == "mihon") withOwner(method, arguments, timeoutMillis) { context, network, code ->
+                val archive = requireNotNull(mihonInspector) { "Comics package review is unavailable" }
+                    .installed(files, requireNotNull(code.mihonArchive))
+                requireNotNull(mihonLoader) { "Comics package loading is unavailable" }.withSources(archive, code.packageKey,
+                    context, network, requireCurrent = { context.requireCurrent(); current() }) { loaded ->
+                    loaded.withSource(installed.source) { api -> mihonCall(api, installed.source, method, arguments) }
+                        .also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
+                }
+            } else invokeOwned(method, arguments, timeoutMillis) { loaded ->
                 loaded.call(installed.source, method, arguments).also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
             }
 
@@ -67,7 +76,16 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
         }.buffer(Channel.CONFLATED)
 
         private suspend fun <T> invokeOwned(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
-            action: suspend (CloudStreamPluginLoader.Loaded) -> T): T = coroutineScope {
+            action: suspend (CloudStreamPluginLoader.Loaded) -> T): T = withOwner(method, arguments, timeoutMillis) { context, network, code ->
+            require(code.engine == "cloudstream")
+            val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
+            require(archive.requiresResources == code.requiresResources)
+            loader.withPlugin(archive, code.packageKey, context, requireCurrent = { context.requireCurrent(); current() },
+                network = network.client, browser = NativeSourceBrowserFactory(context, browserProfiles = packages.browserProfiles), action = action)
+        }
+
+        private suspend fun <T> withOwner(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
+            action: suspend (NativeSourcePreferences.NativePreferenceContext, NativeSourceNetwork, NativePackageCode) -> T): T = coroutineScope {
             require(timeoutMillis in 1..60000 && extensionCanonical(arguments).size <= 1024 * 1024)
             method.capability?.let { require(it in installed.source.capabilities) }
             val job = currentCoroutineContext().job
@@ -80,14 +98,8 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                     synchronized(lock) { check(!closed); work[job] = privateContext }
                     check(privateContext.stamp().configurationRevision == installed.configurationRevision)
                     val code = requireNotNull(installed.parent.currentCode)
-                    val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
-                    require(archive.requiresResources == code.requiresResources)
                     NativeSourceNetwork(privateContext).use { network ->
-                        loader.withPlugin(archive, code.packageKey, privateContext, requireCurrent = {
-                            privateContext.requireCurrent(); current()
-                        }, network = network.client, browser = NativeSourceBrowserFactory(privateContext, browserProfiles = packages.browserProfiles)) { loaded ->
-                            action(loaded)
-                        }
+                        action(privateContext, network, code)
                     }
                 }
             } catch (_: NotImplementedError) {

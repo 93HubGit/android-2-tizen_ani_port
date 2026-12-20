@@ -241,7 +241,8 @@ internal class SourceSessionController(
         ?: registry.installedAuthority(owner)
 
     private suspend fun configurationValues(installation: InstalledExtensionSource): JsonObject =
-        if (installation.identity.startsWith("cloudstream:")) requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
+        if (installation.identity.startsWith("cloudstream:") || installation.identity.startsWith("mihon:"))
+            requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
         else settings(installation)
 
     private suspend fun prepare(installed: Execution, values: JsonObject): SourceSession {

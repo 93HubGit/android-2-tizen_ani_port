@@ -88,21 +88,21 @@
       "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
       "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "29c0acdc65433327ea650b69306cfc344b5433a9affc8aa95b85666623648062"
+      "adaptedSha256": "eeba9048df03f53b183012008262162389e4a2f77b624e569e96de5a48c088a8"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
       "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
       "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "29c0acdc65433327ea650b69306cfc344b5433a9affc8aa95b85666623648062"
+      "adaptedSha256": "eeba9048df03f53b183012008262162389e4a2f77b624e569e96de5a48c088a8"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
       "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
       "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "29c0acdc65433327ea650b69306cfc344b5433a9affc8aa95b85666623648062"
+      "adaptedSha256": "eeba9048df03f53b183012008262162389e4a2f77b624e569e96de5a48c088a8"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
@@ -736,7 +736,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "7831963ce1a9953ceb308b4d99a46ba380b57054f4a11a7fc2ba137bc076a0e9"
+      "adaptedSha256": "f21578c584b193ee9e07ffbbe946bf3bf14171245905d888ca25b861a10a8bed"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -1483,6 +1483,17 @@
       "target": "app/src/main/java/com/anilili/data/extensions/MihonModelCodec.kt",
       "adaptedSha256": "eb46bedd836126af5315c1f2fb7dda36961839d510abfe5c6fea31ae84941016",
       "adaptation": "Adapt pinned Apache2 manga/chapter field conversion to bounded private Kotlin JSON locators and exact Source1.6 reconstruction. Retain source-private memo, initialized/update strategy, fractional or unknown Float chapter numbers and exact numeric literals; reject malformed or oversized state without truncation or invented identifiers. Separate immutable original-URL/scanlator identity from changing metadata. No global memo store, title-format guess, product activation or provider compatibility claim."
+    }
+  ],
+  "mihonCatalogPorts": [
+    {
+      "node": "R1-834bfee6af4e1cda",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvbWlob24vTWlob25CcmlkZ2Uua3Q=",
+      "upstreamBlob": "7205a0dd04703cd2136627bcee46269e7004c8a0",
+      "originalSha256": "e14cfef66d4e1bda274163f8103ccd1009ea3a08560a4f4b980bda23997fad6b",
+      "target": "app/src/main/java/com/anilili/data/extensions/MihonCatalog.kt",
+      "adaptedSha256": "5ae34290120e4fa44bf2974fde01173fbf706b2dd49c76d329932f582d6be641",
+      "adaptation": "Adapt popular/latest/search/default-filter and combined manga/chapter data operations into the existing bounded native catalogue contracts. Keep source-private model memo and exact signed-Long source selection, fractional chapter numbers, original order and stable identities separate from mutable locators. Preserve title identity when details change request URL. No process-global manager, guessed base URL/format, numeric source-ID conversion, eager page/image loading or UI clone. Runtime/image/settings/UI activation remains independently gated."
     }
   ]
 }

@@ -315,7 +315,8 @@ object AppGraph {
             Profiles.activeId.value ?: "default"
         }
     }
-    private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles, nativePluginLoader) }
+    private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles,
+        nativePluginLoader, mihonPluginLoader, MihonArchiveInspector(applicationContext)) }
     internal val nativeSettingsBroker by lazy {
         NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
             sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->
