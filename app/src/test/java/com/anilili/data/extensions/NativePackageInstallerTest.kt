@@ -327,6 +327,9 @@ class NativePackageInstallerTest {
             val detail = catalogue.detail(owner, "fixture-route", item)
             assertEquals(item.ref.target, detail.item.ref.target)
             val image = requireNotNull(detail.item.cover)
+            assertEquals("Fixture actor", detail.cast.single().name)
+            assertEquals(image.authority, detail.cast.single().image!!.authority)
+            assertEquals(detail.item.ref.sourceRef!!.providerId, detail.recommendations.single().ref.sourceRef!!.providerId)
             val imageUrl = image.url.toHttpUrl()
             preferences.open(profile, packageKey).use { NativeSourceCookies(it).saveFromResponse(imageUrl,
                 listOf(Cookie.Builder().name("image-auth").value("native-private-fixture").hostOnlyDomain(imageUrl.host).path("/").secure().build())) }

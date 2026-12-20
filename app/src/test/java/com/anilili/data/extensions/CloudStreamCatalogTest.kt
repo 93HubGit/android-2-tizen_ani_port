@@ -5,6 +5,10 @@ package com.anilili.data.extensions
 import android.app.Application
 import com.anilili.data.model.MediaKind
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addAniListId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addMalId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -137,6 +141,35 @@ class CloudStreamCatalogTest {
         assertEquals(expected.target, second.item.ref.target)
         assertEquals(listOf("https://source.example/title", "https://source.example/moved"), requests)
         assertEquals("opaque-native-data", CloudStreamLocator.unit(requireNotNull(second.units).single().locator))
+    }
+
+    @Test fun detailRetainsCastVoiceAndUnverifiedTrackerClaimsWithoutAdoptingForeignRecommendations() = runBlocking<Unit> {
+        val api = object : MainAPI() {
+            override var name = "Fixture"
+            override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Film", url, TvType.AnimeMovie, "video-data") {
+                actors = listOf(ActorData(Actor("Character", "https://images.example/character.png"), ActorRole.Main,
+                    "Lead role", Actor("Voice actor", "https://images.example/voice.png")))
+                val foreign = object : MainAPI() { override var name = "Another provider" }
+                recommendations = listOf(newMovieSearchResponse("Related anime film", "https://source.example/related", TvType.AnimeMovie),
+                    foreign.newMovieSearchResponse("Foreign source", "https://foreign.example/title", TvType.AnimeMovie),
+                    newMovieSearchResponse("Unclassified", "https://source.example/unknown", TvType.AnimeMovie).apply { type = null })
+                addAniListId(123); addMalId(456); addImdbId("tt1234567"); addTMDbId("789")
+            }
+        }
+        val detail = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments()))
+        assertEquals(titleId, CloudStreamLocator.title(detail.item.locator).id)
+        val cast = detail.cast.single()
+        assertEquals("Character", cast.name); assertEquals("Lead role", cast.role); assertEquals("Voice actor", cast.voiceActor)
+        assertEquals("https://images.example/character.png", cast.image!!.url)
+        assertEquals("https://images.example/voice.png", cast.voiceImage!!.url)
+        val related = detail.recommendations.single()
+        assertEquals("Related anime film", related.title); assertEquals(MediaKind.ANIME, related.ref.kind); assertEquals("MOVIE", related.ref.format)
+        assertEquals("https://source.example/related", CloudStreamLocator.title(related.locator).request)
+        assertEquals(detail.item.ref.sourceRef!!.providerId, related.ref.sourceRef!!.providerId)
+        assertEquals(2L, detail.omittedRecommendations)
+        assertEquals(setOf("anilist:anime", "mal:anime", "imdb", "tmdb:movie"), detail.item.claimedAliases.map { it.namespace }.toSet())
+        assertTrue(detail.item.claimedAliases.none { it.verified }); assertTrue(detail.item.ref.aliases.isEmpty())
+        assertEquals("video-data", CloudStreamLocator.unit(detail.units!!.single().locator))
     }
 
     @Test fun animeSubDubSelectionAndSeasonOrderingPreserveEveryRequestedUnit() = runBlocking<Unit> {

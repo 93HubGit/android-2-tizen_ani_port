@@ -22,8 +22,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamCatalog.kt",
-      "adaptedSha256": "490b1bb638abef7848fb51b26152f75b5fd1a226d7cf275bcabcad8b2a1636e5",
-      "adaptation": "Partial typed SDK conversion from reviewed search/detail/link/mappers lines744-1144. Retain original fields and sub/dub counts while using current paginated search first, explicit failure/cancellation, bounded native title/unit locator envelopes, anime-film kind, stable redirect identity and ordinary HLS/video headers/quality/subtitles. Do not copy name fallback, broad error swallowing, cross-category substitution, global cookie enrichment or unmanaged background link scope. Progressive sessions, full home/categories, cast/relations/verified tracker mapping, richer typed transport/large locators and actual product dispatch remain separate unfinished integration. Follow-up pinned intake reviewed home/page lines642-741 from the same verified blob. Adapt all declared request choices into bounded opaque selectors with exact profile/configuration authority and lazy Anilife choice rows; retain each request data/image flag/page inside the provider. Do not copy global API-name fallback, unbounded all-row concurrency, private URL logging or swallowed cancellation. Full source-area parity and device qualification remain separate gates."
+      "adaptedSha256": "403ab959848b2714012f10cc8c766f4a7ce4192bf0646f158d21a855c3f5f743",
+      "adaptation": "Partial typed SDK conversion from reviewed search/detail/link/mappers lines744-1144. Retain original fields and sub/dub counts while using current paginated search first, explicit failure/cancellation, bounded native title/unit locator envelopes, anime-film kind, stable redirect identity and ordinary HLS/video headers/quality/subtitles. Do not copy name fallback, broad error swallowing, cross-category substitution, global cookie enrichment or unmanaged background link scope. Follow-on commits integrate typed/progressive playback, AppGraph/native product dispatch, bounded declared home categories, explicit per-title sub/dub, cast/voice actors and current-provider recommendations. Verified external tracker binding, cross-package recommendations, richer locator compatibility and the remaining ecosystem areas remain open. Follow-up pinned intake reviewed home/page lines642-741 from the same verified blob. Adapt all declared request choices into bounded opaque selectors with exact profile/configuration authority and lazy Anilife choice rows; retain each request data/image flag/page inside the provider. Do not copy global API-name fallback, unbounded all-row concurrency, private URL logging or swallowed cancellation. Follow-up pinned intake lines1067-1135 supplies cast/related fields and unverified public tracker claims. Do not execute a foreign apiName, adopt ambiguous kinds, mint verified mappings or alter saved title/unit IDs. Full source-area parity and device qualification remain separate gates."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
@@ -88,21 +88,21 @@
       "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
       "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
+      "adaptedSha256": "de0fdca513eb198f95dca4b8c2d6fed9a05bf1fb6278acff4883e50bf4647801"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
       "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
       "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
+      "adaptedSha256": "de0fdca513eb198f95dca4b8c2d6fed9a05bf1fb6278acff4883e50bf4647801"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
       "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
       "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
+      "adaptedSha256": "de0fdca513eb198f95dca4b8c2d6fed9a05bf1fb6278acff4883e50bf4647801"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",

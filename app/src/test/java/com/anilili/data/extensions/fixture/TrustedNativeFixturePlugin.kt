@@ -78,6 +78,8 @@ class TrustedNativeFixturePlugin : Plugin() {
         }
         override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Native anime film", url, TvType.AnimeMovie, "fixture-video") {
             posterUrl = "https://images.example/protected.png"
+            actors = listOf(ActorData(Actor("Fixture actor", "https://images.example/actor.png"), roleString = "Lead"))
+            recommendations = listOf(newMovieSearchResponse("Related fixture film", "$mainUrl/related", TvType.AnimeMovie))
         }
         override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit,
             callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {

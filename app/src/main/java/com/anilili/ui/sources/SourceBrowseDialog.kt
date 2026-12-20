@@ -41,6 +41,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     DisposableEffect(store) { onDispose { vm.stop(keepVideo = true); store.clear() } }
     val state by vm.state.collectAsState()
     val language by com.anilili.data.settings.SettingsStore.menuLanguage.collectAsState()
+    val hideAdult by com.anilili.data.settings.SettingsStore.hideAdultContent.collectAsState()
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     var homePicker by remember { mutableStateOf(false) }
@@ -148,6 +149,28 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                         MidnightSettingRow("${choice.label} · ${choice.count} episodes",
                             description = if (choice.category == state.audioCategory) "Selected for this title" else null,
                             enabled = !state.busy && choice.count > 0, onClick = { vm.audioCategory(choice.category) })
+                    }
+                    if (detail.cast.isNotEmpty()) item { Text("Cast", style = MaterialTheme.typography.titleMedium) }
+                    itemsIndexed(detail.cast, key = { index, _ -> "cast:$index" }) { _, member ->
+                        Column(Modifier.fillMaxWidth().focusHighlight().focusable().padding(8.dp)) {
+                            member.image?.let { SourceArtwork(it, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) }
+                            Text(member.name, style = MaterialTheme.typography.titleMedium)
+                            member.role?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            member.voiceActor?.let { Text("Voiced by $it", style = MaterialTheme.typography.bodyMedium) }
+                            member.voiceImage?.let { SourceArtwork(it, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) }
+                        }
+                    }
+                    val related = detail.recommendations.filter { (!hideAdult || it.isAdult == false) && (selection == null || selection.matches(it.ref)) }
+                    if (related.isNotEmpty()) item { Text("Related titles", style = MaterialTheme.typography.titleMedium) }
+                    items(related, key = { "related:${it.ref.target}" }) { relatedItem ->
+                        MidnightSettingRow(relatedItem.title, description = relatedItem.ref.format, enabled = !state.busy,
+                            onClick = { vm.select(relatedItem) }, leading = relatedItem.cover?.let { cover ->
+                                { SourceArtwork(cover, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) }
+                            })
+                    }
+                    if (detail.omittedRecommendations > 0) item {
+                        Text("${detail.omittedRecommendations} additional recommendations are unavailable in this source's current list.",
+                            Modifier.focusHighlight().focusable(), style = MaterialTheme.typography.bodySmall)
                     }
                     if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
                 }
