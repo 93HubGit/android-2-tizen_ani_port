@@ -20,10 +20,12 @@ import okhttp3.Request
 
 /** SDK browser only. Native code still has app permissions; this routes the managed helper. */
 internal class NativeSourceBrowserFactory(private val owner: NativePrivateAccess,
-    private val settingsDirectory: Boolean = false, private val browserProfiles: NativeBrowserProfiles? = null) : PluginBrowserFactory {
+    private val settingsDirectory: Boolean = false, private val browserProfiles: NativeBrowserProfiles? = null,
+    private val cookies: NativePrivateAccess = owner) : PluginBrowserFactory {
     override suspend fun open(context: Context, request: Request): PluginBrowserSession {
         check(Looper.myLooper() == Looper.getMainLooper())
         check(context.applicationContext === owner)
+        check(cookies === owner || settingsDirectory && cookies is NativeSettingsCookieAccess && cookies.owner === owner)
         owner.requireCurrent(); requireSourceUrl(request.url)
         val store: ProfileStore?
         var name: String? = null
@@ -51,7 +53,7 @@ internal class NativeSourceBrowserFactory(private val owner: NativePrivateAccess
             name?.let { WebViewCompat.setProfile(browserView, it) }
             val manager = if (settingsDirectory) CookieManager.getInstance() else WebViewCompat.getProfile(browserView).cookieManager
             browserView.settings.allowFileAccess = false; browserView.settings.allowContentAccess = false
-            val bridge = NativeBrowserCookieBridge(owner, nativeBrowserCookieAccess(owner, manager))
+            val bridge = NativeBrowserCookieBridge(cookies, nativeBrowserCookieAccess(cookies, manager))
             bridge.beforeRequest(request, relevant = true)
             owner.requireCurrent(); currentCoroutineContext().ensureActive()
             val result = object : PluginBrowserSession {

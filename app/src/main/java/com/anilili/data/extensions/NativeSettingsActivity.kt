@@ -84,7 +84,8 @@ class NativeSettingsActivity : ComponentActivity() {
                 val files = NativeExtensionFiles(context)
                 val recovery = NativeRuntimeRecovery(context, launch.host, launch.abi)
                 val loader = CloudStreamPluginLoader(files, context, recovery = recovery)
-                NativeSourceNetwork(context).use { network ->
+                val cookies = NativeSettingsCookieAccess(context, context)
+                NativeSourceNetwork(cookies).use { network ->
                     val archive = withContext(Dispatchers.IO) {
                         CloudStreamArchive.inspect(files, launch.code.artifact, launch.code.entryClass, launch.code.nativeVersion).also {
                             require(it.requiresResources == launch.code.requiresResources)
@@ -92,7 +93,7 @@ class NativeSettingsActivity : ComponentActivity() {
                     }
                     loader.withPlugin(archive, launch.code.packageKey, this@NativeSettingsActivity,
                         requireCurrent = { context.requireCurrent() }, network = network.client, dedicatedSettings = true,
-                        browser = NativeSourceBrowserFactory(context, settingsDirectory = true)) { loaded ->
+                        browser = NativeSourceBrowserFactory(context, settingsDirectory = true, cookies = cookies)) { loaded ->
                         withContext(Dispatchers.Main.immediate) {
                             val visit = nativeSettingsCookieVisit(context, context)
                             val show: suspend () -> Unit = {

@@ -186,4 +186,33 @@ class NativeBrowserCookieMergeTest {
         assertSame(failed, result.exceptionOrNull()); assertEquals(1, failed.suppressed.size)
         storage.open(profile, owner).use { assertTrue(NativeSourceCookies(it, now = { clock }).loadForRequest(url).isEmpty()) }
     }
+
+    @Test(timeout = 30_000) fun foregroundSettingsCookiesAtomicallyRetireOldConfigurationWhileNormalRefreshStaysRuntimeOnly() = runBlocking<Unit> {
+        storage.open(profile, owner, NativePreferencePurpose.USER_SETTINGS).use { user ->
+            val access = NativeSettingsCookieAccess(user, user)
+            val browser = Browser()
+            NativeSettingsCookieVisit(access, browser).run(url.toString()) { browser.cookies = listOf(cookie("user-login")) }
+            val revision = storage.configuration(profile, owner)
+            assertEquals(1L, revision)
+            assertTrue(runCatching { privateOwner.requireCurrent() }.isFailure)
+            NativeSourceNetwork(access, now = { clock }).use {
+                it.client.cookieJar.saveFromResponse(url, listOf(cookie("user-login")))
+                assertEquals(revision, storage.configuration(profile, owner)) // Same cookie is not another edit.
+                it.client.cookieJar.saveFromResponse(url, listOf(cookie("user-logout-replacement")))
+                assertEquals(revision + 1, storage.configuration(profile, owner))
+            }
+        }
+        storage.open(profile, owner).use { runtime ->
+            val revision = storage.configuration(profile, owner)
+            val current = NativeSourceCookies(runtime, now = { clock })
+            assertEquals("user-logout-replacement", current.loadForRequest(url).single().value)
+            current.saveFromResponse(url, listOf(cookie("background-refresh")))
+            assertEquals(revision, storage.configuration(profile, owner))
+        }
+    }
+
+    @Test fun aRuntimeLeaseCannotClaimTheUserCookieWritePurpose() {
+        assertTrue(runCatching { NativeSettingsCookieAccess(privateOwner, privateOwner) }.isFailure)
+        assertEquals(0L, storage.configuration(profile, owner))
+    }
 }

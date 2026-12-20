@@ -32,5 +32,6 @@ internal fun nativeSettingsCookieVisit(context: Context, owner: NativePrivateAcc
     requireNativeSettingsBrowser(context)
     owner.requireCurrent()
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) return null
-    return NativeSettingsCookieVisit(owner, nativeBrowserCookieAccess(owner, CookieManager.getInstance()))
+    val cookies = NativeSettingsCookieAccess(context, owner)
+    return NativeSettingsCookieVisit(cookies, nativeBrowserCookieAccess(cookies, CookieManager.getInstance()))
 }
