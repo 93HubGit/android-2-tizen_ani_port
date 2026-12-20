@@ -93,6 +93,7 @@ class MihonArchiveTest {
         val expected = inspector.staged(files, stage, offer())
         stage.use { files.commit(it) }
         assertEquals(expected.fingerprint, inspector.installed(files, expected, offer()).fingerprint)
+        assertEquals(expected.fingerprint, inspector.installed(files, expected).fingerprint)
         current = info(classes = ".DifferentFactory")
         assertTrue(runCatching { inspector.installed(files, expected, offer()) }.isFailure)
     }

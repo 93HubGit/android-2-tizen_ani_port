@@ -31,6 +31,8 @@ import com.anilili.data.extensions.NativeRuntimeRecovery
 import com.anilili.data.extensions.NativePackageClient
 import com.anilili.data.extensions.NativePackageInstaller
 import com.anilili.data.extensions.CloudStreamPluginLoader
+import com.anilili.data.extensions.MihonPluginLoader
+import com.anilili.data.extensions.MihonArchiveInspector
 import com.anilili.data.extensions.NativeSettingsBroker
 import com.anilili.data.extensions.NativeSourceRuntime
 import com.anilili.data.profiles.Profiles
@@ -305,9 +307,11 @@ object AppGraph {
     private val nativeExtensionFiles by lazy { NativeExtensionFiles(applicationContext) }
     private val nativeRuntimeRecovery by lazy { NativeRuntimeRecovery(applicationContext) }
     private val nativePluginLoader by lazy { CloudStreamPluginLoader(nativeExtensionFiles, applicationContext, recovery = nativeRuntimeRecovery) }
+    private val mihonPluginLoader by lazy { MihonPluginLoader(nativeExtensionFiles, applicationContext, recovery = nativeRuntimeRecovery) }
     internal val nativePackageInstaller by lazy {
         NativePackageInstaller(sourceRegistry, nativePackages, sourceInstaller, nativeSourcePreferences,
-            nativeExtensionFiles, NativePackageClient(nativeExtensionFiles), nativePluginLoader, nativeRuntimeRecovery) {
+            nativeExtensionFiles, NativePackageClient(nativeExtensionFiles), nativePluginLoader, nativeRuntimeRecovery,
+            mihonPluginLoader, MihonArchiveInspector(applicationContext)) {
             Profiles.activeId.value ?: "default"
         }
     }

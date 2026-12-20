@@ -26,6 +26,7 @@ internal class NativeSourceInstallFlow(createInstaller: () -> NativePackageInsta
     private var generation = 0L
 
     suspend fun reviewOffer(offer: NativeRepositoryOfferState) = prepare { installer.review(offer) }
+    suspend fun reviewOffer(offer: NativeMihonOfferState) = prepare { installer.review(offer) }
     suspend fun reviewInstalled(parent: NativeParentState, rollback: Boolean = false, reuseApproval: Boolean = false) =
         prepare(reuseApproval) { installer.reviewInstalled(parent, rollback) }
 

@@ -107,25 +107,37 @@ internal class MihonArchiveInspector(context: Context,
         }
 
     suspend fun installed(files: NativeExtensionFiles, expected: MihonArchive, offer: MihonExtensionOffer): MihonArchive =
+        installed(files, expected).also {
+            require(it.packageName == offer.packageName && it.versionCode == offer.versionCode && it.versionName == offer.versionName
+                && it.library.toString() == offer.declaredLibrary) { "Comics APK identity/version differs from its offer" }
+        }
+
+    /** Retained immutable code can be rediscovered or rolled back without an online repository. */
+    suspend fun installed(files: NativeExtensionFiles, expected: MihonArchive): MihonArchive =
         withContext(Dispatchers.IO) {
             val operation = currentCoroutineContext()
             files.pin(expected.artifact).use { code ->
                 readNativeArchiveManifest(code.file, expected.artifact, "AndroidManifest.xml", 512 * 1024, operation, setOf("classes.dex"))
-                checked(expected.artifact, metadata(code.file), offer).also {
+                checked(expected.artifact, metadata(code.file), expected.packageName, expected.versionCode,
+                    expected.versionName, expected.library.toString()).also {
                     require(it.fingerprint == expected.fingerprint) { "Comics APK metadata differs from the reviewed package" }
                     operation.ensureActive()
                 }
             }
         }
 
-    private fun checked(artifact: NativeExtensionArtifact, data: MihonApkMetadata, offer: MihonExtensionOffer): MihonArchive {
-        require(data.extensionFeature && data.packageName == offer.packageName && data.versionCode == offer.versionCode.toLong()
-            && data.versionName == offer.versionName) { "Comics APK identity/version differs from its offer" }
+    private fun checked(artifact: NativeExtensionArtifact, data: MihonApkMetadata, offer: MihonExtensionOffer): MihonArchive =
+        checked(artifact, data, offer.packageName, offer.versionCode, offer.versionName, offer.declaredLibrary)
+
+    private fun checked(artifact: NativeExtensionArtifact, data: MihonApkMetadata, packageName: String, versionCode: Int,
+        versionName: String, declaredLibrary: String): MihonArchive {
+        require(data.extensionFeature && data.packageName == packageName && data.versionCode == versionCode.toLong()
+            && data.versionName == versionName) { "Comics APK identity/version differs from its offer" }
         require(data.versionName.length in 1..128 && data.versionName.none { it < ' ' || it == '\u007f' })
         val parts = data.versionName.split('.')
         require(data.libraryOverride != null || parts.size >= 3) { "Comics APK has no declared library version" }
         val library = MihonLibraryVersion.parse(data.libraryOverride ?: parts.take(2).joinToString("."))
-        require(library.toString() == offer.declaredLibrary && library.supported) { "Comics APK requires an unsupported library API" }
+        require(library.toString() == declaredLibrary && library.supported) { "Comics APK requires an unsupported library API" }
         require(data.minSdk in 1..10_000 && (data.maxSdk == null || data.maxSdk in data.minSdk..10_000)) { "Invalid Comics APK Android requirement" }
         require(sdk >= data.minSdk && (data.maxSdk == null || sdk <= data.maxSdk)) { "Comics APK does not support this Android version" }
         require(data.classes.length in 1..32768)
@@ -139,7 +151,7 @@ internal class MihonArchiveInspector(context: Context,
         require(data.signers.size in 1..8 && data.signers.distinct().size == data.signers.size && data.signers.all(EXTENSION_HASH::matches)) {
             "Comics APK signing certificate metadata is unavailable"
         }
-        return MihonArchive(artifact, data.packageName, offer.versionCode, data.versionName, library, classes,
+        return MihonArchive(artifact, data.packageName, versionCode, data.versionName, library, classes,
             data.nsfw?.let { it == 1 }, data.minSdk, data.maxSdk, data.signers)
     }
 }

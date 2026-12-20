@@ -11,7 +11,8 @@ internal fun describeCloudStreamSources(code: NativePackageCode, providers: List
 /** Bounded public snapshots only: the choice dialog must never retain SDK providers or private contexts. */
 internal class NativeDiscoveryDraft internal constructor(private val code: NativePackageCode, sources: List<NativeSourceDescription>) {
     val sources = sources.toList()
-    val requiredChoices: Set<String> = this.sources.groupBy { it.selector.className }.values.filter { it.size > 1 }
+    val requiredChoices: Set<String> = this.sources.filter { it.selector is NativeCloudStreamSelector }
+        .groupBy { it.selector.className }.values.filter { it.size > 1 }
         .flatMap { group -> group.map { it.selector.fingerprint } }.toSet()
     init {
         require(this.sources.size in 1..128)
@@ -21,7 +22,7 @@ internal class NativeDiscoveryDraft internal constructor(private val code: Nativ
         require(discriminators.size <= 128 && discriminators.keys == requiredChoices) { "Native identity choices no longer match discovery" }
         val result = sources.map { source ->
             NativeSourceDescription(source.packageKey, discriminators[source.selector.fingerprint], source.selector, source.nativeVersion,
-                source.contentKinds, source.humanLanguages, source.capabilities, source.visibility)
+                source.contentKinds, source.humanLanguages, source.capabilities, source.visibility, source.nativeVersionName)
         }
         NativeProfileDiscovery("validation", code, 0, result)
         return result
