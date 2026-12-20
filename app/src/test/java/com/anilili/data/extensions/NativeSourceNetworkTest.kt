@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import com.anilili.data.auth.SecureTokenStore
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -136,5 +139,56 @@ class NativeSourceNetworkTest {
         preferences.pause()
         assertTrue(runCatching { native.client.cookieJar.loadForRequest(url) }.isFailure)
         native.close(); source.close()
+    }
+
+    @Test fun retirementCancelsDerivedDispatcherCallBeforeResponseHeadersArrive() {
+        val source = preferences.open(profile, owner)
+        val native = NativeSourceNetwork(source)
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val dispatcher = Dispatcher()
+        val worker = Executors.newSingleThreadExecutor()
+        val client = native.client.newBuilder().dispatcher(dispatcher).addInterceptor { chain ->
+            entered.countDown()
+            if (!release.await(5, TimeUnit.SECONDS)) throw IOException("Fixture did not release")
+            if (chain.call().isCanceled()) throw IOException("Fixture call cancelled")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                .body("fixture".toResponseBody()).build()
+        }.build()
+        val call = client.newCall(Request.Builder().url(url).build())
+        try {
+            val result = worker.submit<Boolean> {
+                try { call.execute().use { false } } catch (_: IOException) { true }
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            source.close()
+            assertTrue("Retirement must cancel pre-header calls on derived dispatchers", call.isCanceled())
+            release.countDown()
+            assertTrue(result.get(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown(); native.close(); source.close()
+            worker.shutdownNow(); dispatcher.executorService.shutdownNow()
+        }
+    }
+
+    @Test fun requestAdmissionIsBoundedAndClosedOrFailedCallsReleaseTheirSlots() {
+        preferences.open(profile, owner).use { source -> NativeSourceNetwork(source).use { native ->
+            var fail = true
+            val client = native.client.newBuilder().addInterceptor { chain ->
+                if (fail) throw IOException("Synthetic source failure")
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                    .body("fixture".toResponseBody()).build()
+            }.build()
+            fun request() = client.newCall(Request.Builder().url(url).build()).execute()
+            repeat(40) { assertTrue(runCatching { request() }.exceptionOrNull() is IOException) }
+            fail = false
+            val responses = mutableListOf<Response>()
+            try {
+                repeat(32) { responses += request() }
+                assertTrue(runCatching { request() }.exceptionOrNull() is IOException)
+                responses.removeAt(0).close()
+                request().use { assertEquals("fixture", it.body.string()) }
+            } finally { responses.forEach(Response::close) }
+            repeat(40) { request().use { assertEquals(200, it.code) } }
+        } }
     }
 }
