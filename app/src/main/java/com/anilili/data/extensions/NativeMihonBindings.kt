@@ -20,15 +20,18 @@ package com.anilili.data.extensions
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.File
 import cc.anilife.mihon.runtime.MihonSourceBindings
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.OkHttpClient
 import uy.kohesive.injekt.api.addSingleton
 
-/** An adapter over the existing private owner; this neither approves packages nor admits runtime IO. */
+/** Existing private owner adapter; execution admission and package consent remain caller responsibilities. */
 @OptIn(ExperimentalSerializationApi::class)
 internal suspend fun <T> withNativeMihonBindings(owner: NativeSourcePreferences.NativePreferenceContext,
     network: NativeSourceNetwork, userAgent: String = "Anilife Sources", client: OkHttpClient = network.client,
@@ -54,13 +57,26 @@ internal suspend fun <T> withNativeMihonBindings(owner: NativeSourcePreferences.
     }, action)
 }
 
-/** The SDK requests Application, but every preference remains the original encrypted context. */
+/** SDK preferences and cache keep their original owner. Other native APIs retain app permissions. */
 private class MihonSourceApplication(private val owner: NativeSourcePreferences.NativePreferenceContext) : Application() {
     private val requireCurrent = MihonSourceBindings.ownedGuard()
+    private val cacheNamespace = owner.stamp().let {
+        extensionSha256(extensionCanonical(JsonArray(listOf("mihon-cache-v1", it.profileId, it.packageKey).map(::JsonPrimitive))))
+    }
     init { attachBaseContext(owner) }
     override fun getApplicationContext(): Context { requireCurrent(); return this }
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
         requireCurrent()
         return owner.getSharedPreferences(name, mode)
+    }
+    override fun getCacheDir(): File {
+        requireCurrent()
+        val base = owner.cacheDir.canonicalFile
+        val root = File(base, "native-mihon-source")
+        val scoped = File(root, cacheNamespace)
+        check(root.canonicalFile == root.absoluteFile && scoped.canonicalFile == scoped.absoluteFile) { "Source cache path escaped its owner" }
+        check((root.isDirectory || root.mkdir()) && (scoped.isDirectory || scoped.mkdir())) { "Source cache directory is unavailable" }
+        check(root.canonicalFile == root.absoluteFile && scoped.canonicalFile == scoped.absoluteFile) { "Source cache path changed" }
+        requireCurrent(); return scoped
     }
 }

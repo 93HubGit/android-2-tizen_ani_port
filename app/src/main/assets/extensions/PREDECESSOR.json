@@ -1426,8 +1426,8 @@
       "upstreamBlob": "ee1ca88f2071a7a3dc13c766f825260c92d8c7fc",
       "originalSha256": "34359d25389ace7a1344f98537abc587fc2ab0cee4a409d63afc6f57085e4165",
       "target": "app/src/main/java/com/anilili/data/extensions/NativeMihonBindings.kt",
-      "adaptedSha256": "c555bdaad5ebb1ef13f3e8ae45814a0c2ef1cd275d8d39163eedf9151192b85e",
-      "adaptation": "Reuse the reviewed SDK registration types and Apache notice with a per-call original encrypted context, scoped Application adapter, private network/clear callback and Json/ProtoBuf. Replace global singleton/profile/browser/cache state with existing NativePrivateAccess and coroutine-owned dependency routing. This adapter grants neither package trust nor runtime admission."
+      "adaptedSha256": "d3f0d89c8276089ccdae691c465551dc74bfe55e493111eb41820b293782c73a",
+      "adaptation": "Reuse the reviewed SDK registration types and Apache notice with a per-call original encrypted context, scoped Application adapter, private network/clear callback and Json/ProtoBuf. Replace global singleton/profile/browser/cache state with existing NativePrivateAccess and coroutine-owned dependency routing. This adapter grants neither package trust nor runtime admission. Scope SDK cache directories to the original profile/package, reject canonical path escapes and retire cached Application access with its original binding; no global app-cache fallback."
     }
   ],
   "mihonArchivePorts": [
