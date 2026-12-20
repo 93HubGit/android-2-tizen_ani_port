@@ -82,6 +82,7 @@ class NativeMihonHttpTest {
             }.build()
             withNativeMihonBindings(owner, network, "Anilife fixture", client = routed) {
                 val source = FixtureSource()
+                assertSame(network.client.cookieJar, source.client.cookieJar)
                 assertTrue(source.getSourcePreferences().edit().putString("login", "private-preference-fixture").commit())
                 assertEquals("private-preference-fixture", owner.getSharedPreferences("source_7", 0).getString("login", null))
                 val title = source.getPopularManga(1).mangas.single()
@@ -93,7 +94,14 @@ class NativeMihonHttpTest {
                 assertNull(pages[1].imageUrl)
                 assertEquals("https://source.example/second-image", source.getImageUrl(pages[1]))
                 assertEquals(5, requested.size)
-                requested.forEach { assertEquals("Anilife fixture", it.header("User-Agent")); assertNull(it.header("Authorization")); assertEquals("session=private-fixture", it.header("Cookie")) }
+                requested.forEach {
+                    assertEquals("Anilife fixture", it.header("User-Agent")); assertNull(it.header("Authorization"))
+                    // This synthetic application interceptor runs before OkHttp's cookie bridge.
+                    // Verify the source client's actual retained private jar for each target;
+                    // NativeSourceRequestHeadersTest covers the final wire/redirect headers.
+                    assertNull(it.header("Cookie"))
+                    assertEquals(listOf("session=private-fixture"), source.client.cookieJar.loadForRequest(it.url).map { cookie -> "${cookie.name}=${cookie.value}" })
+                }
             }
         } }
         assertFalse(context.getSharedPreferences("source_7", 0).contains("login"))
