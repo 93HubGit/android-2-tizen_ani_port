@@ -29,11 +29,13 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
     onPictureInPictureReadyChanged: (Boolean) -> Unit = {}, initialItem: SourceMediaItem? = null,
     initialAccount: com.anilili.data.storage.AccountScope? = null, initialUnitId: String? = null,
-    selection: com.anilili.data.settings.ContentSelection? = null) {
+    selection: com.anilili.data.settings.ContentSelection? = null,
+    reconnectSaved: com.anilili.data.library.SavedSourceItem? = null) {
     val factory = remember(source.ownerKey, initialItem, initialAccount, initialUnitId, selection) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem,
-            initialAccount = initialAccount, initialUnitId = initialUnitId, selection = selection) as T
+            initialAccount = initialAccount, initialUnitId = initialUnitId, selection = selection,
+            startReconnecting = reconnectSaved != null && reconnectSaved.bindingReceipt == null) as T
     } }
     val store = remember(source.ownerKey, initialItem, initialAccount, initialUnitId, selection) { ViewModelStore() }
     val storeOwner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
@@ -120,6 +122,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             contentPadding = PaddingValues(vertical = 16.dp)) {
             if (!state.detailsOpen) {
                 item {
+                    if (state.reconnecting) Text("Reconnect ${reconnectSaved?.item?.title ?: initialItem?.title.orEmpty()}. Choose the original title from this source.")
                     selection?.let {
                         Text("Content: ${it.mode.label(language)}${it.streamingKind?.let { kind -> " · ${kind.name}" }.orEmpty()}${it.comicFormat?.let { format -> " · ${format.label()}" }.orEmpty()}")
                         if (it.comicFormat != null && it.mode == com.anilili.data.settings.ContentMode.COMICS)
@@ -140,7 +143,11 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                 if (state.more) item { MidnightQuietAction("Load more", vm::more, enabled = !state.busy) }
             } else {
                 state.detail?.let { detail ->
-                    item { SourceLibraryControl(source, detail.item, enabled = !state.busy, expectedAccount = initialAccount) }
+                    item {
+                        if (state.reconnecting && reconnectSaved != null) SourceReconnectControl(source, detail.item,
+                            reconnectSaved, !state.busy, initialAccount)
+                        else SourceLibraryControl(source, detail.item, enabled = !state.busy, expectedAccount = initialAccount)
+                    }
                     detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
                     detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
@@ -172,9 +179,9 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                         Text("${detail.omittedRecommendations} additional recommendations are unavailable in this source's current list.",
                             Modifier.focusHighlight().focusable(), style = MaterialTheme.typography.bodySmall)
                     }
-                    if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
+                    if (state.units == null && !state.reconnecting) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
                 }
-                state.units?.let { units ->
+                state.units?.takeUnless { state.reconnecting }?.let { units ->
                     if (units.any { it.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL) && it.unavailable == null }) item {
                         MidnightQuietAction("Download chapters", { downloadPicker = true }, enabled = !state.busy)
                     }
@@ -206,6 +213,10 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             }
             if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.message?.let { message -> item { MidnightInlineNotice(message) } }
+            if (state.detailsOpen && state.detail == null && !state.busy && state.message != null &&
+                !state.reconnecting && reconnectSaved != null) item {
+                MidnightQuietAction("Find this title in the current source", vm::reconnectSavedTitle)
+            }
         }
         MidnightFilledAction(if (state.detailsOpen) "Back to results" else "Close", back)
     }

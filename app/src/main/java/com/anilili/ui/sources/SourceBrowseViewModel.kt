@@ -51,6 +51,7 @@ internal data class SourceBrowseState(
     val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
     val audioCategory: String? = null,
+    val reconnecting: Boolean = false,
     val reader: SourceNovelReaderState? = null,
     val imageReader: SourceImageReaderState? = null,
     val video: SourceVideoState? = null,
@@ -81,9 +82,11 @@ internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hi
 internal class SourceBrowseViewModel(private val owner: String,
     private val catalogue: SourceCatalogRepository = AppGraph.sourceCatalog,
     private val initialItem: SourceMediaItem? = null, private val initialAccount: AccountScope? = null,
-    private val initialUnitId: String? = null, private val selection: com.anilili.data.settings.ContentSelection? = null) : ViewModel() {
+    private val initialUnitId: String? = null, private val selection: com.anilili.data.settings.ContentSelection? = null,
+    startReconnecting: Boolean = false) : ViewModel() {
     init { require(EXTENSION_HASH.matches(owner)) }
-    private val _state = MutableStateFlow(SourceBrowseState())
+    private val _state = MutableStateFlow(SourceBrowseState(detailsOpen = initialItem != null && !startReconnecting, reconnecting = startReconnecting,
+        query = if (startReconnecting) initialItem?.title.orEmpty().take(512) else ""))
     val state = _state.asStateFlow()
     private val visible = MutableStateFlow(false)
     private var work: Job? = null
@@ -167,8 +170,9 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
 
     private fun restoreOrRefresh() {
+        if (_state.value.reconnecting) { refresh(); return }
         val before = _state.value
-        _state.update { it.copy(video = null) }
+        _state.update { it.copy(video = null, detailsOpen = it.detailsOpen || initialItem != null) }
         launch("The previous video is no longer available. Return to Sources and try again.") { epoch, snapshot ->
             val resume = videoProgress.restore(owner)
             if (!current(epoch, snapshot)) return@launch
@@ -231,6 +235,12 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun current(number: Long, snapshot: Pair<String?, Long>) = visible.value && generation == number && stamp() == snapshot
 
     fun refresh() { load(1, _state.value.query.trim()) }
+    fun reconnectSavedTitle() {
+        val item = initialItem ?: return
+        if (_state.value.busy || _state.value.reconnecting || _state.value.detail != null) return
+        _state.update { it.copy(reconnecting = true, query = item.title.take(512)) }
+        refresh()
+    }
     fun homeSection(id: String) {
         if (_state.value.busy || _state.value.homeSections.none { it.id == id }) return
         _state.update { it.copy(query = "") }

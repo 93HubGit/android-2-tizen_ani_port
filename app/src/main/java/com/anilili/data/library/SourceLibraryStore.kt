@@ -20,7 +20,12 @@ internal val SOURCE_LIBRARY_STATUSES = listOf("CURRENT", "PLANNING", "COMPLETED"
 internal data class SourceLibraryEntry(val ref: MediaRef, val title: String, val status: String?, val isAdult: Boolean?, val saved: Boolean,
     val unitId: String?, val watchedAt: Long?, val groupIndex: Int? = null)
 internal class SourceLibraryPage(val entries: List<SourceLibraryEntry>, val nextOffset: Int?)
-internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem, val unitId: String?)
+internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem, val unitId: String?, internal val bindingReceipt: String?)
+internal fun sourceLibrarySourceMatches(source: InstalledExtensionSource, ref: MediaRef): Boolean {
+    val bound = ref.sourceRef ?: return false
+    return source.active && bound.repositoryId == "origin-${extensionSha256(source.baseUrl.toByteArray(Charsets.UTF_8))}" &&
+        "${bound.engine}:${bound.providerId}" == source.identity
+}
 internal data class SourceLibraryFilter(val kind: MediaKind? = null, val query: String = "", val status: String? = null,
     val hideAdult: Boolean = true, val history: Boolean = false, val selection: ContentSelection? = null) {
     init { require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES)) }
@@ -117,13 +122,11 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         }
     }
 
-    private fun binding(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem): LocalEntity {
+    private fun binding(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem, ref: MediaRef = item.ref): LocalEntity {
         require(item.profileId == account.profileId)
-        val ref = item.ref
-        val bound = requireNotNull(ref.sourceRef)
+        require(ref.target == item.ref.target)
         require(EXTENSION_HASH.matches(source.ownerKey))
-        require(bound.repositoryId == "origin-${extensionSha256(source.baseUrl.toByteArray(Charsets.UTF_8))}" &&
-            "${bound.engine}:${bound.providerId}" == source.identity && source.active)
+        require(sourceLibrarySourceMatches(source, ref))
         val configuration = requireNotNull(item.configurationSha256).also { require(EXTENSION_HASH.matches(it)) }
         require(item.locator.length in 1..8192 && item.locator.none { it.code < 32 })
         val payload = buildJsonObject {
@@ -216,8 +219,38 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         require(locator.length in 1..8192 && locator.none { it.code < 32 })
         database.transaction(account.profileId) { requireAccountScope(account) }
         SavedSourceItem(owner, SourceMediaItem(account.profileId, configuration, ref, locator, metadata.title, null,
-            null, null, emptyList(), null, metadata.isAdult, null, null, null, null, null, emptyList()), metadata.unitId)
+            null, null, emptyList(), null, metadata.isAdult, null, null, null, null, null, emptyList()), metadata.unitId, encrypted)
     }
+
+    /** Explicit fresh-source selection changes only device-local locator authority, never saved identity/progress. */
+    suspend fun reconnect(account: AccountScope, source: InstalledExtensionSource, saved: SavedSourceItem,
+        fresh: SourceMediaItem) = withContext(Dispatchers.IO) {
+        require(saved.ownerKey == source.ownerKey && saved.item.profileId == account.profileId && fresh.profileId == account.profileId)
+        require(saved.item.ref.target == fresh.ref.target) { "Reconnect requires the exact original title" }
+        val updated = binding(account, source, fresh, saved.item.ref)
+        database.transaction(account.profileId) {
+            requireAccountScope(account)
+            val ref = saved.item.ref
+            check(entity(LocalCollection.LIBRARY, key(ref))?.ref == ref) { "The saved title changed" }
+            val current = entity(LocalCollection.SOURCE_BINDING, key(ref))
+            check(if (saved.bindingReceipt == null) current == null else current?.value?.get("payload")?.jsonPrimitive?.content == saved.bindingReceipt) {
+                "The saved source binding changed; reopen it before reconnecting"
+            }
+            put(updated)
+            Unit
+        }
+    }
+
+    /** Restored portable titles have no device credentials; fresh search needs no invented private locator. */
+    suspend fun reconnectCandidate(account: AccountScope, source: InstalledExtensionSource, ref: MediaRef): SavedSourceItem? =
+        database.transaction(account.profileId) {
+            requireAccountScope(account)
+            require(sourceLibrarySourceMatches(source, ref))
+            check(entity(LocalCollection.SOURCE_BINDING, key(ref)) == null) { "Reopen the existing source binding" }
+            val metadata = entity(LocalCollection.LIBRARY, key(ref))?.let(::entry) ?: return@transaction null
+            SavedSourceItem(source.ownerKey, SourceMediaItem(account.profileId, null, metadata.ref, "", metadata.title, null,
+                null, null, emptyList(), null, metadata.isAdult, null, null, null, null, null, emptyList()), metadata.unitId, null)
+        }
 
     suspend fun remove(account: AccountScope, ref: MediaRef) = database.transaction(account.profileId) {
         require(ref.sourceRef != null)
