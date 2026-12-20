@@ -29,19 +29,24 @@ internal class NativeRepositoryMetadataClient(private val calls: Call.Factory = 
         return CloudStreamRepositoryFormat.plugins(repository, url, read(url))
     }
 
-    private suspend fun read(url: String): ByteArray {
+    suspend fun mihonCatalog(address: String): MihonRepositoryCatalog {
+        val url = MihonRepositoryFormat.repositoryUrl(address)
+        return MihonRepositoryFormat.catalog(url, read(url, MihonRepositoryFormat.MAX_METADATA))
+    }
+
+    private suspend fun read(url: String, maxBytes: Int = MAX_BYTES): ByteArray {
         val request = Request.Builder().url(url).header("Cache-Control", "no-cache").header("User-Agent", "Anilife Sources").get().build()
         return calls.newCall(request).readCancellable { response ->
             if (response.code != 200 || response.request.url != request.url) throw IOException("Native repository request was refused or redirected")
             val body = response.body
-            if (body.contentLength() > MAX_BYTES) throw IOException("Native repository metadata byte limit")
+            if (body.contentLength() > maxBytes) throw IOException("Native repository metadata byte limit")
             val output = ByteArrayOutputStream()
             body.byteStream().use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
-                    val count = input.read(buffer, 0, minOf(buffer.size, MAX_BYTES - output.size() + 1))
+                    val count = input.read(buffer, 0, minOf(buffer.size, maxBytes - output.size() + 1))
                     if (count == -1) break
-                    if (count <= 0 || count > MAX_BYTES - output.size()) throw IOException("Native repository metadata byte limit")
+                    if (count <= 0 || count > maxBytes - output.size()) throw IOException("Native repository metadata byte limit")
                     output.write(buffer, 0, count)
                 }
             }
