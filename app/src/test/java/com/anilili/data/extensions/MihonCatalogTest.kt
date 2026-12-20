@@ -100,6 +100,9 @@ class MihonCatalogTest {
         assertEquals(listOf("12.25", null), chapters.map { it.ordinal })
         assertEquals(listOf("/chapter/12.25", "/special"), chapters.map { MihonCatalogLocator.chapter(source, it.locator).url })
         assertEquals(api.chapters.first().memo, MihonCatalogLocator.chapter(source, chapters.first().locator).memo)
+        val parent = requireNotNull(MihonCatalogLocator.chapterRequest(source, chapters.first().locator).parent)
+        assertEquals(MihonModelCodec.mangaIdentity(manga()), parent.id)
+        assertEquals("Updated description", parent.manga.description)
         assertFalse(chapters.first().toString().contains("privateContext"))
         assertTrue(runCatching { MihonCatalogLocator.chapter(source("42"), chapters.first().locator) }.isFailure)
     }
@@ -122,5 +125,29 @@ class MihonCatalogTest {
         val group = decodeSourceMediaUnits(origin, first.item.ref, mihonCall(api, source, SourceMethod.CHAPTERS, args(JsonPrimitive(locator))))
         assertNotEquals(first.units.first().unitId, group.single().unitId)
         assertFalse(api.detailsRequested); assertTrue(api.chaptersRequested)
+    }
+
+    @Test fun chapterContextKeepsExactParentMemoWithoutChangingLegacyChapterIdentity() = runBlocking<Unit> {
+        val source = source(); val manga = manga(); val chapter = chapter("/chapter/12.25", 12.25f)
+        val legacy = MihonCatalogLocator.chapter(source, chapter)
+        assertNull(MihonCatalogLocator.chapterRequest(source, legacy).parent)
+        val parent = MihonCatalogLocator.Title("c".repeat(64), manga)
+        val locator = MihonCatalogLocator.chapter(source, chapter, parent)
+        val restored = MihonCatalogLocator.chapterRequest(source, locator)
+        val restoredParent = requireNotNull(restored.parent)
+        assertEquals(manga.memo, restoredParent.manga.memo)
+        assertEquals(parent.id, restoredParent.id)
+        assertEquals(chapter.memo, restored.chapter.memo)
+        assertEquals(chapter.url, restored.chapter.url)
+        val origin = origin(source); val ref = origin.ref(MihonModelCodec.mangaIdentity(manga), MediaKind.MANGA, null)
+        suspend fun unit(value: String) = decodeSourceMediaUnits(origin, ref, buildJsonArray { add(buildJsonObject {
+            put("id", MihonModelCodec.chapterIdentity(chapter)); put("url", value); put("title", chapter.name)
+        }) }).single()
+        assertEquals(unit(legacy).unitId, unit(locator).unitId)
+        val changedParent = extensionJson(locator.toByteArray(Charsets.UTF_8), 8192).let { row ->
+            JsonObject(row + ("parent" to extensionJson(MihonCatalogLocator.title(source("42"), manga).toByteArray(Charsets.UTF_8), 8192)))
+        }
+        assertTrue(runCatching { MihonCatalogLocator.chapterRequest(source, changedParent.toString()) }.isFailure)
+        assertFalse(restored.toString().contains("privateContext"))
     }
 }

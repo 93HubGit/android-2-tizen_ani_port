@@ -1492,7 +1492,7 @@
       "upstreamBlob": "7205a0dd04703cd2136627bcee46269e7004c8a0",
       "originalSha256": "e14cfef66d4e1bda274163f8103ccd1009ea3a08560a4f4b980bda23997fad6b",
       "target": "app/src/main/java/com/anilili/data/extensions/MihonCatalog.kt",
-      "adaptedSha256": "5ae34290120e4fa44bf2974fde01173fbf706b2dd49c76d329932f582d6be641",
+      "adaptedSha256": "009f98fc6ccf14eb3c44a6c2923f6df847935854d97d12344a1170fd01d2b503",
       "adaptation": "Adapt popular/latest/search/default-filter and combined manga/chapter data operations into the existing bounded native catalogue contracts. Keep source-private model memo and exact signed-Long source selection, fractional chapter numbers, original order and stable identities separate from mutable locators. Preserve title identity when details change request URL. No process-global manager, guessed base URL/format, numeric source-ID conversion, eager page/image loading or UI clone. Runtime/image/settings/UI activation remains independently gated."
     }
   ]
