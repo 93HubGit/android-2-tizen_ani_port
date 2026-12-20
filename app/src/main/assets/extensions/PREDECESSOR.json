@@ -38,8 +38,8 @@
       "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
       "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
       "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
-      "adaptedSha256": "75d7bd16c43adeaf09186798b1fce98a36f7683d654ad5b15ec6c97ea2bf66e0",
-      "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424 and settings opener lines425-534. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Invoke the current plugin settings opener with the actual Activity on the main dispatcher inside the owned scope; reject escaped use after unload. Raw callback routing requires a fresh verified dedicated settings process with one immutable profile/package owner. Require exact bundle/class/name/URL selection without the old display-name fallback. Encrypted settings, registry consent and the actual product settings/engine flow remain required; no native sandbox or whole-file parity claim."
+      "adaptedSha256": "97425103386310e6ca5f59902387bb8a5a8d121d90874fb6283bc5e7f55d8be0",
+      "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424 and settings opener lines425-534. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Invoke the current plugin settings opener with the actual Activity on the main dispatcher inside the owned scope; reject escaped use after unload. Raw callback routing requires a fresh verified dedicated settings process with one immutable profile/package owner. Require exact bundle/class/name/URL selection without the old display-name fallback. Encrypted settings, registry consent and the actual product settings/engine flow remain required; no native sandbox or whole-file parity claim. Add typed-engine rejection before CloudStream selector lookup; existing exact selector semantics remain unchanged."
     },
     {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUmVwb01hbmFnZXIua3Q=",
@@ -1437,8 +1437,8 @@
       "upstreamBlob": "85950652862e3e9d6a7bc1a9e2d7b2fa8fb943db",
       "originalSha256": "d41cb06bc5d123acf00b643098f85009981e72089e2db105a71bbff62e6f3bfd",
       "target": "app/src/main/java/com/anilili/data/extensions/MihonArchive.kt",
-      "adaptedSha256": "486a1073c376e159d86b2d02c88f439ce3dc5d6a491b8e0e74663fa4933a84b0",
-      "adaptation": "Reuse exact package/version/feature/class metadata and leading-dot class resolution from the pinned Apache2 loader. Separate immutable archive review from all DEX/injection/execution/consent; validate explicit min/max Android, certificate metadata and exact1.6 tuple without Double rounding or guessed parser-failure SDK claims. Preserve unknown adult flags. Platform metadata and installed fingerprint are revalidated; no runtime/source success claim."
+      "adaptedSha256": "089fe973eead4a0497e36ee35e256702e68dfd40dc72e5b43d80fb98483639ab",
+      "adaptation": "Reuse exact package/version/feature/class metadata and leading-dot class resolution from the pinned Apache2 loader. Separate immutable archive review from all DEX/injection/execution/consent; validate explicit min/max Android, certificate metadata and exact1.6 tuple without Double rounding or guessed parser-failure SDK claims. Preserve unknown adult flags. Platform metadata and installed fingerprint are revalidated; no runtime/source success claim. Validate restored immutable metadata with the same constructor bounds and exact strict codec; restoration grants no consent."
     }
   ],
   "nativeArchiveGuardExtractions": [

@@ -30,6 +30,7 @@ internal class NativeDiscoveryDraft internal constructor(private val code: Nativ
 }
 
 internal fun discoverCloudStreamSources(code: NativePackageCode, providers: List<MainAPI>, settings: Boolean): NativeDiscoveryDraft {
+    require(code.engine == "cloudstream")
     require(providers.size in 1..128)
     val sources = providers.map { provider ->
         val selector = NativeCloudStreamSelector(provider.javaClass.name, provider.name,

@@ -36,12 +36,13 @@ internal class MihonExtensionOffer(
     sources: List<MihonSourceOffer>,
 ) {
     val sources = sources.toList()
-    val packageKey = mihonIdentity("mihon-package-v1", repositoryUrl, packageName)
+    val packageKey = mihonPackageKey(repositoryUrl, packageName)
     val offerKey = mihonIdentity("mihon-offer-v1", packageKey, metadataSha256)
     override fun toString() = "MihonExtensionOffer"
 }
 
 private fun mihonIdentity(vararg values: String) = extensionSha256(extensionCanonical(JsonArray(values.map(::JsonPrimitive))))
+internal fun mihonPackageKey(repositoryUrl: String, packageName: String) = mihonIdentity("mihon-package-v1", repositoryUrl, packageName)
 
 /** Legacy Tachiyomi arrays and current Keiyoushi envelopes share one bounded, non-executing intake. */
 internal object MihonRepositoryFormat {

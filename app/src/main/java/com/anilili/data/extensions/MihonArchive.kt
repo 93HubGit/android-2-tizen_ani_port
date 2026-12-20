@@ -47,6 +47,16 @@ internal class MihonArchive(val artifact: NativeExtensionArtifact, val packageNa
     val minSdk: Int, val maxSdk: Int?, signers: List<String>) {
     val classes = classes.toList()
     val signers = signers.toList()
+    init {
+        require(packageName.length in 1..255 && Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+").matches(packageName))
+        require(versionCode > 0 && versionName.length in 1..128 && versionName.none { it < ' ' || it == '\u007f' })
+        require(library.supported)
+        require(classes.size in 1..128 && classes.distinct().size == classes.size && classes.all {
+            it.length in 1..512 && Regex("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*").matches(it)
+        })
+        require(minSdk in 1..10_000 && (maxSdk == null || maxSdk in minSdk..10_000))
+        require(signers.size in 1..8 && signers.distinct().size == signers.size && signers.all(EXTENSION_HASH::matches))
+    }
     val fingerprint get() = extensionSha256(extensionCanonical(buildJsonObject {
         put("sha256", artifact.sha256); put("bytes", artifact.bytes); put("package", packageName)
         put("code", versionCode); put("version", versionName); put("library", library.toString())
@@ -55,6 +65,30 @@ internal class MihonArchive(val artifact: NativeExtensionArtifact, val packageNa
         put("signers", JsonArray(signers.sorted().map(::JsonPrimitive)))
     }))
     override fun toString() = "MihonArchive"
+}
+
+/** Persist exactly the reviewed immutable metadata; restoring it never grants code consent. */
+internal object MihonArchiveCodec {
+    fun encode(value: MihonArchive) = buildJsonObject {
+        put("bytes", value.artifact.bytes); put("sha256", value.artifact.sha256); put("package", value.packageName)
+        put("versionCode", value.versionCode); put("versionName", value.versionName); put("library", value.library.toString())
+        put("classes", JsonArray(value.classes.map(::JsonPrimitive))); put("adult", value.adult)
+        put("minSdk", value.minSdk); put("maxSdk", value.maxSdk?.let(::JsonPrimitive) ?: JsonNull)
+        put("signers", JsonArray(value.signers.map(::JsonPrimitive)))
+    }
+    fun decode(value: JsonObject): MihonArchive {
+        value.fields("bytes", "sha256", "package", "versionCode", "versionName", "library", "classes", "adult", "minSdk", "maxSdk", "signers")
+        val adult = value.getValue("adult").let { raw ->
+            if (raw == JsonNull) null else requireNotNull((raw as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull)
+        }
+        return MihonArchive(NativeExtensionArtifact(value.getValue("bytes").extensionInteger(1, MAX_NATIVE_EXTENSION_BYTES),
+            value.getValue("sha256").extensionString(64, EXTENSION_HASH)), value.getValue("package").extensionString(255),
+            value.getValue("versionCode").extensionInteger(1, Int.MAX_VALUE.toLong()).toInt(), value.getValue("versionName").extensionString(128),
+            MihonLibraryVersion.parse(value.getValue("library").extensionString(32)), value.getValue("classes").extensionStrings(128, 1, 512),
+            adult, value.getValue("minSdk").extensionInteger(1, 10_000).toInt(), value.getValue("maxSdk").let {
+                if (it == JsonNull) null else it.extensionInteger(1, 10_000).toInt()
+            }, value.getValue("signers").extensionStrings(8, 1, 64))
+    }
 }
 
 /** No DEX/class loading during review; the shared file owner verifies immutable bytes first. */

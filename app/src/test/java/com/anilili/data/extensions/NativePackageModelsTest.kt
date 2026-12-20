@@ -32,6 +32,17 @@ class NativePackageModelsTest {
         assertNotEquals(source(code(repo = "https://fork.example/repo.json")).sourceId, before.sourceId)
     }
 
+    @Test fun existingCloudStreamCodeSourceAndOwnerBytesKeepTheirOriginalGoldenHashes() {
+        val code = code(); val source = source(code)
+        assertEquals("b1156f56ed37c7604e3c686feb394ac35e18ab8b61eea177f88325f6194cd321", code.packageKey)
+        assertEquals("843ed49abe10da1d353b1267f0fbf347b59a668c9635c833aaf83973827dff37", code.snapshotSha256)
+        assertEquals("3bc30ed54a094ccf9873294e5e8a00bfd80d586ad56e9f7d57cabc7958ecd55e", extensionSha256(extensionCanonical(NativePackageCodec.source(source))))
+        assertEquals("732a6be7fb3cd01c5f5b1612bc5c5ab83569d44438224dbd5fffddc07a4873d0", source.sourceId)
+        assertEquals("a0544ca4c745d73792ec57814ca8e547e8cfbfbf74972600055eddae985004e3", source.ownerKey)
+        assertFalse(NativePackageCodec.source(source).containsKey("engine"))
+        assertFalse(NativePackageCodec.code(code).containsKey("mihon"))
+    }
+
     @Test fun multipleInstancesOfOneClassNeedExplicitStableDiscrimination() {
         val code = code(); val sub = source(code, "Sub", "sub"); val dub = source(code, "Dub", "dub")
         assertNotEquals(sub.sourceId, dub.sourceId)

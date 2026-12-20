@@ -344,7 +344,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
             require(hashes[ownerKey]?.extensionString(64, EXTENSION_HASH) == sourceRow.third)
             configuration = it.number("configuration_revision", 0)
         }
-        require(source.nativeVersion == code.nativeVersion)
+        require(source.nativeVersion == code.nativeVersion && source.engine == code.engine)
         query("extension_native_code_grants", null, "profile_id=? AND package_key=? AND code_sha256=?",
             arrayOf(profile, code.packageKey, code.snapshotSha256), null, null, null).use { require(it.moveToFirst()) { "Native executable code has not been approved for this profile" } }
         val installation = InstalledExtensionSource(ownerKey, code.repositoryUrl, source.identity, source.name, source.version, source.versionCode,
