@@ -190,6 +190,9 @@ class SearchViewModel : ViewModel() {
     val studioSuggestions = _studioSuggestions.asStateFlow()
     private val _isStudioLookupLoading = MutableStateFlow(false)
     val isStudioLookupLoading = _isStudioLookupLoading.asStateFlow()
+    private val _studioLookupError = MutableStateFlow<String?>(null)
+    val studioLookupError = _studioLookupError.asStateFlow()
+    private var studioLookupGeneration = 0L
 
     private var searchJob: Job? = null
     /** What the grid's pages are being fetched for: [appliedFilters], unless spelling corrected it. */
@@ -401,34 +404,44 @@ class SearchViewModel : ViewModel() {
     )
 
     fun onStudioQueryChange(value: String) {
+        resetStudioLookup()
         studioQuery = value
         if (filters.studioId != null && value.trim() != filters.studioName) {
             update(filters.copy(studioId = null, studioName = null))
         }
+        val term = value.trim()
+        if (term.length < 2 || term == filters.studioName) return
+        val generation = studioLookupGeneration
+        _isStudioLookupLoading.value = true
+        studioLookupJob = viewModelScope.launch {
+            try {
+                delay(250)
+                val matches = repo.searchStudios(term)
+                if (generation == studioLookupGeneration) _studioSuggestions.value = matches
+            } catch (failure: Exception) {
+                failure.rethrowIfCancellation()
+                if (generation == studioLookupGeneration) _studioLookupError.value = "Studio search could not be loaded. Please retry."
+            } finally {
+                if (generation == studioLookupGeneration) _isStudioLookupLoading.value = false
+            }
+        }
+    }
+
+    fun retryStudioLookup() = onStudioQueryChange(studioQuery)
+
+    private fun resetStudioLookup() {
+        studioLookupGeneration++
         studioLookupJob?.cancel()
         _studioSuggestions.value = emptyList()
         _isStudioLookupLoading.value = false
-        val term = value.trim()
-        if (term.length < 2 || term == filters.studioName) return
-        studioLookupJob = viewModelScope.launch {
-            delay(250)
-            _isStudioLookupLoading.value = true
-            val matches = runCatching { repo.searchStudios(term) }.getOrElse {
-                it.rethrowIfCancellation()
-                emptyList()
-            }
-            if (studioQuery.trim() == term) _studioSuggestions.value = matches
-            _isStudioLookupLoading.value = false
-        }
+        _studioLookupError.value = null
     }
 
     fun selectStudio(studio: StudioNode) {
         val name = studio.name?.trim().orEmpty()
         if (studio.id <= 0 || name.isEmpty()) return
-        studioLookupJob?.cancel()
+        resetStudioLookup()
         studioQuery = name
-        _studioSuggestions.value = emptyList()
-        _isStudioLookupLoading.value = false
         update(filters.copy(studioId = studio.id, studioName = name), delayMs = 0)
     }
 
@@ -437,10 +450,8 @@ class SearchViewModel : ViewModel() {
     }
 
     fun clearStudio() {
-        studioLookupJob?.cancel()
+        resetStudioLookup()
         studioQuery = ""
-        _studioSuggestions.value = emptyList()
-        _isStudioLookupLoading.value = false
         update(filters.copy(studioId = null, studioName = null), delayMs = 0)
     }
 
@@ -464,18 +475,14 @@ class SearchViewModel : ViewModel() {
     }
 
     fun clearFilters() {
-        studioLookupJob?.cancel()
+        resetStudioLookup()
         studioQuery = ""
-        _studioSuggestions.value = emptyList()
-        _isStudioLookupLoading.value = false
         update(DiscoverFilters(query = filters.query))
     }
 
     fun clearAll() {
-        studioLookupJob?.cancel()
+        resetStudioLookup()
         studioQuery = ""
-        _studioSuggestions.value = emptyList()
-        _isStudioLookupLoading.value = false
         clearTitleSuggestions()
         update(DiscoverFilters())
     }

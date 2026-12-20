@@ -1673,6 +1673,7 @@ private fun FilterSheet(
     val device = LocalAppDeviceProfile.current
     val studioSuggestions by vm.studioSuggestions.collectAsState()
     val studioLookupLoading by vm.isStudioLookupLoading.collectAsState()
+    val studioLookupError by vm.studioLookupError.collectAsState()
     val resultTotal by vm.resultTotal.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -1940,7 +1941,15 @@ private fun FilterSheet(
                         shape = RoundedCornerShape(10.dp),
                     )
                 }
-                if (studioSuggestions.isNotEmpty()) {
+                if (studioLookupError != null) {
+                    Text(studioLookupError.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                    val retryStudioFocus = rememberFocusFill()
+                    TextButton(onClick = vm::retryStudioLookup,
+                        modifier = Modifier.focusFill(retryStudioFocus, RoundedCornerShape(8.dp))) { Text("Retry studio search") }
+                } else if (studioLookupLoading && device.isTv) {
+                    Text("Finding studios...", style = MaterialTheme.typography.bodySmall)
+                } else if (studioSuggestions.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         studioSuggestions.forEach { studio ->
                             val name = studio.name ?: return@forEach
@@ -1960,6 +1969,8 @@ private fun FilterSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                } else if (!studioLookupLoading && vm.studioQuery.trim().length >= 2) {
+                    Text("No animation studios matched. Try another name.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
