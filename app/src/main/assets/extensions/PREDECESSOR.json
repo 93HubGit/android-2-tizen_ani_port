@@ -1473,5 +1473,16 @@
       "adaptedSha256": "d2a13a8e01ba40ab045fc1fcb1e68ed6cd16bd3bcaea6ee0555b9f2880dd9dcd",
       "adaptation": "Reuse the existing Anilife immutable code pin, Android optimized-cache recovery receipt, classloader ownership, original authority checks and scoped cleanup flow. Mihon needs no CloudStream process-global registry snapshot; serialize managed loads for the existing recovery owner and route SDK dependencies through the original coroutine binding. Repository GPL3 covers Anilife integration; upstream Apache notice retained."
     }
+  ],
+  "mihonModelPorts": [
+    {
+      "node": "R1-8d01f50e7fc945c4",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvbWlob24vTWlob25Kc29uLmt0",
+      "upstreamBlob": "8b7b9be7adb1aaec78e68620db84bc29efed4bf3",
+      "originalSha256": "5bf056719212e4a8fad46056e50e8582e0d79fe69d965a9e1fa8400d085ce8b4",
+      "target": "app/src/main/java/com/anilili/data/extensions/MihonModelCodec.kt",
+      "adaptedSha256": "eb46bedd836126af5315c1f2fb7dda36961839d510abfe5c6fea31ae84941016",
+      "adaptation": "Adapt pinned Apache2 manga/chapter field conversion to bounded private Kotlin JSON locators and exact Source1.6 reconstruction. Retain source-private memo, initialized/update strategy, fractional or unknown Float chapter numbers and exact numeric literals; reject malformed or oversized state without truncation or invented identifiers. Separate immutable original-URL/scanlator identity from changing metadata. No global memo store, title-format guess, product activation or provider compatibility claim."
+    }
   ]
 }
