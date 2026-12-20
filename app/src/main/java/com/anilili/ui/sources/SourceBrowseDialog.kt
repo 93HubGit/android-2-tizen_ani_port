@@ -150,6 +150,11 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     }
                     detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
                     detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
+                    detail.contentClassification?.let { rating -> item {
+                        Text("Content rating: ${rating.label}${rating.region?.let { " ($it)" }.orEmpty()} · ${rating.source}",
+                            Modifier.focusHighlight().focusable(), style = MaterialTheme.typography.bodyMedium)
+                        rating.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
                     if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
                     items(sourceTitleAudioChoices(detail.item), key = { "audio:${it.category}" }) { choice ->

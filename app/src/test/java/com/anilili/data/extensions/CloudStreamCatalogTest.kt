@@ -5,10 +5,6 @@ package com.anilili.data.extensions
 import android.app.Application
 import com.anilili.data.model.MediaKind
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.LoadResponse.Companion.addAniListId
-import com.lagradost.cloudstream3.LoadResponse.Companion.addMalId
-import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
-import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -143,17 +139,19 @@ class CloudStreamCatalogTest {
         assertEquals("opaque-native-data", CloudStreamLocator.unit(requireNotNull(second.units).single().locator))
     }
 
-    @Test fun detailRetainsCastVoiceAndUnverifiedTrackerClaimsWithoutAdoptingForeignRecommendations() = runBlocking<Unit> {
+    @Test fun detailRetainsCastAndVoiceWithoutAdoptingForeignRecommendationsOrTrackerClaims() = runBlocking<Unit> {
         val api = object : MainAPI() {
             override var name = "Fixture"
             override suspend fun load(url: String): LoadResponse = newMovieLoadResponse("Film", url, TvType.AnimeMovie, "video-data") {
+                contentRating = "TV-14"
                 actors = listOf(ActorData(Actor("Character", "https://images.example/character.png"), ActorRole.Main,
                     "Lead role", Actor("Voice actor", "https://images.example/voice.png")))
                 val foreign = object : MainAPI() { override var name = "Another provider" }
                 recommendations = listOf(newMovieSearchResponse("Related anime film", "https://source.example/related", TvType.AnimeMovie),
                     foreign.newMovieSearchResponse("Foreign source", "https://foreign.example/title", TvType.AnimeMovie),
                     newMovieSearchResponse("Unclassified", "https://source.example/unknown", TvType.AnimeMovie).apply { type = null })
-                addAniListId(123); addMalId(456); addImdbId("tt1234567"); addTMDbId("789")
+                // Raw SDK tracker claims have no reviewed Anilife mapping in this RC scope.
+                syncData["unreviewed-tracker-claim"] = "123"
             }
         }
         val detail = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments()))
@@ -167,9 +165,12 @@ class CloudStreamCatalogTest {
         assertEquals("https://source.example/related", CloudStreamLocator.title(related.locator).request)
         assertEquals(detail.item.ref.sourceRef!!.providerId, related.ref.sourceRef!!.providerId)
         assertEquals(2L, detail.omittedRecommendations)
-        assertEquals(setOf("anilist:anime", "mal:anime", "imdb", "tmdb:movie"), detail.item.claimedAliases.map { it.namespace }.toSet())
-        assertTrue(detail.item.claimedAliases.none { it.verified }); assertTrue(detail.item.ref.aliases.isEmpty())
+        assertTrue(detail.item.claimedAliases.isEmpty()); assertTrue(detail.item.ref.aliases.isEmpty())
         assertEquals("video-data", CloudStreamLocator.unit(detail.units!!.single().locator))
+        assertEquals("TV-14", detail.contentClassification!!.label)
+        assertEquals("Fixture", detail.contentClassification.source)
+        assertEquals("source-reported", detail.contentClassification.scheme)
+        assertNull(detail.contentClassification.region)
     }
 
     @Test fun animeSubDubSelectionAndSeasonOrderingPreserveEveryRequestedUnit() = runBlocking<Unit> {

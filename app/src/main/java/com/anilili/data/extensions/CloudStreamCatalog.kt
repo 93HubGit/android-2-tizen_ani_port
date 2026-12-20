@@ -3,10 +3,6 @@
 package com.anilili.data.extensions
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.LoadResponse.Companion.getAniListId
-import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
-import com.lagradost.cloudstream3.LoadResponse.Companion.getImdbId
-import com.lagradost.cloudstream3.LoadResponse.Companion.getTMDbId
 import com.lagradost.cloudstream3.utils.DrmExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkPlayList
@@ -58,6 +54,7 @@ internal suspend fun cloudStreamCall(api: MainAPI, source: NativeSourceDescripti
                 response.posterUrl?.let { put("cover", it) }; response.posterHeaders?.let { put("coverHeaders", headers(it)) }
                 response.backgroundPosterUrl?.let { put("banner", it); response.posterHeaders?.let { values -> put("bannerHeaders", headers(values)) } }
                 response.plot?.let { put("description", it) }; response.tags?.let { put("genres", JsonArray(it.map(::JsonPrimitive))) }
+                response.contentRating?.takeIf { it.length <= 256 }?.let { put("contentRating", it) }
                 response.score?.let { put("score", it.toDouble(100)) }
                 if (response is AnimeLoadResponse) {
                     response.engName?.let { put("englishTitle", it) }
@@ -74,12 +71,6 @@ internal suspend fun cloudStreamCall(api: MainAPI, source: NativeSourceDescripti
                 }
                 put("recommendations", cataloguePage(owned, false, source).getValue("items"))
                 put("omittedRecommendations", related.size - owned.size)
-                response.getAniListId()?.toLongOrNull()?.takeIf { it in 1..MAX_EXTENSION_INTEGER }?.let { put("anilistId", it) }
-                response.getMalId()?.toLongOrNull()?.takeIf { it in 1..MAX_EXTENSION_INTEGER }?.let { put("malId", it) }
-                response.getTMDbId()?.toLongOrNull()?.takeIf { it in 1..MAX_EXTENSION_INTEGER }?.let { put("tmdbId", it) }
-                when (response.type) { TvType.Movie, TvType.AnimeMovie -> put("tmdbIsTv", false)
-                    TvType.TvSeries, TvType.Anime -> put("tmdbIsTv", true); else -> Unit }
-                response.getImdbId()?.takeIf { Regex("tt[0-9]{7,10}").matches(it) }?.let { put("imdbId", it) }
                 put("episodes", episodes)
             }
         }

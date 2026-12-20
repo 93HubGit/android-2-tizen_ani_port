@@ -1450,7 +1450,9 @@ private fun TrailerCard(trailer: Trailer) {
 
 @Composable
 private fun MetadataCard(info: Media) {
+    val classification by rememberContentClassification(info)
     val rows = listOfNotNull(
+        classification?.let { "Content rating (${it.source})" to listOfNotNull(it.label, it.region).joinToString(" · ") },
         info.startDate.display()?.let { "Start date" to it },
         info.endDate.display()?.let { "End date" to it },
         info.season?.pretty()?.let { "Season" to it },

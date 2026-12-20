@@ -53,6 +53,21 @@ class SourceCatalogResultsTest {
         invalid.forEach { assertTrue(runCatching { decodeSourceMediaDetail(origin, it) }.exceptionOrNull() is InvalidSourceCatalogResult) }
     }
 
+    @Test fun contentClassificationIsAttributedToTheCurrentSourceAndNeverInventedFromOtherMetadata() = runBlocking<Unit> {
+        val basic = JsonObject(item() + mapOf("isAdult" to JsonPrimitive(true), "score" to JsonPrimitive(99),
+            "genres" to JsonArray(listOf(JsonPrimitive("Horror")))))
+        assertNull(decodeSourceMediaDetail(origin(), basic).contentClassification)
+        val rated = decodeSourceMediaDetail(origin(), JsonObject(basic + mapOf("contentRating" to JsonPrimitive("Teen"),
+            "contentRatingRegion" to JsonPrimitive("US"), "ratingSource" to JsonPrimitive("Forged authority"))))
+        assertEquals("Teen", rated.contentClassification!!.label)
+        assertEquals("Fixture", rated.contentClassification.source); assertEquals("US", rated.contentClassification.region)
+        assertEquals("source-reported", rated.contentClassification.scheme)
+        for (bad in listOf(JsonPrimitive("x".repeat(257)), JsonPrimitive(18), JsonPrimitive("TV-14\nInjected"), JsonNull)) {
+            val detail = decodeSourceMediaDetail(origin(), JsonObject(basic + ("contentRating" to bad)))
+            assertNull(detail.contentClassification); assertTrue(detail.item.isAdult == true)
+        }
+    }
+
     @Test fun animeFilmAndSpecialClassificationSurvivesDecodingAndModeFiltering() = runBlocking<Unit> {
         for (format in listOf("MOVIE", "OVA", "SPECIAL")) {
             val raw = JsonObject(item(kind = "anime") + ("format" to JsonPrimitive(format)))

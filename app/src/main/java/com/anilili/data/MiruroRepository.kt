@@ -1279,6 +1279,18 @@ class MiruroRepository(
         choices.distinctBy { it.url }
     }
 
+    /** Exact MAL-id advisory, with shorter absence caching and no stale classification on outage. */
+    suspend fun contentClassification(media: Media): com.anilili.data.model.ContentClassification? {
+        val malId = media.idMal?.takeIf { it > 0 } ?: return null
+        return backgroundMetadataGate.withPermit {
+            cache.getOrFetch("content-rating:mal:$malId:v1", com.anilili.data.model.ContentClassification.serializer().nullable,
+                ttlMs = OPTIONS_TTL, staleForMs = 0, maxAgeMs = OPTIONS_TTL,
+                ttlMsFor = { if (it == null) 6 * 60 * 60 * 1000L else OPTIONS_TTL }) {
+                jikan.contentClassification(malId)
+            }
+        }
+    }
+
     /**
      * A landscape picture for the TV hero, or null where the title has none and keeps its poster.
      *

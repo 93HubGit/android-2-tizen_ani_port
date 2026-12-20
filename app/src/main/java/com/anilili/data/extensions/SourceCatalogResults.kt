@@ -20,7 +20,8 @@ internal class SourceCastMember(val name: String, val role: String?, val image: 
 }
 internal class SourceMediaDetail(val item: SourceMediaItem, val description: String?, val author: String?, val artist: String?,
     val units: List<SourceMediaUnit>?, val cast: List<SourceCastMember> = emptyList(),
-    val recommendations: List<SourceMediaItem> = emptyList(), val omittedRecommendations: Long = 0) {
+    val recommendations: List<SourceMediaItem> = emptyList(), val omittedRecommendations: Long = 0,
+    val contentClassification: ContentClassification? = null) {
     override fun toString(): String = "SourceMediaDetail"
 }
 internal class SourceMediaUnit(val profileId: String, val configurationSha256: String?, val media: MediaRef, val unitId: String, val locator: String, val title: String,
@@ -155,7 +156,10 @@ internal suspend fun decodeSourceMediaDetail(origin: SourceCatalogOrigin, value:
     val recommendations = row["recommendations"]?.takeUnless { it == JsonNull }?.extensionArray(300)
         ?.map { mediaItem(origin, it) }?.distinctBy { it.ref.target }.orEmpty()
     SourceMediaDetail(item, row.sourceText("description", 128 * 1024), row.sourceText("author", 4096), row.sourceText("artist", 4096),
-        units?.let { decodeSourceMediaUnits(origin, item.ref, it) }, cast, recommendations, row.sourceCount("omittedRecommendations") ?: 0)
+        units?.let { decodeSourceMediaUnits(origin, item.ref, it) }, cast, recommendations, row.sourceCount("omittedRecommendations") ?: 0,
+        reportedContentClassification((row["contentRating"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+            origin.source.name, "source-reported",
+            (row["contentRatingRegion"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull))
 }
 
 internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: MediaRef, value: JsonElement): List<SourceMediaUnit> = decodeCatalog {
