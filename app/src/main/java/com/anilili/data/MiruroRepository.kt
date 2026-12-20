@@ -1136,6 +1136,7 @@ class MiruroRepository(
                     hideAdult = hideAdult,
                     dubbedIds = if (filters.dubbedOnly) DubIndex.ids else emptySet(),
                     excludedIds = watchedIds,
+                    refreshStudio = force && page == 1,
                 )
             }
         } catch (e: Exception) {

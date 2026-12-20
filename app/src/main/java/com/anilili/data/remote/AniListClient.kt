@@ -2,12 +2,13 @@ package com.anilili.data.remote
 
 import com.anilili.data.auth.AccountService
 import com.anilili.data.auth.AuthManager
+import com.anilili.data.auth.TrackerRequestContext
+import com.anilili.data.auth.withTrackerSession
 import com.anilili.data.model.GqlMediaListResponse
 import com.anilili.data.model.GqlDiscoverOptionsResponse
 import com.anilili.data.model.GqlMediaResponse
 import com.anilili.data.model.GqlPageResponse
 import com.anilili.data.model.GqlRecommendationsResponse
-import com.anilili.data.model.GqlStudioPageResponse
 import com.anilili.data.model.GqlViewerResponse
 import com.anilili.data.model.GqlViewerFavouritesResponse
 import com.anilili.data.model.GqlViewerOptionsResponse
@@ -55,7 +56,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * AniList GraphQL metadata client. Ports the query set from MiruroAPI's anilist.js.
@@ -81,7 +81,7 @@ class AniListClient(
     @Volatile private var rateRemaining = UNKNOWN_RATE_REMAINING
     @Volatile private var rateResetMs = 0L
     @Volatile private var rateLimit = DEFAULT_RATE_LIMIT
-    private val studioMediaIdCache = ConcurrentHashMap<Int, List<Int>>()
+    private val studioMediaCatalog = StudioMediaCatalog(post = { query, variables -> post(query, variables) })
 
     /** Reserve the next request slot, spacing bursts and backing off as the budget nears zero. */
     private suspend fun awaitRateSlot() {
@@ -225,7 +225,15 @@ class AniListClient(
         dubbedIds: Set<Int> = emptySet(),
         /** Titles to leave out — [DiscoverFilters.hideWatched]'s answer, sent as `id_not_in`. */
         excludedIds: Set<Int> = emptySet(),
+        refreshStudio: Boolean = false,
     ): MediaPage {
+        // Keep studio membership and the resulting catalogue query in the same original session.
+        // Re-entry is bounded: withTrackerSession installs the context before calling this again.
+        if (filters.studioId != null && currentCoroutineContext()[TrackerRequestContext] == null) {
+            return withTrackerSession(AccountService.captureSession()) {
+                discover(filters, page, perPage, hideAdult, dubbedIds, excludedIds, refreshStudio)
+            }
+        }
         val gql = """
             query (
               ${'$'}search: String,
@@ -279,7 +287,10 @@ class AniListClient(
               }
             }
         """.trimIndent()
-        val studioMediaIds = filters.studioId?.takeIf { it > 0 }?.let { mediaIdsForStudio(it) }
+        val studioMediaIds = filters.studioId?.takeIf { it > 0 }?.let { studioId ->
+            val owner = requireNotNull(currentCoroutineContext()[TrackerRequestContext])
+            studioMediaCatalog.ids(studioId, scope = owner.session, refresh = refreshStudio, requireCurrent = owner::requireCurrent)
+        }
         if (filters.studioId != null && studioMediaIds.isNullOrEmpty()) {
             return MediaPage(items = emptyList(), hasNextPage = false, page = page)
         }
@@ -327,40 +338,6 @@ class AniListClient(
         return queryPage(gql, vars, page)
     }
 
-    /**
-     * AniList has no studio argument on Page.media. Resolve a studio's media IDs through its
-     * connection once, then use Page.media's id_in so every other Browse filter remains server-side.
-     * Twenty 25-item aliases match AniList's public 500-result pagination ceiling in one request.
-     */
-    private suspend fun mediaIdsForStudio(studioId: Int): List<Int> {
-        studioMediaIdCache[studioId]?.let { return it }
-        val pageFields = (1..MAX_STUDIO_MEDIA_PAGES).joinToString("\n") { page ->
-            "p$page: media(page: $page, perPage: $STUDIO_MEDIA_PAGE_SIZE) { nodes { id } }"
-        }
-        val gql = """
-            query (${'$'}studioId: Int) {
-              Studio(id: ${'$'}studioId) {
-                $pageFields
-              }
-            }
-        """.trimIndent()
-        val vars = buildJsonObject { put("studioId", studioId) }
-        val root = json.parseToJsonElement(post(gql, vars)).jsonObject
-        val data = root["data"] as? JsonObject
-        val studio = data?.get("Studio") as? JsonObject
-        val ids = (1..MAX_STUDIO_MEDIA_PAGES)
-            .flatMap { page ->
-                val connection = studio?.get("p$page") as? JsonObject
-                val nodes = connection?.get("nodes") as? JsonArray
-                nodes.orEmpty().mapNotNull { node ->
-                    (node as? JsonObject)?.get("id")?.jsonPrimitive?.intOrNull
-                }
-            }
-            .distinct()
-        studioMediaIdCache.putIfAbsent(studioId, ids)
-        return studioMediaIdCache[studioId].orEmpty()
-    }
-
     /** Studio suggestions for Browse. AniList media filtering requires the selected studio ID. */
     suspend fun searchStudios(query: String, perPage: Int = 12): List<StudioNode> = withContext(Dispatchers.IO) {
         val term = query.trim()
@@ -380,9 +357,7 @@ class AniListClient(
             put("search", term)
             put("perPage", perPage.coerceIn(1, 25))
         }
-        json.decodeFromString(GqlStudioPageResponse.serializer(), post(gql, vars))
-            .data?.page?.studios.orEmpty()
-            .filter { it.id > 0 && it.isAnimationStudio && !it.name.isNullOrBlank() }
+        studioSuggestionsFromResponse(json, post(gql, vars))
     }
 
     /** AniList-owned genre and tag catalog, filtered using the user's adult-content setting. */
@@ -1435,8 +1410,6 @@ class AniListClient(
             setOf("CURRENT", "REPEATING", "PLANNING", "PAUSED", "COMPLETED", "DROPPED")
         /** AniList recommends across media types; these formats mark the ones we cannot play. */
         private val READING_FORMATS = setOf("MANGA", "NOVEL", "ONE_SHOT")
-        private const val MAX_STUDIO_MEDIA_PAGES = 20
-        private const val STUDIO_MEDIA_PAGE_SIZE = 25
         private const val MAX_RATE_LIMIT_RETRIES = 2
         private const val DEFAULT_RETRY_AFTER_SECONDS = 10L
         private const val MAX_FAVOURITE_PAGES = 40
