@@ -79,6 +79,7 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
         active.map { it.second }.distinct().forEach { it.cancel() }
         active.forEach { try { it.first.close() } catch (_: Exception) { } }
         client.connectionPool.evictAll()
+        client.dispatcher.executorService.shutdown()
         context.release(this)
     }
     private companion object {

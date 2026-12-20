@@ -80,6 +80,7 @@ class NativeSourceNetworkTest {
         val response = call.execute()
         assertEquals('f'.code, response.body.byteStream().read())
         source.close(); assertTrue(bodyClosed); network.close()
+        assertTrue(network.client.dispatcher.executorService.isShutdown)
         assertTrue(call.isCanceled())
         assertTrue(runCatching { response.body.byteStream().read() }.exceptionOrNull() is IOException)
         assertTrue(runCatching { routed.newCall(Request.Builder().url(url).build()).execute() }.isFailure)
