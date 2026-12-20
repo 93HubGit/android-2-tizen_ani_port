@@ -144,6 +144,11 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
                     if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
+                    items(sourceTitleAudioChoices(detail.item), key = { "audio:${it.category}" }) { choice ->
+                        MidnightSettingRow("${choice.label} · ${choice.count} episodes",
+                            description = if (choice.category == state.audioCategory) "Selected for this title" else null,
+                            enabled = !state.busy && choice.count > 0, onClick = { vm.audioCategory(choice.category) })
+                    }
                     if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
                 }
                 state.units?.let { units ->

@@ -50,12 +50,22 @@ internal data class SourceBrowseState(
     val homeSections: List<SourceHomeSection> = emptyList(), val homeSection: SourceHomeSection? = null,
     val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
+    val audioCategory: String? = null,
     val reader: SourceNovelReaderState? = null,
     val imageReader: SourceImageReaderState? = null,
     val video: SourceVideoState? = null,
     val message: String? = null,
     val saveFailed: Boolean = false,
 )
+
+internal data class SourceTitleAudioChoice(val category: String, val label: String, val count: Long)
+internal fun sourceTitleAudioChoices(item: SourceMediaItem): List<SourceTitleAudioChoice> =
+    if (item.ref.kind != MediaKind.ANIME) emptyList() else listOfNotNull(
+        item.subCount?.let { SourceTitleAudioChoice("sub", "Sub", it) },
+        item.dubCount?.let { SourceTitleAudioChoice("dub", "Dub", it) })
+
+internal fun SourceBrowseState.sourceAudioCategory(preferDub: Boolean): String =
+    audioCategory ?: if (preferDub) "dub" else "sub"
 
 internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hideAdult: Boolean,
     selection: com.anilili.data.settings.ContentSelection? = null): SourceBrowseState {
@@ -170,6 +180,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             }
             resultStamp = snapshot
             _state.value = before.copy(detailsOpen = true, detail = resume.detail, units = resume.units, video = resume.video,
+                audioCategory = if (resume.video.preferredDub) "dub" else "sub",
                 reader = null, imageReader = null, busy = false, saveFailed = videoProgress.saveFailed.value,
                 message = if (videoProgress.saveFailed.value) "Playback position could not be saved. Check available storage and try again." else null)
         }
@@ -239,6 +250,7 @@ internal class SourceBrowseViewModel(private val owner: String,
                 _state.value.imageReader?.close()
                 _state.value.reader?.images?.close()
                 _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
+                    audioCategory = null,
                     reader = null, imageReader = null, video = null, submittedQuery = query) }
             }
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
@@ -264,13 +276,14 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (resultStamp != stamp()) { refresh(); return }
         _state.update { it.copy(detailsOpen = true, detail = null, units = null) }
         launch("Details could not be loaded. Return to the results or refresh the source catalogue.") { epoch, snapshot ->
-            val detail = catalogue.detail(owner, route, item, if (SettingsStore.preferDub.value) "dub" else "sub")
+            val category = if (SettingsStore.preferDub.value) "dub" else "sub"
+            val detail = catalogue.detail(owner, route, item, category)
             check(!SettingsStore.hideAdultContent.value || detail.item.isAdult == false)
             if (!current(epoch, snapshot)) return@launch
             val units = if (resumeUnitId != null && detail.units == null)
-                catalogue.units(owner, route, detail.item, if (SettingsStore.preferDub.value) "dub" else "sub") else detail.units
+                catalogue.units(owner, route, detail.item, category) else detail.units
             if (!current(epoch, snapshot)) return@launch
-            _state.update { it.copy(detail = detail, units = units, busy = false) }
+            _state.update { it.copy(detail = detail, units = units, audioCategory = category, busy = false) }
             if (resumeUnitId != null) {
                 val unit = sourceResumeUnit(units.orEmpty(), detail.item, resumeUnitId)
                 if (unit == null) _state.update { it.copy(message = "The saved episode or chapter is no longer available. Choose from this source's current list; your saved position is unchanged.") }
@@ -282,10 +295,27 @@ internal class SourceBrowseViewModel(private val owner: String,
             }
         }
     }
+    fun audioCategory(category: String) {
+        val before = _state.value
+        val item = before.detail?.item ?: return
+        if (before.busy || resultStamp != stamp() || category == before.sourceAudioCategory(SettingsStore.preferDub.value) ||
+            sourceTitleAudioChoices(item).none { it.category == category && it.count > 0 }) return
+        captureVideoPosition()
+        launch("This audio's episode list could not be loaded. Your previous selection and saved position are unchanged.") { epoch, snapshot ->
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            val detail = catalogue.detail(owner, route, item, category)
+            check(!SettingsStore.hideAdultContent.value || detail.item.isAdult == false)
+            if (!current(epoch, snapshot)) return@launch
+            val units = detail.units ?: catalogue.units(owner, route, detail.item, category)
+            if (!current(epoch, snapshot)) return@launch
+            before.video?.let { videoProgress.release(it, savePosition = false) }
+            _state.update { it.copy(detail = detail, units = units, audioCategory = category, video = null) }
+        }
+    }
     fun chapters() {
         val item = _state.value.detail?.item ?: return
         launch("The source's chapter or episode list could not be loaded.") { epoch, snapshot ->
-            val units = catalogue.units(owner, route, item, if (SettingsStore.preferDub.value) "dub" else "sub")
+            val units = catalogue.units(owner, route, item, _state.value.sourceAudioCategory(SettingsStore.preferDub.value))
             if (current(epoch, snapshot)) _state.update { it.copy(units = units) }
         }
     }
@@ -327,7 +357,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             return
         }
         generation++; work?.cancel(); work = null
-        _state.update { it.copy(detailsOpen = false, detail = null, units = null, busy = false, message = null) }
+        _state.update { it.copy(detailsOpen = false, detail = null, units = null, audioCategory = null, busy = false, message = null) }
     }
 
     fun leaveUnsavedReader(unit: SourceMediaUnit) {
@@ -371,7 +401,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         val prior = before.video?.takeIf { it.unit === unit }
         if (selected != null) prior?.selectManually()
         val quality = prior?.requestedQuality ?: SettingsStore.defaultQuality.value
-        val preferDub = prior?.preferredDub ?: SettingsStore.preferDub.value
+        val preferDub = prior?.preferredDub ?: (before.sourceAudioCategory(SettingsStore.preferDub.value) == "dub")
         val privateSession = prior?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on
         val playWhenReady = prior?.let { PlaybackService.sourcePlayIntent(it.media.session.key) }
         val position = captureVideoPosition()

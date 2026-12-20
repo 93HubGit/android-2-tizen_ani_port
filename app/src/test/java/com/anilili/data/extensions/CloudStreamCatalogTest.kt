@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -152,6 +153,33 @@ class CloudStreamCatalogTest {
         assertEquals(setOf("special", "sub-s2"), sub.units!!.map { CloudStreamLocator.unit(it.locator) }.toSet())
         assertEquals("dub-s1", CloudStreamLocator.unit(dub.units!!.single().locator))
         assertEquals(setOf(0L, 2L), sub.units.map { it.season }.toSet())
+    }
+
+    @Test fun dubOnlyTitleRetainsIdentityAndResolvesOnlyItsExplicitlyChosenEpisodeAudio() = runBlocking<Unit> {
+        var resolutions = 0
+        val api = object : MainAPI() {
+            override suspend fun load(url: String): LoadResponse = newAnimeLoadResponse("Dub only", url, TvType.Anime) {
+                episodes = mutableMapOf(DubStatus.Dubbed to listOf(newEpisode("dub-only-data", { episode = 1 }, false)))
+            }
+            override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit,
+                callback: (ExtractorLink) -> Unit): Boolean {
+                assertEquals("dub-only-data", data); resolutions++
+                callback(newExtractorLink("fixture", "1080", "https://video.example/dub.mp4", ExtractorLinkType.VIDEO) { quality = 1080 })
+                return true
+            }
+        }
+        val sub = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments()))
+        assertEquals(0L, sub.item.subCount); assertEquals(1L, sub.item.dubCount); assertTrue(sub.units!!.isEmpty())
+        val dub = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments(category = "dub")), sub.item.ref)
+        assertEquals(sub.item.ref.target, dub.item.ref.target)
+        val unit = dub.units!!.single()
+        fun arguments(category: String) = buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) }
+        val resolved = cloudStreamVideos(api, arguments("dub")).toList().last().single()
+        assertEquals(SourceVideoAudio.DUB, resolved.audio); assertEquals("1080p", resolved.quality)
+        assertTrue(runCatching { cloudStreamVideos(api, arguments("sub")).toList() }.isFailure)
+        assertEquals(1, resolutions)
+        val refreshed = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL, detailArguments(category = "dub")))
+        assertEquals(unit.ref, refreshed.units!!.single().ref)
     }
 
     @Test fun ordinaryNativeLinksPreserveExplicitQualityHeadersAndAllSubtitles() = runBlocking<Unit> {
