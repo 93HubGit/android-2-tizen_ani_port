@@ -41,6 +41,8 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
         }.addNetworkInterceptor(requestHeaders).build()
     init { context.onClose(this) }
 
+    fun clearCookies() { current(); cookies.clear(); current() }
+
     private fun current() {
         if (closed.get()) throw IOException("Native source network was retired")
         try { context.requireCurrent() } catch (_: Exception) { throw IOException("Native source private context was retired") }

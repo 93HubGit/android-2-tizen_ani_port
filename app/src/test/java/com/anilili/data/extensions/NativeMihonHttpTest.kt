@@ -1,0 +1,160 @@
+@file:Suppress("DEPRECATION")
+
+package com.anilili.data.extensions
+
+import android.app.Application
+import android.webkit.CookieManager
+import com.anilili.data.auth.SecureTokenStore
+import eu.kanade.tachiyomi.PreferenceScreen
+import eu.kanade.tachiyomi.network.AndroidCookieJar
+import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.model.*
+import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.util.defaultJson
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.get
+import cc.anilife.mihon.runtime.MihonSourceBindings
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class NativeMihonHttpTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private var profile = "one"
+    private val packageKey = "a".repeat(64)
+    private val url = "https://source.example/".toHttpUrl()
+    private lateinit var preferences: NativeSourcePreferences
+
+    @Before fun open() {
+        context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
+        preferences = NativeSourcePreferences(context) { profile }
+    }
+
+    private class FixtureSource : HttpSource(), ConfigurableSource {
+        override val id = 7L
+        override val name = "Fixture"
+        override val lang = "en"
+        override val supportsLatest = true
+        override val baseUrl = "https://source.example"
+        override fun setupPreferenceScreen(screen: PreferenceScreen) = Unit
+        override fun popularMangaRequest(page: Int) = GET("$baseUrl/search?page=$page", headers)
+        override fun popularMangaParse(response: Response) = MangasPage(listOf(SManga.create().apply {
+            url = "/title"; title = response.body.string()
+        }), true)
+        override fun mangaDetailsParse(response: Response) = SManga.create().apply {
+            url = "/title"; title = response.body.string(); description = "Details"
+        }
+        override fun chapterListParse(response: Response): List<SChapter> {
+            response.close()
+            return listOf(SChapter.create().apply { url = "/chapter"; name = "Extra"; chapter_number = 1.5f })
+        }
+        override fun pageListParse(response: Response): List<Page> {
+            response.close()
+            return listOf(Page(8, imageUrl = "https://source.example/image"), Page(0, "https://source.example/resolve"))
+        }
+        override fun imageUrlParse(response: Response) = response.body.string()
+    }
+
+    @Test fun sourceCallsUseOriginalEncryptedPreferencesHeadersCookiesAndPageOrder() = runBlocking<Unit> {
+        val requested = mutableListOf<Request>()
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+            network.client.cookieJar.saveFromResponse(url, listOf(Cookie.Builder().name("session").value("private-fixture")
+                .hostOnlyDomain(url.host).path("/").secure().build()))
+            val routed = network.client.newBuilder().addInterceptor { chain ->
+                requested += chain.request()
+                val text = if (chain.request().url.encodedPath == "/resolve") "https://source.example/second-image" else "Fixture title"
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                    .body(text.toResponseBody()).build()
+            }.build()
+            withNativeMihonBindings(owner, network, "Anilife fixture", client = routed) {
+                val source = FixtureSource()
+                assertTrue(source.getSourcePreferences().edit().putString("login", "private-preference-fixture").commit())
+                assertEquals("private-preference-fixture", owner.getSharedPreferences("source_7", 0).getString("login", null))
+                val title = source.getPopularManga(1).mangas.single()
+                val details = source.getMangaUpdate(title, emptyList(), true, true)
+                assertEquals("Details", details.manga.description); assertTrue(details.manga.initialized)
+                assertEquals(1.5f, details.chapters.single().chapter_number)
+                val pages = source.getPageList(details.chapters.single())
+                assertEquals(listOf(8, 0), pages.map { it.index })
+                assertNull(pages[1].imageUrl)
+                assertEquals("https://source.example/second-image", source.getImageUrl(pages[1]))
+                assertEquals(5, requested.size)
+                requested.forEach { assertEquals("Anilife fixture", it.header("User-Agent")); assertNull(it.header("Authorization")); assertEquals("session=private-fixture", it.header("Cookie")) }
+            }
+        } }
+        assertFalse(context.getSharedPreferences("source_7", 0).contains("login"))
+        assertFalse(context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).all.toString().contains("private-preference-fixture"))
+        profile = "two"
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+            withNativeMihonBindings(owner, network) {
+                assertNull(FixtureSource().getSourcePreferences().getString("login", null))
+                assertTrue(Injekt.get<NetworkHelper>().cookieJar.get(url).isEmpty())
+            }
+        } }
+    }
+
+    @Test fun sdkCookieRemovalIsScopedAndRetiredClientsCannotBorrowTheNextCall() = runBlocking<Unit> {
+        val platform = CookieManager.getInstance()
+        platform.setCookie(url.toString(), "foreign=untouched; Path=/; Secure")
+        lateinit var retiredClient: OkHttpClient
+        lateinit var retiredJar: AndroidCookieJar
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+            var requests = 0
+            val routed = network.client.newBuilder().addInterceptor { chain ->
+                requests++
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                    .body("fixture".toResponseBody()).build()
+            }.build()
+            network.client.cookieJar.saveFromResponse(url, listOf(Cookie.Builder().name("private").value("one").hostOnlyDomain(url.host).path("/").build()))
+            withNativeMihonBindings(owner, network, client = routed) {
+                val helper = Injekt.get<NetworkHelper>()
+                retiredClient = helper.client
+                retiredJar = AndroidCookieJar()
+                assertNull(retiredJar.manager)
+                assertEquals(1, retiredJar.remove(url, listOf("private")))
+                assertTrue(retiredJar.get(url).isEmpty())
+                retiredJar.saveFromResponse(url, listOf(Cookie.Builder().name("again").value("one").hostOnlyDomain(url.host).path("/").build()))
+                retiredJar.removeAll()
+                assertTrue(retiredJar.get(url).isEmpty())
+            }
+            assertTrue(runCatching { retiredJar.get(url) }.isFailure)
+            assertTrue(runCatching { retiredClient.newCall(GET(url)).execute().close() }.isFailure)
+            assertEquals(0, requests)
+            withNativeMihonBindings(owner, network) {
+                assertTrue(runCatching { retiredJar.get(url) }.isFailure)
+                assertTrue(Injekt.get<NetworkHelper>().cookieJar.get(url).isEmpty())
+            }
+        } }
+        assertTrue(platform.getCookie(url.toString()).contains("foreign=untouched"))
+    }
+
+    @Test fun anUnrelatedClientCannotReplaceThePrivateCookieOrRequestOwner() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+            var entered = false
+            assertTrue(runCatching { withNativeMihonBindings(owner, network, client = OkHttpClient()) { entered = true } }.isFailure)
+            assertFalse(entered)
+        } }
+    }
+
+    @Test fun defaultJsonIsResolvedPerCallInsteadOfCachingTheFirstOwnersBinding() = runBlocking<Unit> {
+        val one = Json { ignoreUnknownKeys = true }
+        val two = Json { ignoreUnknownKeys = false }
+        MihonSourceBindings.withBindings({}, { addSingleton(one) }) { assertSame(one, defaultJson) }
+        assertTrue(runCatching { defaultJson }.isFailure)
+        MihonSourceBindings.withBindings({}, { addSingleton(two) }) { assertSame(two, defaultJson) }
+    }
+}

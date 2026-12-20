@@ -109,7 +109,11 @@ class MihonSourceApiTest {
         val source = object : LegacyFixture() {
             override fun fetchPopularManga(page: Int): Observable<MangasPage> = Observable.error(failure)
         }
-        assertSame(failure, runCatching { source.getPopularManga(1) }.exceptionOrNull())
+        val actual = runCatching { source.getPopularManga(1) }.exceptionOrNull()
+        assertTrue(actual is IllegalStateException)
+        assertEquals(failure.message, actual!!.message)
+        // Coroutine stack recovery may copy the exception while retaining its original cause.
+        assertTrue(actual === failure || actual.cause === failure)
         // Keep Kotlin's compatibility bridges for plugins built before JVM default methods.
         assertNotNull(Class.forName("eu.kanade.tachiyomi.source.Source\$DefaultImpls")
             .getDeclaredMethod("getLang", Source::class.java))
@@ -120,7 +124,7 @@ class MihonSourceApiTest {
         val manifest = Json.parseToJsonElement(File(root, "mihon-runtime/UPSTREAM.json").readText()).jsonObject
         assertEquals("af188c7e581e71fdb0599ac6962f1a7269f36101", manifest.getValue("upstreamCommit").jsonPrimitive.content)
         val rows = manifest.getValue("files").jsonArray
-        assertEquals(17, rows.size)
+        assertEquals(34, rows.size)
         rows.forEach { value ->
             val row = value.jsonObject
             assertTrue(EXTENSION_HASH.matches(row.getValue("originalSha256").jsonPrimitive.content))

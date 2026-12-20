@@ -6,10 +6,14 @@ initialize sources at application startup or create another library, profile,
 credential store or reader UI.
 
 This is currently a partial API import, not a claim that every extension or library
-version can execute. Native APK inspection, explicit approval, scoped dependency
-injection/network/preferences, source discovery and existing registry/runtime wiring
-must be accepted before the app advertises executable Mihon support. A repository
-declaration alone does not establish compatibility or trust.
+version can execute. HTTP sources and helpers retain the existing private transport,
+encrypted preferences and original coroutine owner. Cookie removal targets only the
+current package/profile; a global platform CookieManager is deliberately unavailable.
+Plugins needing direct platform-cookie access need a compatible private browser path.
+Native APK inspection, explicit approval, source discovery and registry/runtime/reader
+wiring must be accepted before the app advertises executable Mihon support. A repository
+declaration alone does not establish compatibility or trust. No shared HTTP cache,
+headless challenge solver or unbound application network is introduced.
 
 The implementation is received from the frozen predecessor snapshot at
 `af188c7e581e71fdb0599ac6962f1a7269f36101`. Each imported Git blob, original byte hash,

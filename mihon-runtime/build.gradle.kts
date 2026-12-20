@@ -17,6 +17,7 @@ kotlin {
             jvmTarget.set(JvmTarget.JVM_1_8)
             // Retain DefaultImpls bridges used by already compiled legacy extensions.
             freeCompilerArgs.add("-jvm-default=enable")
+            freeCompilerArgs.add("-Xcontext-parameters")
         }
     }
     sourceSets {
@@ -28,6 +29,12 @@ kotlin {
                 api(libs.kotlinx.serialization.json)
                 api(libs.mihon.rxjava)
                 api(libs.mihon.injekt)
+                api(libs.mihon.preference)
+                api(libs.mihon.json.okio)
+                api(libs.mihon.protobuf)
+                api(libs.okhttp)
+                api(libs.okio)
+                api(libs.cloudstream.jsoup)
             }
         }
     }

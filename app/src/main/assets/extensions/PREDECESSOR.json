@@ -1263,5 +1263,171 @@
       "adaptedSha256": "ba09fd417972b6df605b24f9f37dc49a7568c3134fb0f8f50dff030efe31ee0c",
       "adaptation": "Verbatim pinned Comics source API/model or Rx bridge. No native activation, Flutter/UI, account store or application-global injection imported."
     }
+  ],
+  "mihonHttpApiPorts": [
+    {
+      "node": "R1-b1ab0eb9e5dd2405",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvc291cmNlL29ubGluZS9IdHRwU291cmNlLmt0",
+      "upstreamBlob": "57b83192295d69a922f831cd295416596fb19872",
+      "originalSha256": "9d09f93dbe2a429c5d3cd5c31ba0ff5803107c208b2316efcb996a21e448a5a1",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/source/online/HttpSource.kt",
+      "adaptedSha256": "573e34cd05f85965c995a4d0211fd3e4c23ac8813a9894fab5e6a91188a15c52",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported. Comment em dashes normalized to commas for the repository commit policy; executable code and notices unchanged."
+    },
+    {
+      "node": "R1-fbc95b38e751b3ee",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvc291cmNlL29ubGluZS9QYXJzZWRIdHRwU291cmNlLmt0",
+      "upstreamBlob": "f69bb4dd10aaff8d08e466dbea3e0ced11b3600b",
+      "originalSha256": "871bfcdf7200896112405c06ab4f4cb71ba4a12b3a575584310609613327533e",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/source/online/ParsedHttpSource.kt",
+      "adaptedSha256": "871bfcdf7200896112405c06ab4f4cb71ba4a12b3a575584310609613327533e",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-959cca526735a6cb",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvc291cmNlL0NvbmZpZ3VyYWJsZVNvdXJjZS5rdA==",
+      "upstreamBlob": "64654834074470b455867068e19deb1ced4084c9",
+      "originalSha256": "0887f8b8443adbe0a79ac8e78e6e079f38480084d2eab10832ddd7e231dffe14",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/source/ConfigurableSource.kt",
+      "adaptedSha256": "0887f8b8443adbe0a79ac8e78e6e079f38480084d2eab10832ddd7e231dffe14",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-de66b622b199a279",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvUHJlZmVyZW5jZVNjcmVlbi5rdA==",
+      "upstreamBlob": "8a867ba318e9951ea544e5724e41c1f865243261",
+      "originalSha256": "b4df5014695cc15a22a4425c8080cb95a9f9b498b81ebafa2211d96100727828",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/PreferenceScreen.kt",
+      "adaptedSha256": "b4df5014695cc15a22a4425c8080cb95a9f9b498b81ebafa2211d96100727828",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-b104ede641d5385b",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9Pa0h0dHBFeHRlbnNpb25zLmt0",
+      "upstreamBlob": "5dae9c110d2cb7cc49352cc74ddc3b7ee3392152",
+      "originalSha256": "9695e0b309e562968dc91be86ba35bd1d41b9750f6fee35825409b2fe9e8ba65",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/OkHttpExtensions.kt",
+      "adaptedSha256": "2abe6ee94ca604408be3c2eba6dbf0b7cda551df53d0a150cd90d8f971ec30bc",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported. Close responses after unsubscribe/subscriber failure; use current coroutine prompt-cancellation resource callback."
+    },
+    {
+      "node": "R1-3450381307b8038d",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9SZXF1ZXN0cy5rdA==",
+      "upstreamBlob": "fb945f816065f651e065a0f970de454783679404",
+      "originalSha256": "1ee0ce3ac7102b429c4cea3d80b3c1c8073880ea00d1dbae5bd3d34279c81862",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/Requests.kt",
+      "adaptedSha256": "370ebd501725d908372a9b68e910b6766427023d3b9633f7f8ca1de179d29dff",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-6175bd36c8151982",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9Qcm9ncmVzc1Jlc3BvbnNlQm9keS5rdA==",
+      "upstreamBlob": "6a3e8dd2efe8f84aba2818112a432fd2e79acfda",
+      "originalSha256": "72357634fb5fd831d6bfac7716079acd99463a796b4118decc84c78a64992bbe",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/ProgressResponseBody.kt",
+      "adaptedSha256": "72357634fb5fd831d6bfac7716079acd99463a796b4118decc84c78a64992bbe",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-85573745adf78425",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9pbnRlcmNlcHRvci9VbmNhdWdodEV4Y2VwdGlvbkludGVyY2VwdG9yLmt0",
+      "upstreamBlob": "44fa9a5c1e81a855cc04676bfb72f7f4e5e95091",
+      "originalSha256": "ad2171d157daa9c754f883592c41a8019728d4bb34f3ed940369e610116ae857",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/interceptor/UncaughtExceptionInterceptor.kt",
+      "adaptedSha256": "c5f09eb4c7aa0305c83feafa6462d919c904339c5f63902f7aab7deeca328199",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported. Remove predecessor diagnostic logger calls; preserve exception conversion without logging private request failures."
+    },
+    {
+      "node": "R1-c28193d0426b8361",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9pbnRlcmNlcHRvci9Vc2VyQWdlbnRJbnRlcmNlcHRvci5rdA==",
+      "upstreamBlob": "b085ece3c11732370b102e4c19a8eedbd66aa912",
+      "originalSha256": "6f962859b633b579ed33a6e149e5863f24cb5041d2fc3230f783e24f3bfc42a4",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/interceptor/UserAgentInterceptor.kt",
+      "adaptedSha256": "6f962859b633b579ed33a6e149e5863f24cb5041d2fc3230f783e24f3bfc42a4",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-51f036d3ba654dec",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9pbnRlcmNlcHRvci9SYXRlTGltaXRJbnRlcmNlcHRvci5rdA==",
+      "upstreamBlob": "6b8d56a815adfde778f8f22b864f9df428d81527",
+      "originalSha256": "1eb1ad58124311519075cb62cc37eea504586a7be2106661cadcfdd2840a3a26",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/interceptor/RateLimitInterceptor.kt",
+      "adaptedSha256": "a7593ab7ee2229b83fc6e025b4483140cd47cb235fb0bda73313a74519cd70aa",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported. Check source call cancellation while waiting on permits or period, without relaxing the declared rate; validate positive bounded permits."
+    },
+    {
+      "node": "R1-bac30fa49d3a15ae",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9pbnRlcmNlcHRvci9TcGVjaWZpY0hvc3RSYXRlTGltaXRJbnRlcmNlcHRvci5rdA==",
+      "upstreamBlob": "706ec8a3eda13d2b486c2b793be25be324100cca",
+      "originalSha256": "bd95e16433f299175a5aa44c2271bf626e0875568129a973d9e868b1b429811f",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/interceptor/SpecificHostRateLimitInterceptor.kt",
+      "adaptedSha256": "bd95e16433f299175a5aa44c2271bf626e0875568129a973d9e868b1b429811f",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-df2e07aead94d4f1",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9pbnRlcmNlcHRvci9JZ25vcmVHemlwSW50ZXJjZXB0b3Iua3Q=",
+      "upstreamBlob": "f1331a576627b9e86d65d8ac873bf15dd540aa28",
+      "originalSha256": "35e6e629180505b236ac7c61dcd68b764bd7537ab47c28347e8487a4017d1f35",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/network/interceptor/IgnoreGzipInterceptor.kt",
+      "adaptedSha256": "35e6e629180505b236ac7c61dcd68b764bd7537ab47c28347e8487a4017d1f35",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-895e859eab6502b0",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvdXRpbC9Kc291cEV4dGVuc2lvbnMua3Q=",
+      "upstreamBlob": "6c166448a5a071251d5659900319b1fce1497fc3",
+      "originalSha256": "a02c60bcb33220c7d3f2357409a05fe20d4d36e2af03ba996528cab082fb9702",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/util/JsoupExtensions.kt",
+      "adaptedSha256": "a02c60bcb33220c7d3f2357409a05fe20d4d36e2af03ba996528cab082fb9702",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-60b3219acbcf6e91",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvdXRpbC9SeEV4dGVuc2lvbi5rdA==",
+      "upstreamBlob": "7e58952016f6450d208fb9c43d7b21295b929fae",
+      "originalSha256": "4dfbb355b64f2c039e68af356b255c8ef184bc4746762a93ee23fc351622c83d",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/util/RxExtension.kt",
+      "adaptedSha256": "4dfbb355b64f2c039e68af356b255c8ef184bc4746762a93ee23fc351622c83d",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported."
+    },
+    {
+      "node": "R1-ec64ae27733ad4a6",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvdXRpbC9Kc29uRXh0ZW5zaW9ucy5rdA==",
+      "upstreamBlob": "66c1856ad0e80b09260e5d4ff2e1504e4e675b69",
+      "originalSha256": "9c64309101aef575c6075edd9f37bd2e44810aed473042836a5e7ec1b4e4edf8",
+      "target": "mihon-runtime/upstream/src/eu/kanade/tachiyomi/util/JsonExtensions.kt",
+      "adaptedSha256": "6d39e8ac1cd4bcd8e15d6e958829c571eb50e7e27e2533c0eeedd572bd9179be",
+      "adaptation": "Pinned Comics HTTP/source/request/helper ABI. Runtime transport/injection will use the existing original-profile owner; no global browser cookie store, solver, shared HTTP cache or account context imported. Resolve defaultJson from the current source binding on each getter instead of retaining the first profile registration."
+    },
+    {
+      "node": "R1-d6674bf87ce1b7b1",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9BbmRyb2lkQ29va2llSmFyLmt0",
+      "upstreamBlob": "e1e3797e77a542941a9799ed3bd3745d6b44f5cc",
+      "originalSha256": "80bd1458560f62f90d82da96ecea4602ac9913593f34d2c6b968d0b4d1ba790e",
+      "target": "mihon-runtime/host/AndroidCookieJar.kt",
+      "adaptedSha256": "7cc629f5aaf97c936290420e1d20003d3f92fa15aee1a838647eb98e60e9184e",
+      "adaptation": "Adapt the public cookie-jar API to the original guarded private CookieJar and same-owner clear callback. Preserve cookie identity/attributes for scoped removal; no global WebView CookieManager, extra store or app credentials. Direct platform manager is explicitly unavailable."
+    },
+    {
+      "node": "R1-9aac13d64425eb24",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2V1L2thbmFkZS90YWNoaXlvbWkvbmV0d29yay9OZXR3b3JrSGVscGVyLmt0",
+      "upstreamBlob": "6a17e7ad7af1b0dcf199f5df33a9879797bec12e",
+      "originalSha256": "067a81f49233a5a34e3189d838ff58a4a006c39c147e40d682e404db2e3ae964",
+      "target": "mihon-runtime/host/NetworkHelper.kt",
+      "adaptedSha256": "ac1a9a6e6db19efeb384ab08343ae20e9f4131b7dac3f9be9727159f07bcd7ad",
+      "adaptation": "Adapt the public SDK network API to the existing original-profile transport, coroutine owner and retained private dispatcher/cookies/headers/timeouts. No global Application, HTTP cache, solver or unbound fallback. Retained clients recheck their original call on every request; no private diagnostic logging."
+    }
+  ],
+  "mihonProfileBindingPorts": [
+    {
+      "node": "R1-3b38d807c39ea5cb",
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvYW5peW9taS9Bbml5b21pSW5qZWt0TW9kdWxlcy5rdA==",
+      "upstreamBlob": "ee1ca88f2071a7a3dc13c766f825260c92d8c7fc",
+      "originalSha256": "34359d25389ace7a1344f98537abc587fc2ab0cee4a409d63afc6f57085e4165",
+      "target": "app/src/main/java/com/anilili/data/extensions/NativeMihonBindings.kt",
+      "adaptedSha256": "c555bdaad5ebb1ef13f3e8ae45814a0c2ef1cd275d8d39163eedf9151192b85e",
+      "adaptation": "Reuse the reviewed SDK registration types and Apache notice with a per-call original encrypted context, scoped Application adapter, private network/clear callback and Json/ProtoBuf. Replace global singleton/profile/browser/cache state with existing NativePrivateAccess and coroutine-owned dependency routing. This adapter grants neither package trust nor runtime admission."
+    }
   ]
 }
