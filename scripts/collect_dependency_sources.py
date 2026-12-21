@@ -14,7 +14,7 @@ import urllib.request
 
 MAX_DOWNLOAD = 512 * 1024 * 1024
 MAX_EXPANDED = 2 * 1024 * 1024 * 1024
-REPOSITORIES = {"TeamNewPipe/NewPipeExtractor", "mozilla/rhino", "Blatzar/NiceHttp"}
+REPOSITORIES = {"TeamNewPipe/NewPipeExtractor", "mozilla/rhino", "Blatzar/NiceHttp", "google/desugar_jdk_libs"}
 
 
 def checked_candidate(row: dict) -> str:

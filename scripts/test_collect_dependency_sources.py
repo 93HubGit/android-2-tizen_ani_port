@@ -11,6 +11,19 @@ from collect_dependency_sources import checked_candidate, inspect, collect, requ
 
 
 class DependencySourceCollectionTest(unittest.TestCase):
+    def test_backport_classpath_exception_still_requires_exact_reviewed_source(self):
+        rows = json.loads(Path(__file__).with_name("dependency_source_candidates.json").read_text(encoding="utf-8"))["sources"]
+        component = {"group": "com.android.tools", "name": "desugar_jdk_libs", "version": "2.0.3",
+            "licenses": [{"expression": "GPL-2.0-only WITH Classpath-exception-2.0"}]}
+        # A synthetic guard fixture, not evidence that Gradle resolved these inputs.
+        bom = {"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "fixture"}}, "components": [component]}
+        require_release_coverage(rows, bom)
+        with self.assertRaisesRegex(ValueError, "missing reviewed source"):
+            require_release_coverage([r for r in rows if r["repository"] != "google/desugar_jdk_libs"], bom)
+        component["version"] = "2.0.4"
+        with self.assertRaisesRegex(ValueError, "missing reviewed source"):
+            require_release_coverage(rows, bom)
+
     def test_reviewed_pins_cover_the_observed_hosted_source_components(self):
         folder = Path(__file__).resolve().parent
         rows = json.loads((folder / "dependency_source_candidates.json").read_text(encoding="utf-8"))["sources"]

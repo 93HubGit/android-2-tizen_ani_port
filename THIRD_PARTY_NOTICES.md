@@ -42,6 +42,24 @@ copyright notices. This document does not claim ownership of third-party work.
 
 ## Other runtime dependencies
 
+- **Android Java API backport 2.0.3:** Google's `desugar_jdk_libs` is used for
+  older Android versions, under GNU GPL version 2 with the Classpath Exception,
+  subject to the original per-file notices. Its complete upstream `LICENSE`,
+  `ASSEMBLY_EXCEPTION` and `THIRD_PARTY_README` are retained under
+  [licenses/desugar_jdk_libs](licenses/desugar_jdk_libs) and bundled as
+  `desugar-jdk-libs-LICENSE.txt`, `desugar-jdk-libs-ASSEMBLY_EXCEPTION.txt` and
+  `desugar-jdk-libs-THIRD_PARTY_README.txt`. The upstream third-party README
+  covers the source tree; it does not establish which of its components survive
+  shrinking in each APK. The matching source archive includes the JDK 11 build
+  recipe and version file at revision `d46075d0208bc8ddc0785b9df7b5db4bc011cbe9`.
+- **Desugaring configuration and conversion support 2.0.3:** the Google Maven
+  `desugar_jdk_libs_configuration` input declares BSD 3-Clause. Its JAR contains
+  conversion helper classes as well as configuration. R8's original licence and
+  authors notice are bundled as `desugar-configuration-BSD-3-Clause.txt` and
+  `desugar-configuration-AUTHORS.txt`. Exact published input/POM digests and
+  separate source/notice provenance are recorded in
+  [licenses/desugar_jdk_libs/UPSTREAM.json](licenses/desugar_jdk_libs/UPSTREAM.json).
+  This records reviewed materials, not a claim of a reproducible binary build.
 - **NiceHttp 0.4.18:** Blatzar/NiceHttp, GNU GPL version 3. The full GPL text
   is included as `cloudstream-GPL-3.0.txt`; original source notices remain in
   its matching dependency source archive.

@@ -1,0 +1,67 @@
+{
+  "format": "anilife.android-backport-materials.v1",
+  "version": "2.0.3",
+  "sourceRepository": "google/desugar_jdk_libs",
+  "sourceRevision": "d46075d0208bc8ddc0785b9df7b5db4bc011cbe9",
+  "sourceArchive": {
+    "name": "desugar-jdk-libs-2.0.3-source.tar.gz",
+    "bytes": 19030710,
+    "sha256": "173bb0b53b478b0afb64811400e0534767adc79caf1278ecf90831ab7c35b19d"
+  },
+  "sourceEvidence": "https://r8.googlesource.com/r8/+/361471e1f47a06dc239c2cc608d1d1ac792619f9%5E%21/",
+  "qualification": "Declared and reviewed source/materials for the existing backport. R8 configuration notice provenance is separate from binary reproducibility; not all upstream third-party notices describe code retained in each APK.",
+  "artifacts": [
+    {
+      "group": "com.android.tools",
+      "name": "desugar_jdk_libs",
+      "version": "2.0.3",
+      "sha256": "7f4e68385dfe88eba4344ff71912912bdc731806b9b2ce4a12bef9aa6a7d4565",
+      "pomSha256": "7e0a7b736e7660aacd62a0b7445a369db898fa44b364544894c951a11e9802b2",
+      "pomUrl": "https://dl.google.com/dl/android/maven2/com/android/tools/desugar_jdk_libs/2.0.3/desugar_jdk_libs-2.0.3.pom",
+      "declaredLicense": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "kind": "runtime-backport"
+    },
+    {
+      "group": "com.android.tools",
+      "name": "desugar_jdk_libs_configuration",
+      "version": "2.0.3",
+      "sha256": "9f834a20ca4e1376522afe7bf523d3f1d5e9ad9bb0214b534ee79cc8481b4fc5",
+      "pomSha256": "da5036e083d70298cfb210694b5a89c848258fc5418d4f3bc8aa677b4c736e1b",
+      "pomUrl": "https://dl.google.com/dl/android/maven2/com/android/tools/desugar_jdk_libs_configuration/2.0.3/desugar_jdk_libs_configuration-2.0.3.pom",
+      "declaredLicense": "BSD-3-Clause",
+      "kind": "configuration-and-conversion-support"
+    }
+  ],
+  "notices": [
+    {
+      "file": "LICENSE",
+      "revision": "d46075d0208bc8ddc0785b9df7b5db4bc011cbe9",
+      "gitBlob": "8b400c7ab81b7b18baff3f81d597f5e511883134",
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"
+    },
+    {
+      "file": "ASSEMBLY_EXCEPTION",
+      "revision": "d46075d0208bc8ddc0785b9df7b5db4bc011cbe9",
+      "gitBlob": "065b8d90239f30b7de3eba350f6446a932d4d131",
+      "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb"
+    },
+    {
+      "file": "THIRD_PARTY_README",
+      "revision": "d46075d0208bc8ddc0785b9df7b5db4bc011cbe9",
+      "gitBlob": "e2b8e8ddfc61bd6cd8bd5cdccadea38d60c3c423",
+      "sha256": "a2d90bf04c89f29040079418f8dfa99ebf5b392225a897617ee409a4611ab310"
+    },
+    {
+      "file": "R8-LICENSE",
+      "revision": "361471e1f47a06dc239c2cc608d1d1ac792619f9",
+      "url": "https://r8.googlesource.com/r8/+/361471e1f47a06dc239c2cc608d1d1ac792619f9/LICENSE?format=TEXT",
+      "sha256": "68834f116f8ff545f05d14753357b620748156d60ee36b26beab4cb3f317efe4"
+    },
+    {
+      "file": "R8-AUTHORS",
+      "revision": "361471e1f47a06dc239c2cc608d1d1ac792619f9",
+      "url": "https://r8.googlesource.com/r8/+/361471e1f47a06dc239c2cc608d1d1ac792619f9/AUTHORS?format=TEXT",
+      "sha256": "7787689bea856ee0c53982cb14876454290b1fdec88f3e2dfae28c9bd7b1d881"
+    }
+  ]
+}

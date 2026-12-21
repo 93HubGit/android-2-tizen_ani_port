@@ -33,6 +33,17 @@
       "reviewedArchive": {"bytes": 111771, "sha256": "5861a5008bd22fe92d1ba3a03ea2220136a0150cf3ea9b9c2067211702a6dc62"},
       "requiredFiles": ["LICENSE", "build.gradle.kts", "settings.gradle", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
       "licenseFiles": ["LICENSE"]
+    },
+    {
+      "name": "desugar-jdk-libs-2.0.3-source.tar.gz",
+      "repository": "google/desugar_jdk_libs",
+      "revision": "d46075d0208bc8ddc0785b9df7b5db4bc011cbe9",
+      "coordinates": ["com.android.tools:desugar_jdk_libs:2.0.3"],
+      "license": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "reviewedArchive": {"bytes": 19030710, "sha256": "173bb0b53b478b0afb64811400e0534767adc79caf1278ecf90831ab7c35b19d"},
+      "sourceEvidence": "Google R8 commit361471e1f47a06dc239c2cc608d1d1ac792619f9 identifies this source for2.0.3 and the JDK11 Bazel target. Original VERSION_JDK11.txt declares2.0.3. External build dependencies are not bundled; no offline/full-toolchain or reproducible-binary assertion.",
+      "requiredFiles": ["LICENSE", "ASSEMBLY_EXCEPTION", "THIRD_PARTY_README", "WORKSPACE", "BUILD", "jdk11/src/BUILD", "VERSION_JDK11.txt", "README.md"],
+      "licenseFiles": ["LICENSE", "ASSEMBLY_EXCEPTION", "THIRD_PARTY_README"]
     }
   ]
 }
