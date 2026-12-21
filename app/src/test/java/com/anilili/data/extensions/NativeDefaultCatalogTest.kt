@@ -39,7 +39,7 @@ class NativeDefaultCatalogTest {
         val archive = row.getValue("archive").jsonObject
         val invalid = listOf(
             root + ("packages" to JsonArray(listOf(row, row))),
-            root + ("packages" to JsonArray(emptyList())),
+            root + ("packages" to JsonArray(emptyList())) + ("videoPackages" to JsonArray(emptyList())),
             root + ("packages" to JsonArray(listOf(JsonObject(row + ("archive" to JsonObject(archive + ("versionName" to JsonPrimitive("1.6.999"))))))))
         )
         invalid.forEach { assertTrue(runCatching { NativeDefaultCatalog.parse(extensionCanonical(JsonObject(it))) }.isFailure) }
@@ -78,6 +78,8 @@ class NativeDefaultCatalogTest {
         assertTrue(runCatching { entry.requireCode(NativePackageCode(entry.code.repositoryUrl, entry.code.nativeId, true,
             entry.code.artifact, entry.code.entryClass, 47, false)) }.isFailure)
         val root = extensionJson(bytes(), 256 * 1024)
+        assertEquals(1, NativeDefaultCatalog.parse(extensionCanonical(JsonObject(root +
+            ("packages" to JsonArray(emptyList()))))).allEntries.size)
         val row = root.getValue("videoPackages").jsonArray.single().jsonObject
         val invalid = listOf(JsonArray(listOf(row, row)), JsonArray(listOf(JsonObject(row + ("minSdk" to JsonPrimitive(21))))))
         invalid.forEach { video ->
