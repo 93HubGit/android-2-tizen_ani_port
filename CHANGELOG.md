@@ -5,7 +5,7 @@ stays marked **Unreleased** until its GitHub release is published.
 
 ## [Unreleased]
 
-## [2.0.0] - Unreleased
+## [2.0.0-beta.1] - Unreleased
 
 ### Added
 
