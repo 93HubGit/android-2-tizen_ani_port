@@ -156,6 +156,14 @@ def verified_certificates(output: str, expected: str) -> list[str]:
     return certificates
 
 
+class PublisherMismatch(ValueError):
+    def __init__(self, output: str):
+        super().__init__("Verified APK certificate differs from the pinned catalog publisher")
+        self.observed = {"certificateDigests": sorted(set(re.findall(
+            r"certificate SHA-256 digest:\s*([a-fA-F0-9]{64})", output))),
+            "publicKeyDigests": sorted(set(re.findall(r"public key SHA-256 digest:\s*([a-fA-F0-9]{64})", output)))}
+
+
 def inspect_candidate(row: dict, output: Path, signer: str, analyzer: str, expected_signer: str) -> dict:
     data = download(row["resources"]["apkUrl"], MAX_APK)
     digest = hashlib.sha256(data).hexdigest()
@@ -163,7 +171,10 @@ def inspect_candidate(row: dict, output: Path, signer: str, analyzer: str, expec
     path.write_bytes(data)
     layout = archive_summary(path)
     signatures = tool_output([signer, "verify", "--verbose", "--print-certs", str(path)])
-    certificates = verified_certificates(signatures, expected_signer)
+    try:
+        certificates = verified_certificates(signatures, expected_signer)
+    except ValueError:
+        raise PublisherMismatch(signatures) from None
     metadata = manifest_summary(tool_output([analyzer, "manifest", "print", str(path)]),
         {"packageName": row["packageName"], "versionCode": int(row["versionCode"]), "versionName": row["versionName"]})
     return {**metadata, **layout, "status": "inspected", "apkUrl": row["resources"]["apkUrl"], "bytes": len(data), "sha256": digest,
@@ -195,6 +206,8 @@ def main() -> None:
         except Exception as error:
             result = {"packageName": row["packageName"], "status": "failed",
                 "reason": str(error) if isinstance(error, ValueError) else type(error).__name__}
+            if isinstance(error, PublisherMismatch):
+                result["observedPublisherFingerprints"] = error.observed
             results.append(result)
             print(json.dumps(result))
     report = {"format": "anilife.native-default-inspection.v1", "executionApproved": False,

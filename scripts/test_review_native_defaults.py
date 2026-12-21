@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
-from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates
+from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch
 
 
 class NativeDefaultInspectionTest(unittest.TestCase):
@@ -70,6 +70,11 @@ class NativeDefaultInspectionTest(unittest.TestCase):
         for output in ["Verifies", line.replace("A", "B"), line + "\nSigner #2 certificate SHA-256 digest: " + "b" * 64]:
             with self.subTest(output=output), self.assertRaises(ValueError):
                 verified_certificates(output, expected)
+        observed = PublisherMismatch(line + "\nSigner #1 certificate DN: should-not-be-copied\n"
+            + "Signer #1 public key SHA-256 digest: " + "b" * 64).observed
+        self.assertEqual([expected.upper()], observed["certificateDigests"])
+        self.assertEqual(["b" * 64], observed["publicKeyDigests"])
+        self.assertNotIn("should-not-be-copied", json.dumps(observed))
 
     def test_archive_inspection_rejects_traversal_duplicates_and_missing_code_without_extraction(self):
         with tempfile.TemporaryDirectory() as directory:
