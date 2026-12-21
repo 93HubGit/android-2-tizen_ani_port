@@ -1526,6 +1526,7 @@ class AnivexaClient(
             // is still worth keeping for its subtitles and skip marks, which the embed fallback
             // below can use even when no route hands over a stream.
             var metadata: JsonObject? = null
+            var captionMetadata: JsonObject? = null
             var sourceFile: String? = null
             for (route in megaPlayRoutes(origin, embedUrl, page)) {
                 val answer = runProviderCatching {
@@ -1535,6 +1536,7 @@ class AnivexaClient(
                     )) as? JsonObject
                 }.getOrNull() ?: continue
                 if (metadata == null) metadata = answer
+                if (captionMetadata == null && megaPlaySubtitleTracks(answer, null).isNotEmpty()) captionMetadata = answer
                 val file = megaPlaySourceFile(answer)
                 if (!file.isNullOrBlank()) {
                     metadata = answer
@@ -1547,10 +1549,8 @@ class AnivexaClient(
             if (playableUrl != null) {
                 streams += stream(playableUrl, "hls", "MegaPlay", "$origin/", active = true)
             }
-            (source?.get("tracks") as? JsonArray).orEmpty().forEach { track ->
-                val obj = track as? JsonObject ?: return@forEach
-                val kind = obj.string("kind")?.lowercase()
-                if (kind != null && kind != "captions" && kind != "subtitles") return@forEach
+            // A playable route may omit captions that another route returned for this same file.
+            megaPlaySubtitleTracks(source, captionMetadata).forEach { obj ->
                 val file = obj.string("file")?.let { megaPlaySubtitleOnStreamHost(it, playableUrl) } ?: return@forEach
                 val item = SubtitleItem(file, obj.string("label") ?: "Subtitle", language(obj.string("label")))
                 val isDefault = (obj["default"] as? JsonPrimitive)?.booleanOrNull == true

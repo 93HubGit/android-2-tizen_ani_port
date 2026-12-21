@@ -5,6 +5,23 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      collect_debug_apks:
+        description: Upload separate .debug tester APKs after successful builds
+        type: boolean
+        default: false
+      unit_test_filter:
+        description: Optional test class filter for manual investigation; PR checks always run full suites
+        type: string
+        default: ''
+      inspect_native_defaults:
+        description: Inspect pinned third-party candidate APK signatures and metadata without running providers
+        type: boolean
+        default: false
+      collect_dependency_sources:
+        description: Collect pinned upstream dependency source archives without running source or Android builds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +34,119 @@ env:
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
 
 jobs:
+  collect-dependency-sources:
+    if: github.event_name == 'workflow_dispatch' && inputs.collect_dependency_sources
+    name: Collect reviewed upstream source candidates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test source archive inspection boundaries
+        run: python3 -m unittest discover -s scripts -p 'test_collect_dependency_sources.py'
+      - name: Collect exact upstream source archives without extraction
+        run: python3 scripts/collect_dependency_sources.py
+      - name: Retain source archives and review inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-source-review-${{ github.sha }}
+          path: dependency-source-review/
+          if-no-files-found: error
+          retention-days: 14
+
+  inspect-native-defaults:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_native_defaults
+    name: Inspect native default candidates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Test static inspection guards
+        run: python3 -m unittest discover -s scripts -p 'test_review_native_defaults.py'
+      - name: Inspect pinned APK signatures and manifests
+        run: python3 scripts/review_native_defaults.py
+      - name: Upload inspection data without APK binaries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-default-inspection
+          path: native-default-review/inspection.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  runtime-compatibility:
+    if: github.event_name != 'workflow_dispatch' || (!inputs.collect_dependency_sources && !inputs.inspect_native_defaults && inputs.unit_test_filter == '')
+    name: Runtime API22 and ABI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
+
+      - name: Test and lint the Android runtime
+        run: ./gradlew :buildSrc:test :cloudstream-runtime:assemble :cloudstream-runtime:testAndroidHostTest :cloudstream-runtime:lint --max-workers=2 --no-configuration-cache --console=plain
+
+      - name: Verify native source, notices and SBOM integration
+        run: |
+          python3 scripts/native_sbom.py
+          python3 -m unittest discover -s scripts -p 'test_native_sbom.py'
+          python3 -m unittest discover -s scripts -p 'test_check_quickjs_apk.py'
+          python3 -m unittest discover -s scripts -p 'test_release_version.py'
+          python3 scripts/source_notices.py
+          python3 -m unittest discover -s scripts -p 'test_source_notices.py'
+          python3 -m unittest discover -s scripts -p 'test_source_archive.py'
+          python3 -m unittest discover -s scripts -p 'test_collect_dependency_sources.py'
+
+      - name: Check imports and binary compatibility
+        run: |
+          python3 -m unittest discover -s cloudstream-runtime/tools -p 'test_*.py'
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          archive, = Path('cloudstream-runtime/build/outputs/aar').glob('*.aar')
+          Path('cloudstream-runtime/build/abi-classes.jar').write_bytes(zipfile.ZipFile(archive).read('classes.jar'))
+          PY
+          python3 cloudstream-runtime/tools/check_abi.py cloudstream-runtime/abi/cloudstream-4.8.0.json cloudstream-runtime/build/abi-classes.jar
+
+      - name: Upload runtime reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-compatibility-reports
+          path: |
+            cloudstream-runtime/build/reports/
+            buildSrc/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
   unit-tests:
+    if: github.event_name != 'workflow_dispatch' || (!inputs.collect_dependency_sources && !inputs.inspect_native_defaults)
     name: Unit tests (${{ matrix.form }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -40,6 +169,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: maven
+          cache-jdk: false
+          cache-path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          # SDK artifacts track build/tool versions; test edits must reuse the trusted base cache.
+          cache-dependency-path: |
+            gradle/libs.versions.toml
+            app/build.gradle.kts
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -47,10 +184,21 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Run unit tests
-        run: ./gradlew :app:${{ matrix.task }} --max-workers=2 --no-configuration-cache --console=plain
+        env:
+          UNIT_TEST_FILTER: ${{ github.event_name == 'workflow_dispatch' && inputs.unit_test_filter || '' }}
+        run: |
+          args=(--max-workers=2 --no-configuration-cache --console=plain)
+          if [[ -n "$UNIT_TEST_FILTER" ]]; then
+            if [[ ! "$UNIT_TEST_FILTER" =~ ^[A-Za-z0-9_.*\$]+$ ]]; then
+              echo 'Invalid test class filter'
+              exit 1
+            fi
+            args+=(--tests "$UNIT_TEST_FILTER")
+          fi
+          ./gradlew :app:${{ matrix.task }} "${args[@]}"
 
       - name: Upload unit-test report on failure
         if: failure()
@@ -62,8 +210,12 @@ jobs:
           retention-days: 7
 
   lint-and-assemble:
+    if: github.event_name != 'workflow_dispatch' || (!inputs.collect_dependency_sources && !inputs.inspect_native_defaults && inputs.unit_test_filter == '')
     name: Lint and assemble (${{ matrix.form }})
     runs-on: ubuntu-24.04
+    env:
+      # Minification uses the verified heap in gradle.properties; tests keep the smaller global budget.
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -72,9 +224,11 @@ jobs:
           - form: mobile
             lint: lintMobileDebug
             assemble: assembleMobileDebug
+            release: assembleMobileRelease
           - form: tv
             lint: lintTvDebug
             assemble: assembleTvDebug
+            release: assembleTvRelease
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,10 +247,28 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
-      - name: Lint and assemble debug APKs
-        run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} --max-workers=2 --no-configuration-cache --console=plain
+      - name: Lint and assemble debug and minified release APKs
+        run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} :app:${{ matrix.release }} --max-workers=2 --no-configuration-cache --console=plain
+
+      - name: Verify packaged native runtime and retained JNI
+        run: python3 scripts/check_quickjs_apk.py app/build/outputs/apk/${{ matrix.form }}/debug/*.apk app/build/outputs/apk/${{ matrix.form }}/release/*.apk
+
+      - name: Verify generated native dependency inventory
+        if: matrix.form == 'mobile'
+        run: |
+          ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
+          python3 scripts/native_sbom.py app/build/reports/cyclonedx-direct/bom.json
+
+      - name: Retain verified source dependency inventory
+        if: matrix.form == 'mobile'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-dependencies-${{ matrix.form }}-${{ github.sha }}
+          path: app/build/reports/cyclonedx-direct/bom.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload reports on failure
         if: failure()
@@ -106,4 +278,28 @@ jobs:
           path: app/build/reports/lint-results-*.html
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Verify requested debug tester metadata
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.collect_debug_apks
+        env:
+          TESTER_FORM: ${{ matrix.form }}
+        run: python3 scripts/debug_tester_manifest.py
+
+      - name: Upload requested debug tester metadata
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.collect_debug_apks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tester-debug-metadata-${{ matrix.form }}-${{ github.sha }}
+          path: app/build/outputs/apk/${{ matrix.form }}/debug/tester-manifest.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload requested debug tester APKs
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.collect_debug_apks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tester-debug-${{ matrix.form }}-${{ github.sha }}
+          path: app/build/outputs/apk/${{ matrix.form }}/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
 

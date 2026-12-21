@@ -5,6 +5,48 @@ stays marked **Unreleased** until its GitHub release is published.
 
 ## [Unreleased]
 
+## [2.0.0] - Unreleased
+
+### Added
+
+- Optional Movies & TV and Comics modes with separate settings, both off by default. Anime stays
+  available and includes anime films, OVAs and specials. Switching modes preserves saved media,
+  downloads and exact playback or reading positions.
+- Native video and Comics extension support through Sources, including repository management,
+  package review, source settings and reviewed duplicate origins. Compatible official sources and
+  specifically reviewed release packages can be set up automatically while keeping prior choices.
+- Manga, manhwa, manhua, webtoon and comic reading with continuous scrolling for image sources.
+- Studio-name search and complete paginated studio filters that compose with other anime filters.
+- Attributed age/content classifications when reliable title or source metadata supplies them.
+
+### Changed
+
+- Legacy is the default layout. Optional content modes retain independent profile preferences.
+- My List remembers hidden status and custom-list tabs, including an empty selection. Saved-title
+  actions show pending or failed writes, and copy controls briefly confirm successful copying.
+- Source setup runs in bounded background windows and shows pending/retry status. Known
+  incompatible packages explain their Android requirements; disabled or removed sources remain so.
+- TV home rows and artwork load on demand, with smaller prefetch and image budgets on constrained
+  devices. The fixed forward-jump button can be hidden in playback settings.
+
+### Fixed
+
+- Retained same-file caption metadata when a later playable server response omits its subtitle list.
+- Kept native Comics page identities stable when temporary image-host state changes, preserving
+  distinct page anchors and leaving the source's actual image requests intact.
+- Kept complete franchise membership and the selected title's identity when browsing seasons,
+  stages, films and specials.
+- Applied explicit playback-quality defaults to supported renditions on each new episode or film,
+  preserving manual choices, adaptive modes and decoder-recovery limits.
+- Restored One Pace watch-catalogue parsing and published Pixeldrain episode resolution.
+- Overlapped bounded episode publication to phone or SD storage with the next download while
+  retaining storage, cleanup and heavy-remux limits.
+- Preserved the visible chapter, page and offset when switching image-reader layouts, including
+  adjacent chapters and previews, without replacing chapter-completion progress.
+
+Source and device availability varies by installed package. Final release notes and qualification
+remain pending the signed candidate and tester checks.
+
 ## [0.1.3] - 2026-11-15
 
 ### Changed

@@ -9,11 +9,11 @@
     "dark": "#50B84A"
   },
   "logo": {
-    "light": "https://raw.githubusercontent.com/anilifecommunity/android-and-tv/main/docs/assets/anilife-logo-round-transparent.png",
-    "dark": "https://raw.githubusercontent.com/anilifecommunity/android-and-tv/main/docs/assets/anilife-logo-round-transparent.png",
+    "light": "/images/anilife-logo-round-transparent.png",
+    "dark": "/images/anilife-logo-round-transparent.png",
     "href": "/"
   },
-  "favicon": "https://raw.githubusercontent.com/anilifecommunity/android-and-tv/main/docs/assets/anilife-logo-round-transparent.png",
+  "favicon": "/images/anilife-logo-round-transparent.png",
   "appearance": {
     "default": "dark",
     "strict": false
@@ -33,6 +33,8 @@
           "guides/device-compatibility",
           "guides/updates",
           "guides/accounts-and-library",
+          "guides/content-modes",
+          "guides/sources",
           "guides/notifications"
         ]
       },
