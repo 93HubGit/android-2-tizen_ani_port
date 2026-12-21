@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collect_dependency_sources import checked_candidate, inspect, SameOriginRedirect
+from collect_dependency_sources import checked_candidate, inspect, collect, require_release_coverage, SameOriginRedirect
 
 
 class DependencySourceCollectionTest(unittest.TestCase):
@@ -61,6 +61,36 @@ class DependencySourceCollectionTest(unittest.TestCase):
                 with self.assertRaises(ValueError): checked_candidate({**self.row, key: value})
         for target in ["https://evil.example/archive", "https://codeload.github.com/other"]:
             with self.assertRaises(ValueError): SameOriginRedirect().redirect_request(None, None, 302, None, None, target)
+
+    def test_reviewed_source_bytes_and_resolved_copyleft_versions_cannot_drift(self):
+        self.archive()
+        report = inspect(self.path, self.row)
+        row = {**self.row, "coordinates": ["org.mozilla:rhino:1.8.1"],
+            "reviewedArchive": {"bytes": report["bytes"], "sha256": report["sha256"]}}
+        inspect(self.path, row)
+        with self.assertRaises(ValueError): inspect(self.path, {**row, "reviewedArchive": {**row["reviewedArchive"], "sha256": "b" * 64}})
+        bom = {"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}}, "components": [
+            {"group": "org.mozilla", "name": "rhino", "version": "1.8.1", "licenses": [{"license": {"id": "MPL-2.0"}}]}]}
+        require_release_coverage([row], bom)
+        with self.assertRaises(ValueError): require_release_coverage([self.row], bom)
+        bom["components"][0]["version"] = "1.8.2"
+        with self.assertRaises(ValueError): require_release_coverage([row], bom)
+        bom["components"] = [{"group": "unreviewed", "name": "library", "version": "1", "licenses": [
+            {"license": {"name": "GNU General Public License v3.0"}}]}]
+        with self.assertRaises(ValueError): require_release_coverage([row], bom)
+
+    def test_failed_or_oversized_download_removes_partial_without_overwriting_existing_files(self):
+        directory = Path(self.temporary.name)
+        reply = io.BytesIO(b"source bytes beyond a deliberately small bound")
+        reply.url = checked_candidate(self.row)
+        with patch("collect_dependency_sources.urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value = reply
+            with patch("collect_dependency_sources.MAX_DOWNLOAD", 1):
+                with self.assertRaises(ValueError): collect(self.row, directory)
+        self.assertFalse((directory / (self.row["name"] + ".partial")).exists())
+        target = directory / self.row["name"]; target.write_bytes(b"preserved")
+        with self.assertRaises(ValueError): collect(self.row, directory)
+        self.assertEqual(b"preserved", target.read_bytes())
 
 
 if __name__ == "__main__":

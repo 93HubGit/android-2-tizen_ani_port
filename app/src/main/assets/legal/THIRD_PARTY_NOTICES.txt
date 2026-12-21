@@ -40,6 +40,30 @@ copyright notices. This document does not claim ownership of third-party work.
   Android wrapper/binary. Exact versions and source/notice hashes are recorded in
   [mihon-runtime/COMPRESSION.json](mihon-runtime/COMPRESSION.json).
 
+## Other runtime dependencies
+
+- **NiceHttp 0.4.18:** Blatzar/NiceHttp, GNU GPL version 3. The full GPL text
+  is included as `cloudstream-GPL-3.0.txt`; original source notices remain in
+  its matching dependency source archive.
+- **NewPipeExtractor v0.26.3:** TeamNewPipe/NewPipeExtractor, GNU GPL version 3
+  or later. The full GPL text is included as `cloudstream-GPL-3.0.txt` and its
+  original source notices remain in the matching source archive.
+- **Rhino and rhino-engine 1.8.1:** Mozilla Public License 2.0, included as
+  `rhino-MPL-2.0.txt`. The original `rhino-NOTICE.txt` also preserves the
+  V8 contributors' BSD notice and Raffaello Giulietti's MIT notice. The
+  separately published tools module is not included by this dependency choice.
+- **NanoJSON**, TeamNewPipe revision
+  `e9d656ddb49a412a5a0a5d5ef20ca7ef09549996`: Copyright 2011 The nanojson
+  Authors, Apache License 2.0. The original common implementation header is
+  included as `nanojson-NOTICE.txt`; the full Apache licence is included in
+  `mihon-Apache-2.0.txt`. Exact source identity is retained in the dependency
+  inventory.
+
+The release's dependency source index identifies the selected source archives,
+revisions and digests. An upstream archive's hash identifies source, not the
+compiled binary. Other resolved dependencies retain the terms recorded in the
+release CycloneDX inventory; this list does not relicense them.
+
 ## Font
 
 **Inter:** Copyright (c) 2016 The Inter Project Authors

@@ -103,6 +103,34 @@ def enrich(bom: dict, pin: dict, compression: dict | None = None) -> None:
             "properties": [{"name": "anilife:packaged-by", "value": native["packagedBy"]}]})
 
 
+def supplement_reviewed_licenses(bom: dict) -> None:
+    """Supplement only exact components whose missing POM terms were checked in received source."""
+    reviewed = {
+        ("Anilife", "cloudstream-runtime", "unspecified"): (
+            ["GPL-3.0-only", "Apache-2.0", "MIT"], "cloudstream-runtime/UPSTREAM.json; THIRD_PARTY_NOTICES.md"),
+        ("Anilife", "mihon-runtime", "unspecified"): (
+            ["Apache-2.0"], "mihon-runtime/UPSTREAM.json; upstream/LICENSE-Apache-2.0.txt"),
+        ("com.github.TeamNewPipe", "nanojson", "e9d656ddb49a412a5a0a5d5ef20ca7ef09549996"): (
+            ["Apache-2.0"], "TeamNewPipe/nanojson@e9d656ddb49a412a5a0a5d5ef20ca7ef09549996 main Java headers; cloudstream-runtime/licenses/nanojson-NOTICE.txt"),
+    }
+    for component in bom.get("components", []):
+        entry = reviewed.get(tuple(component.get(k) for k in ("group", "name", "version")))
+        if entry is None:
+            continue
+        terms, evidence = entry
+        licenses = [{"license": {"id": term}} for term in terms]
+        if component.get("licenses") and component["licenses"] != licenses:
+            raise ValueError("Resolved component licence differs from reviewed source evidence")
+        component["licenses"] = licenses
+        property = {"name": "anilife:license-evidence", "value": evidence}
+        properties = component.setdefault("properties", [])
+        existing = [p for p in properties if p.get("name") == property["name"]]
+        if existing and existing != [property]:
+            raise ValueError("Conflicting component licence evidence")
+        if not existing:
+            properties.append(property)
+
+
 def include_component(bom: dict, component: dict) -> None:
     root = bom["metadata"]["component"]["bom-ref"]
     reference = component["bom-ref"]
@@ -135,6 +163,7 @@ def main() -> None:
     compression = verify_compression(project)
     if args.bom is not None:
         bom = json.loads(args.bom.read_text(encoding="utf-8"))
+        supplement_reviewed_licenses(bom)
         enrich(bom, pin, compression)
         descriptor, temporary = tempfile.mkstemp(prefix=".native-bom-", dir=args.bom.parent)
         try:

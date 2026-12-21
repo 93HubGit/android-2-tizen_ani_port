@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 
 
@@ -11,6 +12,14 @@ COPIES = {
     "licenses/cloudstream-GPL-3.0.txt": "cloudstream-runtime/upstream/LICENSE",
     "licenses/mihon-Apache-2.0.txt": "mihon-runtime/upstream/LICENSE-Apache-2.0.txt",
     "licenses/aslafy-z-cloudstream-plugins-MIT.txt": "docs/licenses/aslafy-z-cloudstream-plugins-MIT.txt",
+    "licenses/rhino-MPL-2.0.txt": "cloudstream-runtime/licenses/rhino-MPL-2.0.txt",
+    "licenses/rhino-NOTICE.txt": "cloudstream-runtime/licenses/rhino-NOTICE.txt",
+    "licenses/nanojson-NOTICE.txt": "cloudstream-runtime/licenses/nanojson-NOTICE.txt",
+}
+PINNED_SOURCES = {
+    "cloudstream-runtime/licenses/rhino-MPL-2.0.txt": "ada0787f27b581e024972a18b51db92c8e8508d0f05017d104a1c70a61b59951",
+    "cloudstream-runtime/licenses/rhino-NOTICE.txt": "31a77e21118d03bc44cce490e260c09c25818fd8d3632814cfe3a9a5c4b45c68",
+    "cloudstream-runtime/licenses/nanojson-NOTICE.txt": "a6b1afb22a9431551114a965100b8b3b2e884794b1c138b86ff3d7347e282a88",
 }
 HEADERS = {
     "licenses/cloudstream-AOSP-NOTICE.txt": "cloudstream-runtime/upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/HlsPlaylistParser.kt",
@@ -19,6 +28,9 @@ HEADERS = {
 
 
 def expected_notices(project: Path) -> dict[str, bytes]:
+    for source, digest in PINNED_SOURCES.items():
+        if hashlib.sha256((project / source).read_bytes()).hexdigest() != digest:
+            raise ValueError("Received dependency notice differs from reviewed upstream bytes")
     result = {target: (project / source).read_bytes() for target, source in COPIES.items()}
     for target, source in HEADERS.items():
         data = (project / source).read_bytes()

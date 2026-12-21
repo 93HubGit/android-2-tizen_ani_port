@@ -13,7 +13,7 @@ import urllib.request
 
 MAX_DOWNLOAD = 512 * 1024 * 1024
 MAX_EXPANDED = 2 * 1024 * 1024 * 1024
-REPOSITORIES = {"TeamNewPipe/NewPipeExtractor", "mozilla/rhino"}
+REPOSITORIES = {"TeamNewPipe/NewPipeExtractor", "mozilla/rhino", "Blatzar/NiceHttp"}
 
 
 def checked_candidate(row: dict) -> str:
@@ -24,6 +24,11 @@ def checked_candidate(row: dict) -> str:
     for path in row["requiredFiles"] + row["licenseFiles"]:
         if not path or PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts or "\\" in path:
             raise ValueError("Unsafe source candidate path")
+    if "reviewedArchive" in row:
+        pin = row["reviewedArchive"]
+        if (type(pin.get("bytes")) is not int or not 1 <= pin["bytes"] <= MAX_DOWNLOAD
+            or not re.fullmatch(r"[a-f0-9]{64}", pin.get("sha256", ""))):
+            raise ValueError("Invalid reviewed source archive pin")
     return "https://codeload.github.com/" + row["repository"] + "/tar.gz/" + row["revision"]
 
 
@@ -70,7 +75,10 @@ def inspect(path: Path, row: dict) -> dict:
     with path.open("rb") as source:
         while block := source.read(1024 * 1024):
             digest.update(block)
-    return {**row, "url": checked_candidate(row), "bytes": path.stat().st_size, "sha256": digest.hexdigest(),
+    actual = {"bytes": path.stat().st_size, "sha256": digest.hexdigest()}
+    if "reviewedArchive" in row and row["reviewedArchive"] != actual:
+        raise ValueError("Upstream source archive differs from its reviewed bytes")
+    return {**row, "url": checked_candidate(row), **actual,
         "files": files, "expandedBytes": total, "licenseEvidence": licences,
         "hasGitmodules": prefix + "/.gitmodules" in names,
         "qualification": "Exact upstream commit archive; no source execution or reproducible-binary assertion. Submodules/external build dependencies require separate reconciliation."}
@@ -99,15 +107,50 @@ def collect(row: dict, output: Path) -> dict:
         temporary.unlink(missing_ok=True)
 
 
+def require_release_coverage(rows: list[dict], bom: dict) -> None:
+    """Bind reviewed source bytes to known resolved copyleft components; app source is separate."""
+    if bom.get("bomFormat") != "CycloneDX" or not bom.get("metadata", {}).get("component", {}).get("bom-ref"):
+        raise ValueError("Source bundle needs the actual application CycloneDX inventory")
+    covered = set()
+    for row in rows:
+        checked_candidate(row)
+        if "reviewedArchive" not in row:
+            raise ValueError("Release source archive has not been reviewed and pinned")
+        coordinates = row.get("coordinates", [])
+        if not 1 <= len(coordinates) <= 16 or any(not re.fullmatch(r"[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+", c) for c in coordinates):
+            raise ValueError("Invalid source component coordinates")
+        covered.update(coordinates)
+    for component in bom.get("components", []):
+        terms = json.dumps(component.get("licenses", []), ensure_ascii=True).lower()
+        if not re.search(r"gpl|gnu general public|mozilla public|mpl-|epl-|cddl|common public license", terms):
+            continue
+        if component.get("group") == "Anilife" and component.get("name") in ("cloudstream-runtime", "mihon-runtime"):
+            continue  # Exact received source, build files and notices are in Anilife-source.tar.gz.
+        coordinate = ":".join(str(component.get(k, "")) for k in ("group", "name", "version"))
+        if coordinate not in covered:
+            raise ValueError("Resolved copyleft component is missing reviewed source: " + coordinate)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("dependency-source-review"))
+    parser.add_argument("--release", action="store_true", help="Require reviewed archive pins and resolved source coverage")
+    parser.add_argument("--sbom", type=Path)
     args = parser.parse_args()
     pin = json.loads(Path(__file__).with_name("dependency_source_candidates.json").read_text(encoding="utf-8"))
-    if pin.get("format") != "anilife.dependency-source-candidates.v1" or len(pin.get("sources", [])) != 2:
+    if pin.get("format") != "anilife.dependency-source-candidates.v1" or not 1 <= len(pin.get("sources", [])) <= 8:
         raise ValueError("Unexpected dependency source review manifest")
+    if len({r["name"] for r in pin["sources"]}) != len(pin["sources"]):
+        raise ValueError("Duplicate source archive outputs")
+    if args.release != (args.sbom is not None):
+        raise ValueError("Release source collection requires its exact resolved SBOM")
+    if args.release:
+        require_release_coverage(pin["sources"], json.loads(args.sbom.read_text(encoding="utf-8")))
     args.output.mkdir(parents=True, exist_ok=True)
     results = [collect(row, args.output) for row in pin["sources"]]
-    (args.output / "inventory.json").write_text(json.dumps({"format": pin["format"], "complete": True,
-        "qualification": pin["qualification"], "sources": results}, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"complete": True, "sources": [{k: row[k] for k in ("name", "bytes", "sha256", "files")} for row in results]}, indent=2))
+    inventory = {"format": pin["format"], "complete": True, "qualification": pin["qualification"], "sources": results}
+    if args.release:
+        inventory["resolvedBomSha256"] = hashlib.sha256(args.sbom.read_bytes()).hexdigest()
+    (args.output / ("DEPENDENCY-SOURCES.json" if args.release else "inventory.json")).write_text(
+        json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(inventory, indent=2))

@@ -1,12 +1,16 @@
 from pathlib import Path
 import tempfile
 import unittest
+import hashlib
+from unittest.mock import patch
 
 from source_notices import COPIES, HEADERS, expected_notices, verify_notices
 
 
 class SourceNoticesTest(unittest.TestCase):
     def setUp(self):
+        pins = patch.dict("source_notices.PINNED_SOURCES", {}, clear=True)
+        pins.start(); self.addCleanup(pins.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.project = Path(self.temporary.name)
@@ -45,6 +49,15 @@ class SourceNoticesTest(unittest.TestCase):
         self.sync(); (self.project / COPIES["licenses/mihon-Apache-2.0.txt"]).write_bytes(b"Changed source licence")
         with self.assertRaises(ValueError):
             verify_notices(self.project)
+
+    def test_matching_local_copies_cannot_rewrite_a_reviewed_dependency_notice(self):
+        source = COPIES["licenses/rhino-NOTICE.txt"]
+        original = (self.project / source).read_bytes()
+        with patch.dict("source_notices.PINNED_SOURCES", {source: hashlib.sha256(original).hexdigest()}):
+            self.sync(); verify_notices(self.project)
+            (self.project / source).write_bytes(b"changed attribution")
+            (self.project / "app/src/main/assets/licenses/rhino-NOTICE.txt").write_bytes(b"changed attribution")
+            with self.assertRaises(ValueError): verify_notices(self.project)
 
     def test_absent_original_comment_is_not_replaced_with_invented_attribution(self):
         (self.project / next(iter(HEADERS.values()))).write_bytes(b"package fixture\n")

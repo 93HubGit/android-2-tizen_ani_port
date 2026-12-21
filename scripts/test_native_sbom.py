@@ -6,10 +6,27 @@ import shutil
 import unittest
 from pathlib import Path
 
-from native_sbom import enrich, verify_source, verify_compression
+from native_sbom import enrich, verify_source, verify_compression, supplement_reviewed_licenses
 
 
 class NativeSbomTest(unittest.TestCase):
+    def test_reviewed_missing_license_metadata_is_exact_scoped_and_idempotent(self):
+        nano = {"group": "com.github.TeamNewPipe", "name": "nanojson", "version": "e9d656ddb49a412a5a0a5d5ef20ca7ef09549996"}
+        newer = {**nano, "version": "unreviewed"}
+        unrelated = {**nano, "group": "different.publisher"}
+        bom = {"components": [copy.deepcopy(nano), copy.deepcopy(newer), copy.deepcopy(unrelated),
+            {"group": "Anilife", "name": "cloudstream-runtime", "version": "unspecified"},
+            {"group": "Anilife", "name": "mihon-runtime", "version": "unspecified"}]}
+        supplement_reviewed_licenses(bom)
+        self.assertEqual([{"license": {"id": "Apache-2.0"}}], bom["components"][0]["licenses"])
+        self.assertEqual(newer, bom["components"][1]); self.assertEqual(unrelated, bom["components"][2])
+        self.assertEqual(["GPL-3.0-only", "Apache-2.0", "MIT"], [r["license"]["id"] for r in bom["components"][3]["licenses"]])
+        self.assertEqual([{"license": {"id": "Apache-2.0"}}], bom["components"][4]["licenses"])
+        first = copy.deepcopy(bom); supplement_reviewed_licenses(bom); self.assertEqual(first, bom)
+        for conflict in [{"licenses": [{"license": {"id": "MIT"}}]},
+            {"properties": [{"name": "anilife:license-evidence", "value": "unreviewed source"}]}]:
+            with self.assertRaises(ValueError): supplement_reviewed_licenses({"components": [{**nano, **conflict}]})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
