@@ -52,6 +52,19 @@ class NativeRepositoryMetadataClientTest {
         assertEquals(1, requested.size)
     }
 
+    @Test fun comicsCataloguesUseAnonymousBoundedTransportWithoutFetchingCodeOrSourceSites() = runBlocking<Unit> {
+        val index = "https://repository.example/index.json"
+        responses[index] = { response(it, """[{"name":"Fixture","pkg":"example.extension.fixture","apk":"fixture.apk","version":"1.4.1","code":1,"nsfw":0,"sources":[{"id":"9124545289113350724","name":"Fixture","lang":"en"}]}]""") }
+        val offer = client.mihonCatalog(index).offers.single()
+        assertEquals("9124545289113350724", offer.sources.single().id)
+        assertEquals(listOf(index), requested.map { it.url.toString() })
+        assertNull(requested.single().header("Authorization")); assertNull(requested.single().header("Cookie"))
+        assertTrue(runCatching { client.mihonCatalog("https://localhost/index.json") }.isFailure)
+        assertEquals(1, requested.size)
+        responses[index] = { response(it, "[]", 302).newBuilder().header("Location", list).build() }
+        assertTrue(runCatching { client.mihonCatalog(index) }.isFailure)
+    }
+
     @Test fun redirectsAndRewrittenResponsesAreNotAcceptedAsThisRepository() = runBlocking<Unit> {
         responses[repo] = { response(it, "{}", 302).newBuilder().header("Location", list).build() }
         assertTrue(runCatching { client.cloudStreamManifest(repo) }.isFailure)
@@ -61,19 +74,20 @@ class NativeRepositoryMetadataClientTest {
     }
 
     @Test fun oversizedDeclaredAndChunkedMetadataCloseTheResponse() = runBlocking<Unit> {
-        for (declared in listOf(true, false)) {
+        for (comics in listOf(false, true)) for (declared in listOf(true, false)) {
+            val limit = if (comics) MihonRepositoryFormat.MAX_METADATA else 1024 * 1024
             var closed = false
-            val bytes = Buffer().write(ByteArray(1024 * 1024 + 1))
+            val bytes = Buffer().write(ByteArray(limit + 1))
             val source = object : okio.ForwardingSource(bytes) {
                 override fun close() { closed = true; super.close() }
             }.buffer()
             responses[repo] = { request -> Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("fixture").code(200)
                 .body(object : ResponseBody() {
                     override fun contentType() = null
-                    override fun contentLength() = if (declared) 1024 * 1024 + 1L else -1L
+                    override fun contentLength() = if (declared) limit + 1L else -1L
                     override fun source(): BufferedSource = source
                 }).build() }
-            assertTrue(runCatching { client.cloudStreamManifest(repo) }.isFailure)
+            assertTrue(runCatching { if (comics) client.mihonCatalog(repo) else client.cloudStreamManifest(repo) }.isFailure)
             assertTrue(closed)
         }
     }

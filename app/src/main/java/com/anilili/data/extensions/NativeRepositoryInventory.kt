@@ -8,11 +8,32 @@ internal class NativeRepositoryProposal internal constructor(
     internal val expectedLifecycle: Long,
 ) { override fun toString() = "NativeRepositoryProposal" }
 
+internal class NativeMihonRepositoryProposal internal constructor(val catalog: MihonRepositoryCatalog,
+    internal val expectedLifecycle: Long) { override fun toString() = "NativeMihonRepositoryProposal" }
+
 /** Foreground, one-request-at-a-time native inventory; all persistence belongs to the registry. */
 internal class NativeRepositoryInventory(
     private val registry: ExtensionRepositoryRegistry,
     private val client: NativeRepositoryMetadataClient = NativeRepositoryMetadataClient(),
 ) {
+    suspend fun reviewMihon(address: String): NativeMihonRepositoryProposal {
+        val url = MihonRepositoryFormat.repositoryUrl(address)
+        val before = registry.mihonRepository(url)
+        return NativeMihonRepositoryProposal(client.mihonCatalog(url), before?.lifecycle ?: 0)
+    }
+    suspend fun add(proposal: NativeMihonRepositoryProposal): NativeMihonRepositoryState =
+        registry.addMihonRepository(proposal.catalog, proposal.expectedLifecycle)
+
+    suspend fun refresh(repository: NativeMihonRepositoryState): NativeMihonRepositoryState = try {
+        registry.refreshMihonRepository(repository, client.mihonCatalog(repository.url))
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (failure: Exception) {
+        try { registry.mihonRefreshFailed(repository) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { }
+        throw failure
+    }
+
     suspend fun review(address: String): NativeRepositoryProposal {
         val url = CloudStreamRepositoryFormat.repositoryUrl(address)
         val before = registry.cloudStreamRepository(url)

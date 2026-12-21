@@ -12,6 +12,8 @@ import zipfile
 from pathlib import Path
 
 from check_elf_alignment import elf_load_alignments
+from native_sbom import verify_compression
+from source_notices import verify_notices
 
 JNI_METHODS = ("create(I)J", "begin(J[BI)V", "step(J)[B", "respond(JI[BZ)V", "interrupt(J)V", "memoryUsage(J)J", "dispose(J)V")
 ELF_ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
@@ -24,19 +26,30 @@ def check_apk(path: Path, java: str, analyzer: Path) -> int:
         notice = "assets/licenses/quickjs-MIT.txt"
         if notice not in names or archive.read(notice) != NOTICE.read_bytes():
             raise ValueError(f"{path.name}: original QuickJS licence notice is missing or changed")
+        project = Path(__file__).resolve().parents[1]
+        for relative, data in verify_notices(project).items():
+            target = "assets/" + relative
+            if target not in names or archive.read(target) != data:
+                raise ValueError(f"{path.name}: received-source licence notice is missing or changed")
+        compression = verify_compression(project)
+        for item in compression["notices"]:
+            target = "assets/licenses/" + item["file"]
+            if target not in names or archive.read(target) != (project / "app/src/main/assets/licenses" / item["file"]).read_bytes():
+                raise ValueError(f"{path.name}: compression licence notice is missing or changed")
         abis = {name.split("/")[1] for name in names if name.startswith("lib/") and name.endswith(".so")}
         if not abis:
             raise ValueError(f"{path.name}: no packaged native ABIs")
         for abi in sorted(abis):
-            name = f"lib/{abi}/libanilife_quickjs.so"
-            if name not in names:
-                raise ValueError(f"{path.name}: QuickJS missing for {abi}")
-            data = archive.read(name)
-            elf_class, alignments = elf_load_alignments(data)
-            if data[5] != 1 or ELF_ABIS.get(abi) != (elf_class, struct.unpack_from("<H", data, 18)[0]):
-                raise ValueError(f"{path.name}: wrong QuickJS machine for {abi}")
-            if min(alignments) < 16384:
-                raise ValueError(f"{path.name}: QuickJS LOAD alignment below 16 KiB for {abi}")
+            for filename, label in (("libanilife_quickjs.so", "QuickJS"), ("libzstd-kmp.so", "Zstd")):
+                name = f"lib/{abi}/{filename}"
+                if name not in names:
+                    raise ValueError(f"{path.name}: {label} missing for {abi}")
+                data = archive.read(name)
+                elf_class, alignments = elf_load_alignments(data)
+                if data[5] != 1 or ELF_ABIS.get(abi) != (elf_class, struct.unpack_from("<H", data, 18)[0]):
+                    raise ValueError(f"{path.name}: wrong {label} machine for {abi}")
+                if min(alignments) < 16384:
+                    raise ValueError(f"{path.name}: {label} LOAD alignment below 16 KiB for {abi}")
     # The SDK disassembler resolves class definitions, not just DEX string/type references.
     result = subprocess.run([java, f"-Dcom.android.sdklib.toolsdir={analyzer.parent.parent}",
         "-classpath", str(analyzer), "com.android.tools.apk.analyzer.ApkAnalyzerCli",

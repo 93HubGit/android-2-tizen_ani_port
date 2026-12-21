@@ -26,6 +26,11 @@ internal class NativeSourceCookies(context: NativePrivateAccess,
     internal fun browserSnapshot(): List<Cookie> = synchronized(COOKIE_LOCK) {
         current(); read(includeExpired = true).map { it.cookie }
     }
+
+    internal fun clear() = synchronized(COOKIE_LOCK) {
+        current()
+        if (!prefs.edit().remove("cookies").commit()) throw IOException("Native source cookies could not be cleared")
+    }
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = synchronized(COOKIE_LOCK) {
         current(); publicUrl(url)
         validate(cookies)

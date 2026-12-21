@@ -76,19 +76,37 @@ internal class ExtensionRepositoryRegistry(
     suspend fun reviewCloudStreamOffer(repository: NativeRepositoryState, key: String) = nativeMetadata.offer(repository, key)
     suspend fun requireCurrentCloudStreamOffer(expected: NativeRepositoryOfferState) = nativeMetadata.requireCurrent(expected)
 
+    suspend fun mihonRepositories() = nativeMetadata.mihon.active()
+    suspend fun mihonRepository(address: String) = nativeMetadata.mihon.get(address)
+    suspend fun addMihonRepository(catalog: MihonRepositoryCatalog, expectedLifecycle: Long) = nativeMetadata.mihon.add(catalog, expectedLifecycle)
+    suspend fun addDefaultMihonRepository(catalog: MihonRepositoryCatalog) = nativeMetadata.mihon.addDefault(catalog)
+    suspend fun addDefaultCloudStreamRepository(manifest: CloudStreamRepositoryManifest) = nativeMetadata.addDefault(manifest)
+    suspend fun refreshMihonRepository(expected: NativeMihonRepositoryState, catalog: MihonRepositoryCatalog) = nativeMetadata.mihon.refresh(expected, catalog)
+    suspend fun removeMihonRepository(expected: NativeMihonRepositoryState) = nativeMetadata.mihon.remove(expected)
+    suspend fun mihonRefreshFailed(expected: NativeMihonRepositoryState) = nativeMetadata.mihon.failed(expected)
+    suspend fun mihonOffers(address: String, offset: Int = 0, limit: Int = 50) = nativeMetadata.mihon.page(address, offset, limit)
+    suspend fun reviewMihonOffer(repository: NativeMihonRepositoryState, key: String) = nativeMetadata.mihon.offer(repository, key)
+    suspend fun requireCurrentMihonOffer(expected: NativeMihonOfferState) = nativeMetadata.mihon.requireCurrent(expected)
+
     suspend fun repositories(): List<ExtensionRepositoryRecord> = database.registryTransaction {
         query("extension_repositories", null, "active=1", null, null, null, "last_synced_at DESC, base_url").use { rows ->
             buildList { while (rows.moveToNext()) add(readRow(rows)) }
         }
     }
 
-    suspend fun add(trust: ExtensionRepositoryTrust): ExtensionRepositoryRecord {
+    suspend fun add(trust: ExtensionRepositoryTrust): ExtensionRepositoryRecord = requireNotNull(register(trust, false))
+
+    /** Release bootstrap may add new authority, but cannot undo an explicit repository removal. */
+    suspend fun addDefaultRepository(trust: ExtensionRepositoryTrust): ExtensionRepositoryRecord? = register(trust, true)
+
+    private suspend fun register(trust: ExtensionRepositoryTrust, preserveRemoval: Boolean): ExtensionRepositoryRecord? {
         require(normalizeExtensionRepositoryUrl(trust.baseUrl) == trust.baseUrl)
         val approved = trust.copy(publicKeys = trust.publicKeys.toMap(), revokedKeyIds = trust.revokedKeyIds.toSet())
         require(approved.revokedKeyIds.size <= 64 && trustBytes(approved).size <= 32768)
         return database.registryTransaction(write = true) {
             val old = repository(approved.baseUrl)
             if (old != null) {
+                if (preserveRemoval && !old.active) return@registryTransaction null
                 require(old.trust == approved) { "Repository authority changed; explicit trust update required" }
                 readState(old)
                 if (old.active) old else old.copy(active = true, lifecycle = nextLifecycle(old)).also { save(it) }
@@ -168,7 +186,7 @@ internal class ExtensionRepositoryRegistry(
         }
     }
 
-    /** Explicit install/update staging only. Listing and startup never download or evaluate source code. */
+    /** Verified manual/background staging. Inventory reads never download or evaluate source code. */
     suspend fun stagePackage(url: String, identity: String, expectedEntrySha256: String,
         appVersionCode: Long, androidApi: Int, abi: String): StagedExtensionPackage = withContext(Dispatchers.IO) {
         val base = normalizeExtensionRepositoryUrl(url)
@@ -274,10 +292,12 @@ internal class ExtensionRepositoryRegistry(
     }
 
     /** Staging is not consent to switch an existing installation's selected repository. */
-    suspend fun commitPackage(staged: StagedExtensionPackage, appVersionCode: Long, androidApi: Int, abi: String): InstalledExtensionSource {
+    suspend fun commitPackage(staged: StagedExtensionPackage, appVersionCode: Long, androidApi: Int, abi: String,
+        publicationGuard: () -> Unit = {}): InstalledExtensionSource {
         val context = currentCoroutineContext()
         return database.registryTransaction(write = true) {
             context.ensureActive()
+            publicationGuard()
             val row = requireActive(staged.repository.trust.baseUrl)
             check(row.lifecycle == staged.repository.lifecycle && row.trust == staged.repository.trust) { "Repository approval changed during staging" }
             val feed = requireNotNull(readCache(row))
@@ -315,6 +335,7 @@ internal class ExtensionRepositoryRegistry(
                 it.moveToFirst(); require(it.getLong(0) <= 128L * 1024 * 1024) { "Installed source storage limit reached" }
             }
             context.ensureActive()
+            publicationGuard()
             current
         }
     }
@@ -378,10 +399,15 @@ internal class ExtensionRepositoryRegistry(
     /** Display grouping only; install/execute paths independently resolve and validate current authority. */
     suspend fun reviewedSourceAliases(): Map<String, String> = database.registryTransaction {
         query("extension_source_aliases", null, null, null, null, null, null).use { rows ->
+            require(rows.count <= 4096) { "Source alias limit" }
             buildMap {
                 while (rows.moveToNext()) {
                     require(size < 4096) { "Source alias limit" }
                     val key = rows.getString(rows.getColumnIndexOrThrow("offer_key"))
+                    val raw = rows.getString(rows.getColumnIndexOrThrow("review_json")).toByteArray(Charsets.UTF_8)
+                    if (extensionJson(raw, 32768)["format"] == JsonPrimitive(NativeSourceAliasFormat.NAME)) {
+                        NativeSourceAliasFormat.read(rows); continue
+                    }
                     put(key, readSourceAlias(rows, key))
                 }
             }

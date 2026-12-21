@@ -10,7 +10,6 @@
 -keep class com.fleeksoft.ksoup.** { *; }
 -keep class com.uwetrottmann.tmdb2.** { *; }
 -keep class org.schabi.newpipe.extractor.** { *; }
--keep class me.xdrop.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -keep class io.ktor.** { *; }

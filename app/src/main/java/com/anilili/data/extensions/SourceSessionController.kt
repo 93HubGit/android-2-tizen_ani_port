@@ -16,7 +16,7 @@ internal class SourceResourceAuthority(val installation: InstalledExtensionSourc
 
 internal class SourceCallResult(val installation: InstalledExtensionSource, val source: SourceDescriptor,
     val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement,
-    val nativeVideo: List<SourceVideoSource>? = null) {
+    val nativeVideo: List<SourceVideoSource>? = null, val nativeImages: MihonImageChapter? = null) {
     val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"
 }
@@ -39,6 +39,7 @@ internal class SourceSessionController(
     private val nativeRuntime: NativeSourceRuntime? = null,
 ) {
     private val limit = if (conservativeMemory) 1 else 2
+    private val imageLimit = if (conservativeMemory) 4 else 8
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
     private val changed = MutableStateFlow(0L)
@@ -46,6 +47,8 @@ internal class SourceSessionController(
     val foregroundBusy = _foregroundBusy.asStateFlow()
     private val entries = linkedMapOf<Pair<String, String>, Entry>()
     private val requests = linkedMapOf<Job, Request>()
+    private val imageLock = Any()
+    private val imageChapters = mutableSetOf<MihonImageChapter>()
     @Volatile private var closed = false
     @Volatile private var paused = false
     @Volatile private var settingsOwner: Any? = null
@@ -95,13 +98,21 @@ internal class SourceSessionController(
                     catch (_: Exception) { false }
                     if (!valid) invalidate(entry, before)
                 }
+                for (chapter in synchronized(imageLock) { imageChapters.toList() }) {
+                    try { chapter.validate() }
+                    catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive(); chapter.closeAndJoin() }
+                    catch (_: Exception) { chapter.closeAndJoin() }
+                }
             }
         }
     }
 
     suspend fun call(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000): JsonElement =
-        callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).value
+        callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).let {
+            if (it.nativeImages != null) { it.nativeImages.closeAndJoin(); throw SourceMethodUnavailable(method) }
+            it.value
+        }
 
     suspend fun observeVideoWithReceipt(ownerKey: String, route: String, arguments: JsonArray,
         expectedMedia: com.anilili.data.model.MediaRef, expectedProfile: String, expectedConfiguration: String,
@@ -166,8 +177,9 @@ internal class SourceSessionController(
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
         expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
-        onVideo: (suspend (SourceCallResult) -> Unit)? = null): SourceCallResult =
-        withContext(Dispatchers.Default) {
+        onVideo: (suspend (SourceCallResult) -> Unit)? = null): SourceCallResult {
+        var produced: MihonImageChapter? = null
+        try { return withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
             require(onVideo == null || method == SourceMethod.STREAMS)
@@ -210,12 +222,24 @@ internal class SourceSessionController(
                             ensureActive()
                             if (background && playing.value) throw SourceWorkCancelled()
                             suspend fun accept(invocation: SourceInvocation): SourceCallResult {
+                                val images = (invocation as? SourceInvocation.NativeImages)?.chapter
+                                produced = images
+                                check(images == null || method == SourceMethod.PAGES && installed.native?.let { images.belongsTo(it) } == true) {
+                                    "Typed native images require their original installed execution"
+                                }
                                 check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {
                                     "Typed native resources require installed native execution"
                                 }
                                 val result = SourceCallResult(installed.installation, installed.source, request.key.first,
                                     installed.authoritySha256, binding.configuration, (invocation as? SourceInvocation.Json)?.value ?: JsonNull,
-                                    (invocation as? SourceInvocation.NativeVideo)?.sources)
+                                    (invocation as? SourceInvocation.NativeVideo)?.sources, images)
+                                if (images != null) {
+                                    images.bind(result.resources, { requireCurrent(result) }, { synchronized(imageLock) { imageChapters.remove(images) } })
+                                    synchronized(imageLock) {
+                                        requireAvailable(); check(imageChapters.size < imageLimit) { "Open Comics chapter limit" }
+                                        imageChapters.add(images)
+                                    }
+                                }
                                 requireCurrent(result); ensureActive()
                                 onVideo?.invoke(result)
                                 ensureActive()
@@ -231,7 +255,8 @@ internal class SourceSessionController(
                     }
                 } finally { release(request) }
             }
-        }
+        } } catch (failure: Throwable) { withContext(NonCancellable) { produced?.closeAndJoin() }; throw failure }
+    }
 
     suspend fun cancelRoute(route: String) {
         mutex.withLock { requests.values.filter { it.route == route }.forEach { it.job.cancel(SourceWorkCancelled()) } }
@@ -241,7 +266,8 @@ internal class SourceSessionController(
         ?: registry.installedAuthority(owner)
 
     private suspend fun configurationValues(installation: InstalledExtensionSource): JsonObject =
-        if (installation.identity.startsWith("cloudstream:")) requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
+        if (installation.identity.startsWith("cloudstream:") || installation.identity.startsWith("mihon:"))
+            requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
         else settings(installation)
 
     private suspend fun prepare(installed: Execution, values: JsonObject): SourceSession {
@@ -259,7 +285,7 @@ internal class SourceSessionController(
             closed = true
             requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
         }
-        jobs.joinAll()
+        closeImageChapters(); jobs.joinAll()
         scope.coroutineContext.job.cancelAndJoin()
     }
 
@@ -269,7 +295,7 @@ internal class SourceSessionController(
             paused = true
             requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
         }
-        try { revokePrivateContexts() } finally { jobs.joinAll() }
+        try { revokePrivateContexts() } finally { closeImageChapters(); jobs.joinAll() }
     }
 
     suspend fun resumeAfterFailedProfileSwitch() = mutex.withLock {
@@ -291,7 +317,7 @@ internal class SourceSessionController(
             if (settingsOwner === token) { settingsOwner = null; signal() }
         } }
         try {
-            jobs.joinAll(); currentCoroutineContext().ensureActive()
+            closeImageChapters(); jobs.joinAll(); currentCoroutineContext().ensureActive()
             return NativeSettingsAdmission { releaseOwner() }
         } catch (failure: Throwable) {
             withContext(NonCancellable) { try { jobs.joinAll() } finally { releaseOwner() } }
@@ -302,6 +328,11 @@ internal class SourceSessionController(
     private fun configuration(value: JsonObject): String = extensionSha256(extensionCanonical(value).also {
         extensionJson(it, 32768)
     })
+
+    private suspend fun closeImageChapters() {
+        val chapters = synchronized(imageLock) { imageChapters.toList() }
+        chapters.forEach { it.close() }; chapters.forEach { it.closeAndJoin() }
+    }
 
     private fun signal() {
         _foregroundBusy.value = requests.values.any { !it.background && it.job.isActive }

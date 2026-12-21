@@ -22,6 +22,8 @@ import com.anilili.ui.dialogs.*
 import com.anilili.ui.adaptive.focusHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
 
 @Composable
 internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel()) {
@@ -40,6 +42,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     val choices by SettingsStore.extensionSourceChoices.collectAsState()
     val disabledBuiltIns by SettingsStore.disabledProviders.collectAsState()
     val autoUpdates by SettingsStore.extensionAutoUpdates.collectAsState()
+    val defaultSetup by SettingsStore.extensionDefaultSetup.collectAsState()
     var categoryName by rememberSaveable { mutableStateOf(SourceCategory.STREAMING.name) }
     val category = SourceCategory.entries.firstOrNull { it.name == categoryName } ?: SourceCategory.STREAMING
     var query by rememberSaveable { mutableStateOf("") }
@@ -49,6 +52,9 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     var repositories by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var addingNative by rememberSaveable { mutableStateOf(false) }
+    var addingComicsRepository by rememberSaveable { mutableStateOf(false) }
+    var comicsPackages by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingComicsRepository by remember { mutableStateOf<NativeMihonRepositoryState?>(null) }
     var nativePackages by rememberSaveable { mutableStateOf<String?>(null) }
     var installedNative by rememberSaveable { mutableStateOf(false) }
     var removingNative by remember { mutableStateOf<NativeRepositoryState?>(null) }
@@ -62,6 +68,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     var renamingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var approvingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var comparing by remember { mutableStateOf<SourceInventoryItem?>(null) }
+    var nativeOrigins by rememberSaveable { mutableStateOf<String?>(null) }
     var equivalent by remember { mutableStateOf<Pair<SourceInventoryItem, SourceInventoryItem>?>(null) }
     val duplicates by produceState<Map<String, List<SourceInventoryItem>>>(emptyMap(), state.items) {
         value = withContext(Dispatchers.Default) { possibleSourceDuplicates(state.items) }
@@ -110,6 +117,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                         onCheckedChange = { vm.enabled(item, it) }, enabled = choices != null && item.key !in busy && (item.builtIn != null || installed != null),
                         description = when {
                             item.builtIn != null -> "Built-in source"
+                            native != null && item.nativeAlternatives.isNotEmpty() -> "Chosen origin · ${native.source.version} · ${item.nativeAlternatives.size + 1} grouped offers"
                             native != null -> "Installed native ${native.source.version}"
                             installed != null && item.offers.isEmpty() -> "Installed ${installed.version} · repository metadata unavailable"
                             installed != null -> "Installed ${installed.version}"
@@ -135,6 +143,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                     }
                     if (item.key in installing) MidnightQuietAction("Cancel installation", { vm.cancelInstall(item.key) })
                     if (!duplicates[item.key].isNullOrEmpty()) MidnightQuietAction("Compare possible duplicate offers", { comparing = item }, enabled = item.key !in busy)
+                    if (item.nativeAlternatives.isNotEmpty()) MidnightQuietAction("Source origins (${item.nativeAlternatives.size + 1})", { nativeOrigins = item.key })
                     if (item.offers.groupBy { it.source.versionCode }.values.any { group -> group.map { it.source.code.sha256 }.distinct().size > 1 }
                         || item.offers.groupBy { it.source.version }.values.any { group -> group.map { it.source.code.sha256 }.distinct().size > 1 }) {
                         MidnightInlineNotice("Conflicting package bytes are advertised. Your selected repository remains unchanged.", tone = MidnightNoticeTone.WARNING)
@@ -177,6 +186,21 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     }
     if (repositories) MidnightModal(onDismiss = { repositories = false }) {
         MidnightModalTitle("Sources", "Repositories", "Removing a repository retains installed sources, saved media and publisher history.")
+        MidnightSettingSwitchRow("Set up trusted sources automatically", defaultSetup, {
+            SettingsStore.setExtensionDefaultSetup(it)
+            if (it) SourceDefaultSetupScheduler.schedule(context)
+        }, description = "Sets up compatible official sources and reviewed release packages on Wi-Fi. Sources open lazily; disabled or removed sources keep your choices. Comics and Movies & TV keep their own settings.")
+        if (defaultSetup) {
+            val setupStatus by produceState(SourceDefaultSetupStatus.PENDING, context) {
+                try { SourceDefaultSetupScheduler.status(context).collect { value = it } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { value = SourceDefaultSetupStatus.UNAVAILABLE }
+            }
+            Text(setupStatus.message, style = MaterialTheme.typography.bodySmall)
+            if (setupStatus in setOf(SourceDefaultSetupStatus.NOT_STARTED, SourceDefaultSetupStatus.STOPPED, SourceDefaultSetupStatus.UNAVAILABLE)) {
+                MidnightQuietAction("Queue trusted source setup", { SourceDefaultSetupScheduler.schedule(context) })
+            }
+        }
         MidnightSettingSwitchRow("Update installed sources automatically", autoUpdates, SettingsStore::setExtensionAutoUpdates,
             description = "Checks every 12 hours on an unmetered network. Keeps your selected publishers and disabled choices; yields to playback and source use.")
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -204,14 +228,34 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                 }
                 MidnightQuietAction("Package lists", { repositories = false; nativePackages = repository.manifest.url })
             }
+            state.comicsRepositories.forEach { repository ->
+                Text(repository.name ?: "Comics repository", style = MaterialTheme.typography.titleMedium)
+                Text(repository.url, style = MaterialTheme.typography.bodySmall)
+                Text(if (repository.refreshFailed) "Last refresh failed; cached Comics metadata retained." else "Comics package inventory", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MidnightQuietAction("Refresh", { vm.refreshComicsRepository(repository) }, enabled = repository.url !in busy)
+                    MidnightQuietAction("Remove", { removingComicsRepository = repository }, enabled = repository.url !in busy)
+                }
+                MidnightQuietAction("Packages", { repositories = false; comicsPackages = repository.url })
+            }
         }
         MidnightQuietAction("Add repository", { repositories = false; adding = true })
         MidnightQuietAction("Add native repository", { repositories = false; addingNative = true })
+        MidnightQuietAction("Add Comics repository", { repositories = false; addingComicsRepository = true })
         MidnightQuietAction("Installed native packages", { repositories = false; installedNative = true })
         MidnightFilledAction("Done", { repositories = false })
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
     if (addingNative) AddNativeRepositoryDialog(vm, { addingNative = false })
+    if (addingComicsRepository) AddComicsRepositoryDialog(vm, { addingComicsRepository = false })
+    comicsPackages?.let { address ->
+        val repository = state.comicsRepositories.firstOrNull { it.url == address }
+        if (repository != null) ComicsRepositoryPackagesDialog(repository, state.inventoryRevision, busy, vm, { comicsPackages = null })
+        else LaunchedEffect(address, state.loading) { if (!state.loading) comicsPackages = null }
+    }
+    removingComicsRepository?.let { repository -> MidnightConfirmDialog(onDismiss = { removingComicsRepository = null }, kicker = "Comics repository",
+        title = "Remove this repository?", body = "Installed sources, library entries, progress and source settings are preserved.",
+        confirmText = "Remove", onConfirm = { removingComicsRepository = null; vm.removeComicsRepository(repository) }) }
     nativePackages?.let { address ->
         val repository = state.nativeRepositories.firstOrNull { it.manifest.url == address }
         if (repository != null) NativeRepositoryPackagesDialog(repository, state.inventoryRevision, busy, vm, { nativePackages = null })
@@ -247,7 +291,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
         MidnightModalTitle("Source offers", "Compare possible duplicates", "Equal code bytes are only a suggestion. Independent publishers remain separate until you explicitly approve equivalence.")
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             duplicates[primary.key].orEmpty().forEach { alternate ->
-                MidnightQuietAction("${alternate.name} · ${alternate.offers.firstOrNull()?.repository?.displayName.orEmpty()}", {
+                MidnightQuietAction("${alternate.name} · ${alternate.native?.parent?.repositoryUrl ?: alternate.offers.firstOrNull()?.repository?.displayName.orEmpty()}", {
                     comparing = null; equivalent = primary to alternate
                 })
             }
@@ -255,6 +299,9 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
         MidnightQuietAction("Cancel", { comparing = null })
     } }
     equivalent?.let { (primary, alternate) ->
+        if (primary.native != null && alternate.native != null) {
+            NativeSourceAliasReview(primary, alternate, { equivalent = null }, { equivalent = null; vm.approveNativeAlias(primary.native, alternate.native) })
+        } else {
         var confirmed by remember(primary.key, alternate.key) { mutableStateOf(false) }
         var retire by remember(primary.key, alternate.key) { mutableStateOf(false) }
         MidnightConfirmDialog(onDismiss = { equivalent = null }, kicker = "Source equivalence", title = "Keep ${primary.name} as the source owner?",
@@ -272,6 +319,12 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                         description = if (primary.installation == null) "Choose the already installed source as the owner to keep." else "Saved media and source choices remain.")
                 }
             })
+        }
+    }
+    nativeOrigins?.let { key ->
+        val grouped = state.items.firstOrNull { it.key == key && it.nativeAlternatives.isNotEmpty() }
+        if (grouped != null) NativeSourceOrigins(grouped, busy, vm) { nativeOrigins = null }
+        else LaunchedEffect(key, state.items) { nativeOrigins = null }
     }
     removingNativePackage?.let { parent -> MidnightConfirmDialog(onDismiss = { removingNativePackage = null }, kicker = "Native package",
         title = "Remove ${parent.nativeId}?", body = "Removes this package and all its sources for every profile. Saved titles, downloads, lists and progress remain.",

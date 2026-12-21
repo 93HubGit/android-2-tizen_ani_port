@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag, for example v0.1.0-beta.1
+        description: Version tag, for example v2.0.0 or v2.0.0-rc.1
         required: true
         type: string
       title:
@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v0\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          python3 scripts/release_version.py "$RELEASE_TAG"
           if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Refusing to replace published release $RELEASE_TAG" >&2
             exit 1
@@ -167,11 +167,22 @@ jobs:
             > dist/SIGNING-CERTIFICATE.txt
           printf '%s\n' "$RELEASE_NOTES" > release-notes.txt
 
+      - name: Verify all packaged runtimes and source notices
+        run: python3 scripts/check_quickjs_apk.py dist/*.apk
+
+      - name: Package exact repository source
+        run: python3 scripts/source_archive.py --revision "$GITHUB_SHA" --output dist/Anilife-source.tar.gz > dist/SOURCE-PROVENANCE.json
+
+      - name: Package reviewed dependency sources from the resolved release inventory
+        run: python3 scripts/collect_dependency_sources.py --release --sbom dist/Anilife.cdx.json --output dist
+
       - name: Attest build provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/*.apk
+          subject-path: |
+            dist/*.apk
+            dist/*-source.tar.gz
 
       - name: Attest SBOM
         id: sbom

@@ -208,6 +208,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         } else if (reader.pageCount > 0 && mode in setOf("vertical", "webtoon")) {
             SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || translationPage != null || message != null,
                 controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape,
+                initialPage = page, initialFraction = fraction,
                 translations = if (showTranslation) presentations else emptyList(),
                 onTranslationCounter = { owner, number -> translationStripCounter = owner to number },
                 onTranslationViewports = { current ->

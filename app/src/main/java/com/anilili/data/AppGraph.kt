@@ -24,6 +24,7 @@ import com.anilili.data.extensions.ExtensionRepositoryRegistry
 import com.anilili.data.extensions.SourceSessionController
 import com.anilili.data.extensions.SourceCatalogRepository
 import com.anilili.data.extensions.SourceImageRepository
+import com.anilili.data.extensions.closeSourcePageResourcesAndJoin
 import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.extensions.NativeSourcePreferences
 import com.anilili.data.extensions.NativeExtensionFiles
@@ -31,6 +32,8 @@ import com.anilili.data.extensions.NativeRuntimeRecovery
 import com.anilili.data.extensions.NativePackageClient
 import com.anilili.data.extensions.NativePackageInstaller
 import com.anilili.data.extensions.CloudStreamPluginLoader
+import com.anilili.data.extensions.MihonPluginLoader
+import com.anilili.data.extensions.MihonArchiveInspector
 import com.anilili.data.extensions.NativeSettingsBroker
 import com.anilili.data.extensions.NativeSourceRuntime
 import com.anilili.data.profiles.Profiles
@@ -253,6 +256,7 @@ object AppGraph {
         } else null
         val pages = chapter?.illustrations?.mapNotNull { it.image }
             ?: sourceCatalog.pages(record.sourceOwnerKey, job.route, unit, background = true)
+        try {
         if (chapter == null) check(pages.isNotEmpty())
         val illustrations = chapter?.let(::novelIllustrations).orEmpty()
         val ids = if (chapter != null) illustrations.mapNotNull { it.pageId } else sourcePageIds(pages)
@@ -291,6 +295,7 @@ object AppGraph {
         requireSpace(ready.sumOf { it.bytes } + (text?.bytes ?: 0L) + 1024L * (pages.size + if (text == null) 0 else 1) + 65557)
         if (chapter != null) sourceSessions.requireCurrent(requireNotNull(chapter.authority))
         return readingChapterFiles.publish(account, record, ready, text)
+        } finally { withContext(NonCancellable) { closeSourcePageResourcesAndJoin(pages) } }
     }
     private val sourceInstallerHolder = lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
@@ -305,13 +310,16 @@ object AppGraph {
     private val nativeExtensionFiles by lazy { NativeExtensionFiles(applicationContext) }
     private val nativeRuntimeRecovery by lazy { NativeRuntimeRecovery(applicationContext) }
     private val nativePluginLoader by lazy { CloudStreamPluginLoader(nativeExtensionFiles, applicationContext, recovery = nativeRuntimeRecovery) }
+    private val mihonPluginLoader by lazy { MihonPluginLoader(nativeExtensionFiles, applicationContext, recovery = nativeRuntimeRecovery) }
     internal val nativePackageInstaller by lazy {
         NativePackageInstaller(sourceRegistry, nativePackages, sourceInstaller, nativeSourcePreferences,
-            nativeExtensionFiles, NativePackageClient(nativeExtensionFiles), nativePluginLoader, nativeRuntimeRecovery) {
+            nativeExtensionFiles, NativePackageClient(nativeExtensionFiles), nativePluginLoader, nativeRuntimeRecovery,
+            mihonPluginLoader, MihonArchiveInspector(applicationContext)) {
             Profiles.activeId.value ?: "default"
         }
     }
-    private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles, nativePluginLoader) }
+    private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles,
+        nativePluginLoader, mihonPluginLoader, MihonArchiveInspector(applicationContext)) }
     internal val nativeSettingsBroker by lazy {
         NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
             sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->

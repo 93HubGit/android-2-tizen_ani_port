@@ -89,6 +89,18 @@ class ReleaseDownloadIndexTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid id"):
             self.build()
 
+    def test_two_point_zero_keeps_the_same_six_asset_signed_update_authority(self):
+        self.release["tag_name"] = "v2.0.0"
+        self.release["html_url"] = f"https://github.com/{REPOSITORY}/releases/tag/v2.0.0"
+        for asset in self.release["assets"]:
+            asset["browser_download_url"] = f"https://github.com/{REPOSITORY}/releases/download/v2.0.0/{asset['name']}"
+        self.event["content"] = json.dumps({"version": "2.0.0", "versionCode": 7, "sequence": 7})
+        index = self.build()
+        self.assertEqual("2.0.0", index["version"])
+        self.assertEqual(7, index["versionCode"])
+        self.assertEqual({row[4] for row in EXPECTED_ASSETS}, {asset["name"] for asset in index["assets"]})
+        self.assertTrue(all("/releases/download/v2.0.0/" in asset["url"] for asset in index["assets"]))
+
 
 if __name__ == "__main__":
     unittest.main()

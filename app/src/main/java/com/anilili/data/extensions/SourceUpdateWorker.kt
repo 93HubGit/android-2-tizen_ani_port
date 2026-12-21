@@ -84,6 +84,7 @@ class SourceUpdateWorker(context: Context, params: WorkerParameters) : Coroutine
 internal object SourceUpdateScheduler {
     private const val NAME = "source-package-updates"
     fun schedule(context: Context) {
+        SourceDefaultSetupScheduler.schedule(context)
         val request = PeriodicWorkRequestBuilder<SourceUpdateWorker>(12, TimeUnit.HOURS)
             .setInitialDelay(30, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build())

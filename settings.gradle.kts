@@ -38,3 +38,4 @@ rootProject.name = "Anilife"
 include(":app")
 include(":benchmark")
 include(":cloudstream-runtime")
+include(":mihon-runtime")

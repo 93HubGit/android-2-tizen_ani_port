@@ -12,9 +12,12 @@ import okio.buffer
 
 /** Private per-call SDK client. Native code remains trusted app code, not a network sandbox. */
 internal class NativeSourceNetwork(private val context: NativePrivateAccess,
-    now: () -> Long = System::currentTimeMillis, session: String = context.cookieSession) : Closeable {
+    now: () -> Long = System::currentTimeMillis, session: String = context.cookieSession,
+    private val maxBodyBytes: Long = 8L * 1024 * 1024) : Closeable {
+    init { require(maxBodyBytes in 1..16L * 1024 * 1024) }
     private val closed = AtomicBoolean(false)
     private val responses = mutableMapOf<ResponseBody, Call>()
+    private val calls = mutableSetOf<Call>()
     private val cookies = NativeSourceCookies(context, now, session, ::current)
     private val requestHeaders = NativeSourceRequestHeaders(cookies)
     val client: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors()
@@ -24,22 +27,35 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
         .callTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             current(); publicUrl(chain.request().url)
-            val response = chain.proceed(requestHeaders.bind(chain.request()))
+            val call = chain.call()
+            synchronized(responses) {
+                if (closed.get() || calls.size >= 32) throw IOException("Native request lifetime limit")
+                check(calls.add(call))
+            }
+            var retained = false
             try {
-                current()
-                requireBodySize(response.body.contentLength())
-                val body = OwnedBody(response.body)
-                synchronized(responses) {
-                    if (closed.get() || responses.size >= 32) throw IOException("Native response lifetime limit")
-                    responses[body] = chain.call()
-                }
-                response.newBuilder().body(body).build()
-            } catch (failure: Throwable) { response.close(); throw failure }
+                val response = chain.proceed(requestHeaders.bind(chain.request()))
+                try {
+                    current()
+                    requireBodySize(response.body.contentLength())
+                    val body = OwnedBody(response.body)
+                    synchronized(responses) {
+                        if (closed.get()) throw IOException("Native source network was retired")
+                        responses[body] = call
+                        retained = true
+                    }
+                    response.newBuilder().body(body).build()
+                } catch (failure: Throwable) { response.close(); throw failure }
+            } finally {
+                if (!retained) synchronized(responses) { calls.remove(call) }
+            }
         }
         .addNetworkInterceptor { chain ->
             current(); publicUrl(chain.request().url); chain.proceed(chain.request())
         }.addNetworkInterceptor(requestHeaders).build()
     init { context.onClose(this) }
+
+    fun clearCookies() { current(); cookies.clear(); current() }
 
     private fun current() {
         if (closed.get()) throw IOException("Native source network was retired")
@@ -48,7 +64,7 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
     private fun publicUrl(url: HttpUrl) {
         try { requireSourceUrl(url) } catch (_: IllegalArgumentException) { throw IOException("Native source requires public HTTPS") }
     }
-    private fun requireBodySize(size: Long) { if (size > MAX_BODY_BYTES) throw IOException("Native response byte limit") }
+    private fun requireBodySize(size: Long) { if (size > maxBodyBytes) throw IOException("Native response byte limit") }
 
     private inner class OwnedBody(private val body: ResponseBody) : ResponseBody() {
         private val input by lazy {
@@ -57,12 +73,16 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
                 override fun read(sink: okio.Buffer, byteCount: Long): Long {
                     current()
                     // Bound decoded bytes after OkHttp's transparent gzip handling.
-                    val count = super.read(sink, minOf(byteCount, MAX_BODY_BYTES - bytes + 1))
+                    val count = super.read(sink, minOf(byteCount, maxBodyBytes - bytes + 1))
                     if (count > 0) bytes += count
-                    if (bytes > MAX_BODY_BYTES) { close(); throw IOException("Native response byte limit") }
+                    if (bytes > maxBodyBytes) { close(); throw IOException("Native response byte limit") }
                     return count
                 }
-                override fun close() { try { super.close() } finally { synchronized(responses) { responses.remove(this@OwnedBody) } } }
+                override fun close() {
+                    try { super.close() } finally {
+                        synchronized(responses) { responses.remove(this@OwnedBody)?.let(calls::remove) }
+                    }
+                }
             }.buffer()
         }
         override fun contentType() = body.contentType()
@@ -73,16 +93,15 @@ internal class NativeSourceNetwork(private val context: NativePrivateAccess,
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         client.dispatcher.cancelAll()
-        val active = synchronized(responses) { responses.toList().also { responses.clear() } }
-        // Dispatcher no longer lists an asynchronous call after it delivered response headers.
-        // Retain/cancel the actual calls too, before closing a concurrently blocked body reader.
-        active.map { it.second }.distinct().forEach { it.cancel() }
-        active.forEach { try { it.first.close() } catch (_: Exception) { } }
+        val (activeCalls, activeBodies) = synchronized(responses) {
+            (calls.toList() to responses.keys.toList()).also { calls.clear(); responses.clear() }
+        }
+        // Sources can derive a client with a different dispatcher. Track actual calls from
+        // admission, including calls awaiting headers and delivered bodies no dispatcher lists.
+        activeCalls.forEach { it.cancel() }
+        activeBodies.forEach { try { it.close() } catch (_: Exception) { } }
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
         context.release(this)
-    }
-    private companion object {
-        const val MAX_BODY_BYTES = 8L * 1024 * 1024
     }
 }

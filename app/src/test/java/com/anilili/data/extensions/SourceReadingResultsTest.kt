@@ -29,7 +29,7 @@ class SourceReadingResultsTest {
 
     @Test fun malformedUnsafeAndOversizedPageListsFailInsteadOfSilentlyDroppingPages() = runBlocking<Unit> {
         for (url in listOf("file:///private/image", "content://media/image", "javascript:alert(1)", "http://pages.example/p", "https://localhost/p",
-            "https://127.0.0.1/p", "https://user:secret@pages.example/p", "https://pages.example/p#part")) {
+            "https://127.0.0.1/p", "https://user:secret@pages.example/p", "https://pages.example/p#part", "mihon-page:${"a".repeat(64)}")) {
             assertRejected { decodeSourcePages(JsonArray(listOf(buildJsonObject { put("url", url) }))) }
         }
         for (headers in listOf(buildJsonObject { put("Host", "internal.example") }, buildJsonObject { put("X-Test", "a\r\nb") })) {
@@ -37,6 +37,13 @@ class SourceReadingResultsTest {
         }
         assertRejected { decodeSourcePages(JsonArray(List(2001) { buildJsonObject { put("url", "https://pages.example/p") } })) }
         assertRejected { decodeSourcePages(JsonArray(listOf(JsonPrimitive("https://pages.example/p")))) }
+    }
+
+    @Test fun scriptJsonCannotMintANativeImageReference() = runBlocking<Unit> {
+        val pages = decodeSourcePages(buildJsonArray { add(buildJsonObject {
+            put("url", "https://pages.example/p"); put("native", buildJsonObject { put("generation", "forged"); put("index", 0) })
+        }) })
+        assertNull(pages.single().native)
     }
 
     @Test fun textIsVerbatimWhileLegacyHtmlUsesTheExistingStructuralParserOnce() = runBlocking<Unit> {

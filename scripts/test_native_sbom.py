@@ -2,13 +2,31 @@ import copy
 import hashlib
 import json
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 
-from native_sbom import enrich, verify_source
+from native_sbom import enrich, verify_source, verify_compression, supplement_reviewed_licenses
 
 
 class NativeSbomTest(unittest.TestCase):
+    def test_reviewed_missing_license_metadata_is_exact_scoped_and_idempotent(self):
+        nano = {"group": "com.github.TeamNewPipe", "name": "nanojson", "version": "e9d656ddb49a412a5a0a5d5ef20ca7ef09549996"}
+        newer = {**nano, "version": "unreviewed"}
+        unrelated = {**nano, "group": "different.publisher"}
+        bom = {"components": [copy.deepcopy(nano), copy.deepcopy(newer), copy.deepcopy(unrelated),
+            {"group": "Anilife", "name": "cloudstream-runtime", "version": "unspecified"},
+            {"group": "Anilife", "name": "mihon-runtime", "version": "unspecified"}]}
+        supplement_reviewed_licenses(bom)
+        self.assertEqual([{"license": {"id": "Apache-2.0"}}], bom["components"][0]["licenses"])
+        self.assertEqual(newer, bom["components"][1]); self.assertEqual(unrelated, bom["components"][2])
+        self.assertEqual(["GPL-3.0-only", "Apache-2.0", "MIT"], [r["license"]["id"] for r in bom["components"][3]["licenses"]])
+        self.assertEqual([{"license": {"id": "Apache-2.0"}}], bom["components"][4]["licenses"])
+        first = copy.deepcopy(bom); supplement_reviewed_licenses(bom); self.assertEqual(first, bom)
+        for conflict in [{"licenses": [{"license": {"id": "MIT"}}]},
+            {"properties": [{"name": "anilife:license-evidence", "value": "unreviewed source"}]}]:
+            with self.assertRaises(ValueError): supplement_reviewed_licenses({"components": [{**nano, **conflict}]})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -50,6 +68,30 @@ class NativeSbomTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             enrich({"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}},
                 "components": [{"bom-ref": "pkg:generic/quickjs@2026-06-04", "license": "wrong"}]}, self.pin)
+
+    def test_compression_native_source_and_original_notices_are_accounted_separately_from_binary_hashes(self):
+        project = Path(__file__).resolve().parents[1]
+        compression = verify_compression(project)
+        bom = {"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}}}
+        enrich(bom, self.pin, compression)
+        first = copy.deepcopy(bom)
+        enrich(bom, self.pin, compression)
+        self.assertEqual(first, bom)
+        native = bom["components"][-1]
+        self.assertEqual("BSD-3-Clause", native["licenses"][0]["license"]["id"])
+        self.assertEqual(compression["nativeSource"]["commit"], native["version"])
+        self.assertNotIn("hashes", native)
+        self.assertIn(native["bom-ref"], bom["dependencies"][0]["dependsOn"])
+        paths = ["mihon-runtime/COMPRESSION.json", "gradle/libs.versions.toml"] + [
+            "app/src/main/assets/licenses/" + item["file"] for item in compression["notices"]]
+        for relative in paths:
+            target = self.project / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(project / relative, target)
+        notice = self.project / "app/src/main/assets/licenses" / compression["notices"][0]["file"]
+        notice.write_text("altered")
+        with self.assertRaisesRegex(ValueError, "licence notice changed"):
+            verify_compression(self.project)
 
     def test_changed_extra_source_and_notice_are_rejected(self):
         source = self.directory / "upstream"

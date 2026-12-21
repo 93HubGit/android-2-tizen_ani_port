@@ -15,4 +15,8 @@
     <style name="Theme.MiruroNative.MediaRouter" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/miruro_bg</item>
     </style>
+    <style name="Theme.Anilife.SourcePreferences" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/miruro_bg</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
+    </style>
 </resources>

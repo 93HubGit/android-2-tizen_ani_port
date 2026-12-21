@@ -1,0 +1,38 @@
+{
+  "format": "anilife.dependency-source-candidates.v1",
+  "qualification": "Source-only collection at declared dependency revisions; not executable package approval or a complete distribution audit.",
+  "sources": [
+    {
+      "name": "NewPipeExtractor-v0.26.3-source.tar.gz",
+      "repository": "TeamNewPipe/NewPipeExtractor",
+      "revision": "caae86c943857cc6e1a762e3488d6a14e9cf7800",
+      "coordinates": ["com.github.teamnewpipe:NewPipeExtractor:v0.26.3"],
+      "license": "GPL-3.0-or-later",
+      "reviewedArchive": {"bytes": 33993485, "sha256": "ff64492b489fdd4d935e2dbca1cc8ce5e9dd6c5558078f9a365385c52795d2cc"},
+      "requiredFiles": ["LICENSE", "build.gradle.kts", "settings.gradle.kts", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
+      "licenseFiles": ["LICENSE"]
+    },
+    {
+      "name": "rhino-1.8.1-source.tar.gz",
+      "repository": "mozilla/rhino",
+      "revision": "f2d1ffef9dafbd625ca1ea79b8893ecbaee07e61",
+      "coordinates": ["org.mozilla:rhino:1.8.1", "org.mozilla:rhino-engine:1.8.1"],
+      "license": "MPL-2.0",
+      "reviewedArchive": {"bytes": 10403425, "sha256": "a41771dad7f746ec23d775e0bc5634b14810d67306aae160c696d0cbce92badb"},
+      "submoduleScope": "tests/test262 is upstream's external ECMAScript conformance corpus. The archive retains .gitmodules; rhino and rhino-engine runtime sources/build scripts are included. No claim of a complete external test corpus or reproducible binary.",
+      "submodules": [{"path": "tests/test262", "repository": "https://github.com/tc39/test262.git", "revision": "98c7e9114e7eb663f895953c3750c6b270660a51", "scope": "External conformance test corpus; not bundled into the source archive or the runtime JARs."}],
+      "requiredFiles": ["LICENSE.txt", "NOTICE.txt", "settings.gradle", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
+      "licenseFiles": ["LICENSE.txt", "NOTICE.txt", "NOTICE-tools.txt"]
+    },
+    {
+      "name": "NiceHttp-0.4.18-source.tar.gz",
+      "repository": "Blatzar/NiceHttp",
+      "revision": "f1dee9dfc5b86a24c65bf8c6e8403d336341dd3e",
+      "coordinates": ["com.github.Blatzar:NiceHttp:0.4.18"],
+      "license": "GPL-3.0-only",
+      "reviewedArchive": {"bytes": 111771, "sha256": "5861a5008bd22fe92d1ba3a03ea2220136a0150cf3ea9b9c2067211702a6dc62"},
+      "requiredFiles": ["LICENSE", "build.gradle.kts", "settings.gradle", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
+      "licenseFiles": ["LICENSE"]
+    }
+  ]
+}

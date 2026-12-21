@@ -53,18 +53,24 @@ internal class CloudStreamPluginLoader(
         fun discover(code: NativePackageCode): NativeDiscoveryDraft = requireOwned().let { discoverCloudStreamSources(code, providers, settings) }
         suspend fun openSettings(activity: Activity) { requireOwned(); settingsAction(activity); requireOwned() }
         fun settingsBrowserUrl(source: NativeSourceDescription): String? = requireOwned().let {
-            providers.singleOrNull { it.javaClass.name == source.selector.className && it.name == source.selector.name
-                && extensionSha256(it.mainUrl.toByteArray(Charsets.UTF_8)) == source.selector.mainUrlSha256 }?.mainUrl
+            val selector = cloudStreamSelector(source)
+            providers.singleOrNull { it.javaClass.name == selector.className && it.name == selector.name
+                && extensionSha256(it.mainUrl.toByteArray(Charsets.UTF_8)) == selector.mainUrlSha256 }?.mainUrl
         }
         suspend fun video(source: NativeSourceDescription, arguments: JsonArray) = cloudStreamVideo(provider(source), arguments)
         suspend fun observeVideo(source: NativeSourceDescription, arguments: JsonArray, update: suspend (List<SourceVideoSource>) -> Unit) =
             cloudStreamVideos(provider(source), arguments).collect { update(it) }
         suspend fun call(source: NativeSourceDescription, method: SourceMethod, arguments: JsonArray) = cloudStreamCall(
             provider(source), source, method, arguments)
-        private fun provider(source: NativeSourceDescription) = requireOwned().let { requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == source.selector.className && provider.name == source.selector.name
-                && extensionSha256(provider.mainUrl.toByteArray(Charsets.UTF_8)) == source.selector.mainUrlSha256 }) {
+        private fun provider(source: NativeSourceDescription) = requireOwned().let {
+            val selector = cloudStreamSelector(source)
+            requireNotNull(providers.singleOrNull { provider -> provider.javaClass.name == selector.className && provider.name == selector.name
+                && extensionSha256(provider.mainUrl.toByteArray(Charsets.UTF_8)) == selector.mainUrlSha256 }) {
                 "The approved native source binding changed; rediscovery is required"
             } }
+        private fun cloudStreamSelector(source: NativeSourceDescription) = requireNotNull(source.selector as? NativeCloudStreamSelector) {
+            "The native source belongs to a different engine"
+        }
         /** Bundle identity plus all selector fields must match; never fall back to another name. */
         fun source(className: String, name: String, mainUrl: String): MainAPI = requireOwned().let { requireNotNull(providers.singleOrNull {
             it.javaClass.name == className && it.name == name && it.mainUrl == mainUrl

@@ -78,6 +78,37 @@ class NativePackageClientTest {
         assertTrue(checks >= 3); assertTrue(root.listFiles()!!.isEmpty())
     }
 
+    @Test fun comicsApksReuseAnonymousStagingAndCloseUnapprovedBytesOnDismissalOrMismatch() = runBlocking<Unit> {
+        val apkUrl = "https://download.example/fixture.apk"
+        val pkg = "eu.kanade.tachiyomi.extension.en.fixture"
+        val offer = MihonExtensionOffer("https://repository.example/index.json", pkg, "Fixture", 106001,
+            "1.6.1", "1.6", apkUrl, null, "unknown-conservative", "a".repeat(64),
+            listOf(MihonSourceOffer("7", "Fixture", "en", null)))
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { archive ->
+            for (entry in listOf("AndroidManifest.xml", "classes.dex")) {
+                archive.putNextEntry(ZipEntry(entry)); archive.write("synthetic-not-an-executable-APK".toByteArray()); archive.closeEntry()
+            }
+        }
+        val bytes = output.toByteArray()
+        responses[apkUrl] = { response(it, bytes) }
+        var version = 106001L
+        val inspector = MihonArchiveInspector(RuntimeEnvironment.getApplication(), {
+            MihonApkMetadata(pkg, version, "1.6.1", null, true, ".Factory", 0, 22, null, listOf("b".repeat(64)))
+        }, 35)
+        NativePackageClient(files, calls).mihon(offer, inspector) {}.use { candidate ->
+            assertSame(offer, candidate.offer)
+            assertEquals(NativeExtensionArtifact(bytes.size.toLong(), extensionSha256(bytes)), candidate.archive.artifact)
+            assertEquals(listOf("$pkg.Factory"), candidate.archive.classes)
+            assertTrue(runCatching { files.verifiedFile(candidate.archive.artifact) }.isFailure)
+        }
+        assertTrue(root.listFiles().orEmpty().isEmpty())
+        version++
+        assertTrue(runCatching { NativePackageClient(files, calls).mihon(offer, inspector) {} }.isFailure)
+        assertTrue(root.listFiles().orEmpty().isEmpty())
+        requests.forEach { assertNull(it.header("Authorization")); assertNull(it.header("Cookie")) }
+    }
+
     @Test fun redirectsUseFreshAnonymousRequestsAndDoNotChangeOfferIdentity() = runBlocking<Unit> {
         val destination = "https://assets.example/package.cs3?public-download=temporary"
         responses[url] = { response(it, status = 302).newBuilder().header("Location", destination).build() }

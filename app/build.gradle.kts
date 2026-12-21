@@ -36,8 +36,8 @@ val diagnosticBuildSha = providers.environmentVariable("GITHUB_SHA").orNull
             isIgnoreExitValue = true
         }.standardOutput.asText.get().trim()
     }.getOrDefault("unknown").ifBlank { "unknown" }
-val appVersionCode = 6
-val appVersionName = "0.1.3"
+val appVersionCode = 7
+val appVersionName = "2.0.0"
 
 val quickJsSources = layout.projectDirectory.dir("src/main/cpp/quickjs")
 val quickJsHost = layout.buildDirectory.dir("quickjs-host-v1")
@@ -348,6 +348,7 @@ tasks.named("preBuild") { dependsOn(syncParityCorpus) }
 
 dependencies {
     implementation(project(":cloudstream-runtime"))
+    implementation(project(":mihon-runtime"))
     implementation(libs.cloudstream.jsoup)
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
 

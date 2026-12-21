@@ -29,6 +29,7 @@ class NativeRepositoryInventoryTest {
     private val responses = ConcurrentHashMap<String, (Request) -> Response>()
     private val manifest = """{"name":"Fixture","pluginLists":["$list"]}"""
     private val plugins = """[{"internalName":"Fixture","name":"Fixture","url":"https://download.example/fixture.cs3","version":7}]"""
+    private val comics = """{"name":"Fixture Comics","extensionList":{"extensions":[{"name":"Comics","packageName":"fixture.comics","versionName":"1.6.7","versionCode":"7","extensionLib":"1.6","resources":{"apkUrl":"https://download.example/fixture.apk"},"sources":[{"id":"9007199254740993","name":"Fixture","language":"en","homeUrl":"https://comics.example/"}]}]}}"""
 
     @Before fun open() {
         val context = RuntimeEnvironment.getApplication()
@@ -45,6 +46,35 @@ class NativeRepositoryInventoryTest {
     @After fun close() { database.close(); RuntimeEnvironment.getApplication().deleteDatabase("native-inventory.db") }
     private fun response(request: Request, body: String) = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
         .message("fixture").code(200).body(body.toResponseBody()).build()
+
+    @Test fun comicsReviewAndAddFetchOnlyMetadataAndNeverApproveOrDownloadAnApk() = runBlocking<Unit> {
+        responses[repo] = { response(it, comics) }
+        val before = database.changes.value
+        val proposal = inventory.reviewMihon(repo)
+        assertEquals(before, database.changes.value); assertTrue(registry.mihonRepositories().isEmpty())
+        assertEquals(listOf(repo), requested.toList())
+        val added = inventory.add(proposal)
+        assertEquals(repo, added.url)
+        assertEquals("9007199254740993", registry.mihonOffers(repo).single().sources.single().id)
+        assertEquals(listOf(repo), requested.toList()); assertTrue(registry.installedSources().isEmpty())
+        database.registryTransaction {
+            rawQuery("SELECT COUNT(*) FROM extension_native_packages", null).use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+        }
+    }
+
+    @Test fun comicsRefreshFailurePreservesOffersAndSuccessfulRetryAdvancesTheGeneration() = runBlocking<Unit> {
+        responses[repo] = { response(it, comics) }
+        val initial = inventory.add(inventory.reviewMihon(repo))
+        val before = registry.mihonOffers(repo).single().offerKey
+        responses[repo] = { throw IOException("Synthetic inventory outage") }
+        assertTrue(runCatching { inventory.refresh(initial) }.isFailure)
+        assertTrue(registry.mihonRepository(repo)!!.refreshFailed)
+        assertEquals(before, registry.mihonOffers(repo).single().offerKey)
+        responses[repo] = { response(it, comics) }
+        val refreshed = inventory.refresh(initial)
+        assertFalse(refreshed.refreshFailed); assertTrue(refreshed.catalogRevision > initial.catalogRevision)
+        assertEquals(listOf(repo, repo, repo), requested.toList())
+    }
 
     @Test fun proposalDoesNotPersistOrDownloadPackagesAndOnlyExplicitAddStoresInventory() = runBlocking<Unit> {
         val before = database.changes.value

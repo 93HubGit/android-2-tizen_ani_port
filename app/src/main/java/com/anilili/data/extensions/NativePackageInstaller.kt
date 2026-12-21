@@ -6,18 +6,21 @@ import kotlinx.coroutines.*
 
 /** A review owns staged bytes/private settings, but grants no code execution until approve. */
 internal class NativeInstallReview internal constructor(internal val owner: NativePackageInstaller,
-    internal val candidate: NativeCloudStreamCandidate?, internal val review: NativeCodeReview) : Closeable {
+    internal val candidate: NativeCloudStreamCandidate?, internal val review: NativeCodeReview,
+    internal val mihonCandidate: NativeMihonCandidate? = null, internal val background: Boolean = false) : Closeable {
+    init { require(candidate == null || mihonCandidate == null) }
     private val claimed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     val code get() = review.code
-    val name get() = candidate?.offer?.name ?: code.nativeId
+    val name get() = candidate?.offer?.name ?: mihonCandidate?.offer?.name ?: code.nativeId
+    internal val staged get() = candidate?.staged ?: mihonCandidate?.staged
     internal fun claim(expected: NativePackageInstaller) {
         check(owner === expected && !closed.get() && claimed.compareAndSet(false, true)) { "Native review was retired or consumed" }
     }
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         owner.discard(review)
-        try { candidate?.close() } finally { review.context.close() }
+        try { try { candidate?.close() } finally { mihonCandidate?.close() } } finally { review.context.close() }
     }
     override fun toString() = "NativeInstallReview"
 }
@@ -26,7 +29,8 @@ internal class NativeInstallReview internal constructor(internal val owner: Nati
  * The UI owner must await cancel on dismissal, including route/profile disposal.
  */
 internal class NativeDiscoveryReview internal constructor(internal val owner: NativePackageInstaller,
-    internal val installation: NativeInstallReview, internal val consent: NativeCodeConsent, val discovery: NativeDiscoveryDraft) {
+    internal val installation: NativeInstallReview, internal val consent: NativeCodeConsent, val discovery: NativeDiscoveryDraft,
+    private val mutation: Closeable? = null) {
     private val claimed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     val code get() = installation.code
@@ -35,7 +39,9 @@ internal class NativeDiscoveryReview internal constructor(internal val owner: Na
     }
     suspend fun cancel() {
         if (!closed.compareAndSet(false, true)) return
-        withContext(NonCancellable) { try { owner.cancel(consent) } finally { installation.close() } }
+        withContext(NonCancellable) { try { owner.cancel(consent) } finally {
+            try { installation.close() } finally { mutation?.close() }
+        } }
     }
     override fun toString() = "NativeDiscoveryReview"
 }
@@ -45,9 +51,90 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
     private val admission: SourcePackageInstaller, private val preferences: NativeSourcePreferences,
     private val files: NativeExtensionFiles, private val client: NativePackageClient, private val loader: CloudStreamPluginLoader,
     private val recovery: NativeRuntimeRecovery? = null,
+    private val mihonLoader: MihonPluginLoader? = null,
+    private val mihonInspector: MihonArchiveInspector? = null,
     private val activeProfile: () -> String) {
     internal fun discard(review: NativeCodeReview) = packages.discard(review)
     internal suspend fun cancel(consent: NativeCodeConsent) = packages.cancel(consent)
+
+    /** Unattended approval is limited to the immutable shipped manifest, never a live feed. */
+    suspend fun reviewDefault(approval: NativeDefaultApproval): NativeInstallReview {
+        val entry = approval.entry
+        var prepared: NativeInstallReview? = null
+        try { return admission.nativeWork(entry.code.packageKey, background = true) {
+            approval.check(entry.code)
+            val profile = activeProfile()
+            packages.collectFiles(files, recovery); packages.recoverSettings(profile, entry.code.packageKey)
+            val context = preferences.openStaged(profile, entry.code.packageKey)
+            var candidate: Closeable? = null
+            var codeReview: NativeCodeReview? = null
+            try {
+                val current: suspend () -> Unit = {
+                    check(profile == activeProfile()); context.requireCurrent(); approval.check(entry.code)
+                }
+                when (entry) {
+                    is NativeDefaultEntry -> {
+                        requireNotNull(mihonLoader)
+                        val downloaded = client.mihon(entry.offer, requireNotNull(mihonInspector), current).also { candidate = it }
+                        val archive = downloaded.archive
+                        val code = NativePackageCode(entry.offer.repositoryUrl, archive.packageName, true, archive.artifact,
+                            archive.classes.first(), archive.versionCode, true, archive)
+                        entry.requireCode(code)
+                        val reviewed = packages.reviewDefault(context, approval, code).also { codeReview = it }
+                        NativeInstallReview(this, null, reviewed, downloaded, background = true).also { prepared = it }
+                    }
+                    is NativeVideoDefaultEntry -> {
+                        val downloaded = client.cloudStream(entry.offer, current).also { candidate = it }
+                        val archive = downloaded.archive
+                        val code = NativePackageCode(entry.code.repositoryUrl, entry.code.nativeId, true, archive.artifact,
+                            archive.pluginClassName, archive.pluginVersion, archive.requiresResources)
+                        entry.requireCode(code)
+                        val reviewed = packages.reviewDefault(context, approval, code).also { codeReview = it }
+                        NativeInstallReview(this, downloaded, reviewed, background = true).also { prepared = it }
+                    }
+                }
+            } catch (failure: Throwable) {
+                codeReview?.let { packages.discard(it) }
+                try { candidate?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                try { context.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                throw failure
+            }
+        } } catch (failure: Throwable) {
+            try { prepared?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
+    suspend fun review(offer: NativeMihonOfferState): NativeInstallReview {
+        val inspector = requireNotNull(mihonInspector) { "Comics package review is unavailable" }
+        requireNotNull(mihonLoader) { "Comics package loading is unavailable" }
+        var prepared: NativeInstallReview? = null
+        try { return admission.nativeWork(offer.offer.packageKey) {
+            val profile = activeProfile()
+            packages.collectFiles(files, recovery); packages.recoverSettings(profile, offer.offer.packageKey)
+            val context = preferences.openStaged(profile, offer.offer.packageKey)
+            var candidate: NativeMihonCandidate? = null
+            var codeReview: NativeCodeReview? = null
+            try {
+                val downloaded = client.mihon(offer.offer, inspector) {
+                    check(profile == activeProfile()); context.requireCurrent(); registry.requireCurrentMihonOffer(offer)
+                }.also { candidate = it }
+                val archive = downloaded.archive
+                val code = NativePackageCode(offer.repository.url, archive.packageName, true, archive.artifact,
+                    archive.classes.first(), archive.versionCode, true, archive)
+                val reviewed = packages.reviewMihon(context, offer, code).also { codeReview = it }
+                NativeInstallReview(this, null, reviewed, downloaded).also { prepared = it }
+            } catch (failure: Throwable) {
+                codeReview?.let { packages.discard(it) }
+                try { candidate?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                try { context.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                throw failure
+            }
+        } } catch (failure: Throwable) {
+            try { prepared?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
 
     suspend fun review(offer: NativeRepositoryOfferState): NativeInstallReview {
         var prepared: NativeInstallReview? = null
@@ -88,8 +175,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
             try {
                 val reviewed = packages.reviewInstalled(context, expected, rollback).also { codeReview = it }
                 val code = reviewed.code
-                val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
-                require(archive.requiresResources == code.requiresResources)
+                inspectInstalled(code)
                 packages.requireReview(reviewed)
                 NativeInstallReview(this, null, reviewed).also { prepared = it }
             } catch (failure: Throwable) {
@@ -116,28 +202,42 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         review.claim(this)
         var consent: NativeCodeConsent? = null
         var prepared: NativeDiscoveryReview? = null
+        var mutation: Closeable? = null
         var failure: Throwable? = null
-        try { return admission.nativeWork(review.code.packageKey) {
+        try { return admission.nativeWork(review.code.packageKey, background = review.background) {
             val context = review.review.context
-            context.requireStamp(review.review.stamp); context.rebaseStagedBeforeExecution()
+            context.requireStamp(review.review.stamp)
+            if (review.code.engine == "mihon") mutation = preferences.freezePackage(context)
+            context.rebaseStagedBeforeExecution()
             val approved = (if (existingGrant) packages.approveGranted(review.review) else packages.approve(review.review)).also { consent = it }
             packages.requireConsent(approved)
-            val candidate = review.candidate
-            if (repair) files.repair(requireNotNull(candidate) { "Repair needs reviewed replacement bytes" }.staged) {
+            val staged = review.staged
+            if (repair) files.repair(requireNotNull(staged) { "Repair needs reviewed replacement bytes" }) {
                 // File admission -> registry, matching stage/commit ordering. GC only try-locks file admission.
                 runBlocking(Dispatchers.IO) { packages.requireRuntimeIdle(review.code.artifact) }
             }
-            else if (candidate != null) files.commit(candidate.staged)
+            else if (staged != null) files.commit(staged)
             val code = review.code
-            val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
-            require(archive.requiresResources == code.requiresResources)
             NativeSourceNetwork(context).use { network ->
-                val discovery = loader.withPlugin(archive, code.packageKey, context,
-                    requireCurrent = { context.requireStamp(review.review.stamp); packages.requireConsent(approved) }, network = network.client,
-                    browser = NativeSourceBrowserFactory(context, browserProfiles = packages.browserProfiles)) { loaded ->
-                    loaded.discover(code)
+                val current: suspend () -> Unit = { context.requireStamp(review.review.stamp); packages.requireConsent(approved) }
+                val discovery = if (code.engine == "mihon") {
+                    val archive = requireNotNull(mihonInspector).installed(files, requireNotNull(code.mihonArchive))
+                    requireNotNull(mihonLoader).withSources(archive, code.packageKey, context, network, current) { loaded ->
+                        val declaredVisibility = (review.review.mihonOffer?.offer ?: (review.review.releaseDefault?.entry as? NativeDefaultEntry)?.offer)?.visibility
+                        val visibility = when {
+                            archive.adult == true || declaredVisibility == "adult" -> "adult"
+                            archive.adult == false && declaredVisibility == "general" -> "general"
+                            else -> "unknown-conservative"
+                        }
+                        NativeDiscoveryDraft(code, loaded.describe(code, visibility))
+                    }
+                } else {
+                    val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
+                    require(archive.requiresResources == code.requiresResources)
+                    loader.withPlugin(archive, code.packageKey, context, requireCurrent = current, network = network.client,
+                        browser = NativeSourceBrowserFactory(context, browserProfiles = packages.browserProfiles)) { loaded -> loaded.discover(code) }
                 }
-                NativeDiscoveryReview(this@NativePackageInstaller, review, approved, discovery).also { prepared = it }
+                NativeDiscoveryReview(this@NativePackageInstaller, review, approved, discovery, mutation).also { prepared = it }
             }
         } } catch (error: Throwable) {
             failure = error
@@ -149,9 +249,19 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
             if (prepared == null) {
                 try { consent?.let { packages.cancel(it) } }
                 catch (cleanup: Throwable) { if (failure != null) failure.addSuppressed(cleanup) else throw cleanup }
-                finally { review.close() }
+                finally { try { review.close() } finally { mutation?.close() } }
             }
         } }
+    }
+
+    private suspend fun inspectInstalled(code: NativePackageCode) {
+        if (code.engine == "mihon") {
+            requireNotNull(mihonLoader) { "Comics package loading is unavailable" }
+            requireNotNull(mihonInspector).installed(files, requireNotNull(code.mihonArchive))
+        } else {
+            val archive = CloudStreamArchive.inspect(files, code.artifact, code.entryClass, code.nativeVersion)
+            require(archive.requiresResources == code.requiresResources)
+        }
     }
 
     /** Final identity choice action. No repeated download or SDK execution. */
@@ -161,7 +271,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
         val sources = review.discovery.finish(discriminators.toMap())
         review.claim(this)
         var failure: Throwable? = null
-        try { return admission.nativeWork(review.code.packageKey) {
+        try { return admission.nativeWork(review.code.packageKey, background = review.installation.background) {
             val original = review.installation.review
             original.context.requireStamp(original.stamp); packages.requireConsent(review.consent)
             packages.commit(review.consent, NativeProfileDiscovery(original.stamp.profileId, original.code,

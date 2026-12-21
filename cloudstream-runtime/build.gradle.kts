@@ -48,7 +48,6 @@ kotlin {
                 implementation(libs.cloudstream.tmdb)
                 implementation(libs.cloudstream.cryptography)
                 implementation(libs.cloudstream.cryptography.provider)
-                implementation(libs.cloudstream.fuzzywuzzy)
             }
         }
         commonTest {

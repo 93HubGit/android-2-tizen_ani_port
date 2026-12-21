@@ -21,6 +21,14 @@ internal class SourceStripSnapshot(chapters: List<SourceImageReaderState>) {
         pages = chapters.flatMap { chapter -> sourceStripPageIds(chapter.unit, chapter.pageIds).mapIndexed { index, key -> SourceStripPage(chapter, index, key) } }
         require(pages.size <= 6000 && pages.map { it.key }.distinct().size == pages.size)
     }
+
+    /** The cursor belongs to an exact chapter, not an index in a changing three-chapter window. */
+    fun startAt(reader: SourceImageReaderState, page: Int, fraction: Double): Pair<Int, Double> {
+        require(page in 0 until reader.pageCount && fraction.isFinite() && fraction in 0.0..1.0)
+        val index = pages.indexOfFirst { it.reader === reader && it.page == page }
+        check(index >= 0) { "Reader chapter has left the strip window" }
+        return index to fraction
+    }
 }
 
 /** One stable reading session owns a bounded chapter window and flushes before changing progress owner. */

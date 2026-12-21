@@ -16,14 +16,34 @@ internal class NativeCloudStreamCandidate internal constructor(val offer: CloudS
     override fun toString() = "NativeCloudStreamCandidate"
 }
 
+internal class NativeMihonCandidate internal constructor(val offer: MihonExtensionOffer,
+    val staged: NativeExtensionFiles.Staged, val archive: MihonArchive) : Closeable {
+    override fun close() = staged.close()
+    override fun toString() = "NativeMihonCandidate"
+}
+
 /** Anonymous native code staging only. No publication, class loading, consent or registry writes. */
 internal class NativePackageClient(private val files: NativeExtensionFiles, private val calls: Call.Factory = anonymousCalls()) {
-    suspend fun cloudStream(offer: CloudStreamPluginOffer, requireCurrent: suspend () -> Unit): NativeCloudStreamCandidate {
+    suspend fun cloudStream(offer: CloudStreamPluginOffer, requireCurrent: suspend () -> Unit): NativeCloudStreamCandidate =
+        downloaded(offer.downloadUrl, requireCurrent) { prepared ->
+            val archive = CloudStreamArchive.inspectStaged(files, prepared)
+            if (offer.declaredVersion != null && offer.declaredVersion >= 0 && archive.pluginVersion != null && archive.pluginVersion >= 0)
+                require(offer.declaredVersion == archive.pluginVersion) { "Native package version differs from its offer" }
+            NativeCloudStreamCandidate(offer, prepared, archive)
+        }
+
+    suspend fun mihon(offer: MihonExtensionOffer, inspector: MihonArchiveInspector,
+        requireCurrent: suspend () -> Unit): NativeMihonCandidate = downloaded(offer.downloadUrl, requireCurrent) { prepared ->
+        NativeMihonCandidate(offer, prepared, inspector.staged(files, prepared, offer))
+    }
+
+    private suspend fun <T> downloaded(address: String, requireCurrent: suspend () -> Unit,
+        complete: suspend (NativeExtensionFiles.Staged) -> T): T {
         var stage: NativeExtensionFiles.Staged? = null
         try {
             return withTimeout(120_000) {
                 requireCurrent()
-                var target = publicUrl(offer.downloadUrl)
+                var target = publicUrl(address)
                 val visited = hashSetOf<String>()
                 for (hop in 0..5) {
                     require(visited.add(target.toString())) { "Native download redirect loop" }
@@ -48,11 +68,9 @@ internal class NativePackageClient(private val files: NativeExtensionFiles, priv
                     }
                     if (redirect != null) { target = redirect; continue }
                     val prepared = requireNotNull(stage)
-                    val archive = CloudStreamArchive.inspectStaged(files, prepared)
-                    if (offer.declaredVersion != null && offer.declaredVersion >= 0 && archive.pluginVersion != null && archive.pluginVersion >= 0)
-                        require(offer.declaredVersion == archive.pluginVersion) { "Native package version differs from its offer" }
+                    val result = complete(prepared)
                     requireCurrent(); ensureActive()
-                    return@withTimeout NativeCloudStreamCandidate(offer, prepared, archive)
+                    return@withTimeout result
                 }
                 error("Native package redirect limit")
             }

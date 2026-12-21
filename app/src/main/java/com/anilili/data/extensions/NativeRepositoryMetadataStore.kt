@@ -23,6 +23,16 @@ internal class NativeRepositoryOfferState(val list: NativeRepositoryListState, v
 
 /** Subordinate metadata cache of ExtensionRepositoryRegistry's database. Never grants code trust. */
 internal class NativeRepositoryMetadataStore(private val database: MediaDatabase, private val clock: () -> Long) {
+    internal val mihon by lazy { NativeMihonMetadataCache(database, clock) }
+    suspend fun addDefault(manifest: CloudStreamRepositoryManifest): NativeRepositoryState? {
+        val old = get(manifest.url)
+        if (old != null) return old.takeIf { it.active }
+        return add(manifest, 0)
+    }
+    internal fun requireDefault(db: SQLiteDatabase, address: String, lifecycle: Long) = with(db) {
+        val actual = requireNotNull(root(address)) { "Default video repository was removed" }
+        check(actual.active && actual.lifecycle == lifecycle) { "Default video repository changed" }
+    }
     suspend fun get(address: String): NativeRepositoryState? {
         val url = CloudStreamRepositoryFormat.repositoryUrl(address)
         return database.registryTransaction { root(url) }

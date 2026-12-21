@@ -18,6 +18,7 @@ internal data class SourcesState(
     val inventoryRevision: Long = 0,
     val loading: Boolean = true,
     val message: String? = null,
+    val comicsRepositories: List<NativeMihonRepositoryState> = emptyList(),
 )
 
 internal class SourcesViewModel(
@@ -50,9 +51,11 @@ internal class SourcesViewModel(
                     try {
                         val repositories = registry.repositories()
                         val nativeRepositories = registry.cloudStreamRepositories()
+                        val comicsRepositories = registry.mihonRepositories()
                         val installed = registry.installedSources()
                         val aliases = registry.reviewedSourceAliases()
                         val native = AppGraph.nativePackages.installedSources(profile)
+                        val nativeAliases = AppGraph.nativePackages.reviewedSourceAliases(profile)
                         verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
                         var failed = false
                         for (repository in repositories) {
@@ -68,8 +71,8 @@ internal class SourcesViewModel(
                         check((Profiles.activeId.value ?: "default") == profile)
                         val now = System.currentTimeMillis() / 1000
                         val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
-                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native)
-                        _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories,
+                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native, nativeAliases)
+                        _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories, comicsRepositories = comicsRepositories,
                             inventoryRevision = registry.changes.value, loading = false,
                             message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
                     } catch (cancelled: CancellationException) { throw cancelled }
@@ -98,6 +101,19 @@ internal class SourcesViewModel(
 
     suspend fun reviewNativeRepository(address: String) = nativeInventory.review(address)
     suspend fun nativeOffers(address: String, offset: Int) = registry.cloudStreamOffers(address, offset)
+    suspend fun reviewComicsRepository(address: String) = nativeInventory.reviewMihon(address)
+    suspend fun comicsOffers(address: String, offset: Int) = registry.mihonOffers(address, offset)
+
+    fun addComicsRepository(proposal: NativeMihonRepositoryProposal) = action(proposal.catalog.url,
+        "Repository changed during review or could not be saved. Review it again.") { nativeInventory.add(proposal) }
+    fun refreshComicsRepository(repository: NativeMihonRepositoryState) = action(repository.url,
+        "Refresh failed. Previously cached Comics packages remain available.") { nativeInventory.refresh(repository) }
+    fun removeComicsRepository(repository: NativeMihonRepositoryState) = action(repository.url,
+        "Repository changed before removal. Refresh and try again.") { registry.removeMihonRepository(repository) }
+    fun reviewComicsPackage(repository: NativeMihonRepositoryState, offer: MihonExtensionOffer) = action(offer.packageKey,
+        "Package metadata changed before review. Refresh its repository and try again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.reviewOffer(registry.reviewMihonOffer(repository, offer.offerKey)) }
+    }
 
     fun reviewNativePackage(repository: NativeRepositoryState, offer: CloudStreamPluginOffer) = action(offer.packageKey,
         "Package metadata changed before review. Refresh its repository and try again.") {
@@ -208,6 +224,11 @@ internal class SourcesViewModel(
         registry.approveSourceAlias(keep, duplicate, BuildConfig.VERSION_CODE.toLong(), android.os.Build.VERSION.SDK_INT,
             android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(), alternate.installation?.lifecycle)
     }
+
+    fun approveNativeAlias(primary: NativeInstalledPackage, alternate: NativeInstalledPackage) = action(primary.installation.ownerKey,
+        "Source grouping changed. Refresh and review the exact origins again.") { AppGraph.nativePackages.approveSourceAlias(primary, alternate) }
+    fun removeNativeAlias(primary: NativeInstalledPackage, alternate: NativeInstalledPackage) = action(primary.installation.ownerKey,
+        "Source grouping changed. Refresh its origins before trying again.") { AppGraph.nativePackages.removeSourceAlias(primary, alternate) }
 
     fun uninstall(source: InstalledExtensionSource) = action(source.ownerKey, "The installation changed before removal. Refresh and try again.") {
         registry.uninstallSource(source.ownerKey, source.lifecycle)

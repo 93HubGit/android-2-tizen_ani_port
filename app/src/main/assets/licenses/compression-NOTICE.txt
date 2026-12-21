@@ -1,0 +1,7 @@
+Compression dependencies
+
+OkHttp compression adapters and Zstd-KMP: Copyright Square, Inc. Licensed under Apache-2.0; see compression-Apache-2.0.txt.
+org.brotli:dec:0.1.2 Java decoder: Copyright 2015 Google Inc. All Rights Reserved. Distributed under the MIT license; see brotli-MIT.txt.
+Native Zstandard: Copyright Meta Platforms, Inc. and affiliates. Distributed under the upstream BSD-3-Clause option; see zstd-BSD-3-Clause.txt.
+
+Exact dependency versions, native source commit and original notice origins are recorded in mihon-runtime/COMPRESSION.json in the Anilife source distribution.
