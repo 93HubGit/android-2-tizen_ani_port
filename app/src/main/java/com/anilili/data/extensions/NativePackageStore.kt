@@ -171,7 +171,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         require(preferences.owns(context) && context.isStaged()); val stamp = context.stamp()
         require(stamp.packageKey == code.packageKey); approval.check(code)
         val review = database.registryTransaction {
-            context.requireStamp(stamp); metadata.mihon.requireDefault(this, code.repositoryUrl, approval.repositoryLifecycle)
+            context.requireStamp(stamp); requireDefaultRepository(approval, code)
             val parent = parentRow(code.packageKey)
             require(parent == null || parent.active && parent.currentCode?.snapshotSha256 == code.snapshotSha256) {
                 "Default setup cannot replace or reinstall a native package"
@@ -251,7 +251,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     suspend fun commit(consent: NativeCodeConsent, discovery: NativeProfileDiscovery): NativeParentState {
         val checked = NativePackageCodec.discovery(extensionJson(extensionCanonical(NativePackageCodec.discovery(discovery)), 256 * 1024))
         val review = consent.review
-        (review.mihonOffer?.offer ?: review.releaseDefault?.entry?.offer)?.let { reviewed ->
+        (review.mihonOffer?.offer ?: (review.releaseDefault?.entry as? NativeDefaultEntry)?.offer)?.let { reviewed ->
             val declared = reviewed.sources.map { it.id to it.language }.toSet()
             val discovered = checked.sources.map { source -> (source.selector as? NativeMihonSelector)?.let { it.declaredId to it.language } }.toSet()
             require(discovered == declared) { "Comics source identities differ from the reviewed repository offer" }
@@ -262,6 +262,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
             }
             require(checked.sources.all { it.visibility == visibility }) { "Comics classification differs from the reviewed package" }
         }
+        (review.releaseDefault?.entry as? NativeVideoDefaultEntry)?.requireSources(checked.sources)
         require(checked.profileId == review.stamp.profileId && checked.configurationRevision == review.stamp.configurationRevision
             && checked.code.snapshotSha256 == review.code.snapshotSha256)
         val operation = currentCoroutineContext()
@@ -453,7 +454,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
             && bindingRevision(review.stamp.profileId, review.code.packageKey) == review.bindingRevision) { "Native package review changed or expired" }
         if (review.releaseDefault != null) {
             review.releaseDefault.check(review.code)
-            metadata.mihon.requireDefault(this, review.code.repositoryUrl, review.releaseDefault.repositoryLifecycle)
+            requireDefaultRepository(review.releaseDefault, review.code)
         }
         else if (review.mihonOffer != null) metadata.mihon.requireCurrent(this, review.mihonOffer)
         else if (review.offer != null) metadata.requireCurrent(this, review.offer)
@@ -463,6 +464,13 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
                 "Reviewed native code is no longer retained"
             }
             require(readCode(parent.packageKey, review.code.snapshotSha256).snapshotSha256 == review.code.snapshotSha256)
+        }
+    }
+
+    private fun SQLiteDatabase.requireDefaultRepository(approval: NativeDefaultApproval, code: NativePackageCode) {
+        when (approval.entry) {
+            is NativeDefaultEntry -> metadata.mihon.requireDefault(this, code.repositoryUrl, approval.repositoryLifecycle)
+            is NativeVideoDefaultEntry -> metadata.requireDefault(this, code.repositoryUrl, approval.repositoryLifecycle)
         }
     }
 
@@ -533,7 +541,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         if (release != null) {
             put("origin", "shipped-release-default"); put("manifest", release.catalog.sha256)
             put("repositoryLifecycle", release.repositoryLifecycle)
-            put("offer", MihonRepositoryCodec.offer(release.entry.offer))
+            put("offer", release.entry.offerProof)
         } else if (mihon != null) {
             put("origin", "repository"); put("engine", "mihon")
             put("repositoryLifecycle", mihon.repository.lifecycle); put("catalogRevision", mihon.repository.catalogRevision)

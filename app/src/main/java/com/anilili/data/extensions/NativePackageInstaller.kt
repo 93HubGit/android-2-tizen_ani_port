@@ -60,26 +60,39 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
     /** Unattended approval is limited to the immutable shipped manifest, never a live feed. */
     suspend fun reviewDefault(approval: NativeDefaultApproval): NativeInstallReview {
         val entry = approval.entry
-        val inspector = requireNotNull(mihonInspector)
-        requireNotNull(mihonLoader)
         var prepared: NativeInstallReview? = null
         try { return admission.nativeWork(entry.code.packageKey, background = true) {
             approval.check(entry.code)
             val profile = activeProfile()
             packages.collectFiles(files, recovery); packages.recoverSettings(profile, entry.code.packageKey)
             val context = preferences.openStaged(profile, entry.code.packageKey)
-            var candidate: NativeMihonCandidate? = null
+            var candidate: Closeable? = null
             var codeReview: NativeCodeReview? = null
             try {
-                val downloaded = client.mihon(entry.offer, inspector) {
+                val current: suspend () -> Unit = {
                     check(profile == activeProfile()); context.requireCurrent(); approval.check(entry.code)
-                }.also { candidate = it }
-                val archive = downloaded.archive
-                val code = NativePackageCode(entry.offer.repositoryUrl, archive.packageName, true, archive.artifact,
-                    archive.classes.first(), archive.versionCode, true, archive)
-                entry.requireCode(code)
-                val reviewed = packages.reviewDefault(context, approval, code).also { codeReview = it }
-                NativeInstallReview(this, null, reviewed, downloaded, background = true).also { prepared = it }
+                }
+                when (entry) {
+                    is NativeDefaultEntry -> {
+                        requireNotNull(mihonLoader)
+                        val downloaded = client.mihon(entry.offer, requireNotNull(mihonInspector), current).also { candidate = it }
+                        val archive = downloaded.archive
+                        val code = NativePackageCode(entry.offer.repositoryUrl, archive.packageName, true, archive.artifact,
+                            archive.classes.first(), archive.versionCode, true, archive)
+                        entry.requireCode(code)
+                        val reviewed = packages.reviewDefault(context, approval, code).also { codeReview = it }
+                        NativeInstallReview(this, null, reviewed, downloaded, background = true).also { prepared = it }
+                    }
+                    is NativeVideoDefaultEntry -> {
+                        val downloaded = client.cloudStream(entry.offer, current).also { candidate = it }
+                        val archive = downloaded.archive
+                        val code = NativePackageCode(entry.code.repositoryUrl, entry.code.nativeId, true, archive.artifact,
+                            archive.pluginClassName, archive.pluginVersion, archive.requiresResources)
+                        entry.requireCode(code)
+                        val reviewed = packages.reviewDefault(context, approval, code).also { codeReview = it }
+                        NativeInstallReview(this, downloaded, reviewed, background = true).also { prepared = it }
+                    }
+                }
             } catch (failure: Throwable) {
                 codeReview?.let { packages.discard(it) }
                 try { candidate?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
@@ -210,7 +223,7 @@ internal class NativePackageInstaller(private val registry: ExtensionRepositoryR
                 val discovery = if (code.engine == "mihon") {
                     val archive = requireNotNull(mihonInspector).installed(files, requireNotNull(code.mihonArchive))
                     requireNotNull(mihonLoader).withSources(archive, code.packageKey, context, network, current) { loaded ->
-                        val declaredVisibility = (review.review.mihonOffer?.offer ?: review.review.releaseDefault?.entry?.offer)?.visibility
+                        val declaredVisibility = (review.review.mihonOffer?.offer ?: (review.review.releaseDefault?.entry as? NativeDefaultEntry)?.offer)?.visibility
                         val visibility = when {
                             archive.adult == true || declaredVisibility == "adult" -> "adult"
                             archive.adult == false && declaredVisibility == "general" -> "general"

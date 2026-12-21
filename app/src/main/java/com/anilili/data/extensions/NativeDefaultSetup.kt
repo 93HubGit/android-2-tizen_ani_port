@@ -11,11 +11,16 @@ internal class NativeDefaultSetup(private val catalog: NativeDefaultCatalog,
     private val profile: String, private val requireCurrent: () -> Unit) {
     suspend fun run(): SourceDefaultSetupResult {
         var installed = 0; var retained = 0; var incompatible = 0; var pending = 0
-        for ((address, entries) in catalog.entries.groupBy { it.offer.repositoryUrl }) {
+        for ((_, entries) in catalog.allEntries.groupBy { it.code.engine to it.code.repositoryUrl }) {
             currentCoroutineContext().ensureActive(); requireCurrent()
             try {
-                val repository = registry.addDefaultMihonRepository(MihonRepositoryCatalog(address, "Release defaults", catalog.sha256, entries.map { it.offer }))
-                if (repository == null) { retained += entries.size; continue }
+                val first = entries.first()
+                val repositoryLifecycle = when (first) {
+                    is NativeDefaultEntry -> registry.addDefaultMihonRepository(MihonRepositoryCatalog(first.code.repositoryUrl,
+                        "Release defaults", catalog.sha256, entries.map { (it as NativeDefaultEntry).offer }))?.lifecycle
+                    is NativeVideoDefaultEntry -> registry.addDefaultCloudStreamRepository(first.repository)?.lifecycle
+                }
+                if (repositoryLifecycle == null) { retained += entries.size; continue }
                 for (entry in entries) {
                     currentCoroutineContext().ensureActive(); requireCurrent()
                     if (!entry.compatible(androidApi)) { incompatible++; continue }
@@ -24,7 +29,7 @@ internal class NativeDefaultSetup(private val catalog: NativeDefaultCatalog,
                     if (parent != null && (!parent.active || parent.currentCode?.snapshotSha256 != entry.code.snapshotSha256)
                         || packages.hasProfileBinding(profile, entry.code.packageKey)) { retained++; continue }
                     try {
-                        val approval = NativeDefaultApproval(catalog, entry, repository.lifecycle, requireCurrent)
+                        val approval = NativeDefaultApproval(catalog, entry, repositoryLifecycle, requireCurrent)
                         installer.reviewDefault(approval).use { review -> installer.approve(review) }
                         installed++
                     } catch (cancelled: CancellationException) { throw cancelled }

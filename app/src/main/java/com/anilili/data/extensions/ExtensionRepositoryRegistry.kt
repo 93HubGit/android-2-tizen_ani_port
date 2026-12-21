@@ -80,6 +80,7 @@ internal class ExtensionRepositoryRegistry(
     suspend fun mihonRepository(address: String) = nativeMetadata.mihon.get(address)
     suspend fun addMihonRepository(catalog: MihonRepositoryCatalog, expectedLifecycle: Long) = nativeMetadata.mihon.add(catalog, expectedLifecycle)
     suspend fun addDefaultMihonRepository(catalog: MihonRepositoryCatalog) = nativeMetadata.mihon.addDefault(catalog)
+    suspend fun addDefaultCloudStreamRepository(manifest: CloudStreamRepositoryManifest) = nativeMetadata.addDefault(manifest)
     suspend fun refreshMihonRepository(expected: NativeMihonRepositoryState, catalog: MihonRepositoryCatalog) = nativeMetadata.mihon.refresh(expected, catalog)
     suspend fun removeMihonRepository(expected: NativeMihonRepositoryState) = nativeMetadata.mihon.remove(expected)
     suspend fun mihonRefreshFailed(expected: NativeMihonRepositoryState) = nativeMetadata.mihon.failed(expected)

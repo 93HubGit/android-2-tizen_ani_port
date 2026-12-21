@@ -14,6 +14,7 @@ import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -101,6 +102,56 @@ class NativePackageInstallerTest {
         calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
     }
     private fun sdkLogin() = preferences.open(profile, packageKey).use { it.getSharedPreferences("cs3_datastore", 0).getString("login", null) }
+    private fun videoDefaults(digest: String = extensionSha256(bytes), firstName: String = "Shared display name"): NativeDefaultCatalog {
+        val code = NativePackageCode(repo, "Fixture", true, NativeExtensionArtifact(bytes.size.toLong(), digest), prefix, 7, false)
+        val sources = listOf("First", "Second").map { suffix -> NativeSourceDescription(packageKey, null,
+            NativeCloudStreamSelector("$prefix\$$suffix", if (suffix == "First") firstName else "Shared display name",
+                extensionSha256("https://${suffix.lowercase()}.example.invalid".toByteArray())), 7,
+            setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV), listOf("en"),
+            setOf("search", "detail", "episodes", "streams"), "general") }
+        return NativeDefaultCatalog.parse(extensionCanonical(buildJsonObject {
+            put("format", "anilife.native-defaults.v1"); put("provenance", JsonObject(emptyMap()))
+            put("packages", JsonArray(emptyList()))
+            put("videoPackages", JsonArray(listOf(buildJsonObject {
+                put("code", NativePackageCodec.code(code)); put("repositoryName", "Fixture")
+                put("listUrl", list); put("name", "Fixture"); put("downloadUrl", "https://download.example/fixture.cs3")
+                put("language", "en"); put("tvTypes", JsonArray(listOf(JsonPrimitive("Movie"), JsonPrimitive("TvSeries"))))
+                put("minSdk", 22); put("sources", JsonArray(sources.map(NativePackageCodec::source)))
+                put("provenance", JsonObject(emptyMap()))
+            })))
+        }))
+    }
+    private suspend fun videoSetup(catalog: NativeDefaultCatalog, sdk: Int = 35) = NativeDefaultSetup(catalog,
+        registry, packages, installer, sdk, profile) { check(profile in setOf("viewer", "other")) }.run()
+
+    @Test fun videoDefaultsKeepLiveInventoryAndRespectProfilesRemovalsAndApiLimits() = runBlocking<Unit> {
+        val catalog = videoDefaults()
+        refreshOffer(8)
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), videoSetup(catalog))
+        assertEquals(8, registry.cloudStreamOffers(repo).single().declaredVersion)
+        assertEquals(7, packages.parent(packageKey)!!.currentCode!!.nativeVersion)
+        assertEquals(2, packages.installedSources(profile).size)
+        val count = downloads
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), videoSetup(catalog))
+        assertEquals(count, downloads)
+        profile = "other"
+        assertEquals(SourceDefaultSetupResult(0, 0, 1, 0), videoSetup(catalog, 21))
+        assertEquals(count, downloads)
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), videoSetup(catalog))
+        packages.uninstall(packages.parent(packageKey)!!)
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), videoSetup(catalog))
+        registry.removeCloudStreamRepository(repository)
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), videoSetup(catalog))
+    }
+
+    @Test fun videoDefaultsRejectUnreviewedBytesBeforeExecutionAndChangedRegistrationsBeforePublication() = runBlocking<Unit> {
+        assertEquals(SourceDefaultSetupResult(0, 0, 0, 1), videoSetup(videoDefaults(digest = "b".repeat(64))))
+        assertEquals(0, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+        assertEquals(SourceDefaultSetupResult(0, 0, 0, 1), videoSetup(videoDefaults(firstName = "Unexpected provider")))
+        assertEquals(1, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), videoSetup(videoDefaults()))
+        assertNotNull(sdkLogin())
+    }
     private fun source(code: NativePackageCode, suffix: String) = NativeSourceDescription(packageKey, null,
         NativeCloudStreamSelector("$prefix\$$suffix", "Shared display name", "a".repeat(64)), code.nativeVersion,
         setOf(MediaKind.ANIME), listOf("en"), setOf("search"), "general")
