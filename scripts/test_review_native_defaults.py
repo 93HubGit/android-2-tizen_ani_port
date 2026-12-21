@@ -69,11 +69,15 @@ class NativeDefaultInspectionTest(unittest.TestCase):
         self.assertEqual([expected], verified_certificates(line, expected))
         self.assertEqual([expected], verified_certificates(
             "Signer (minSdkVersion=26, maxSdkVersion=2147483647) #1 certificate SHA-256 digest: " + expected, expected))
+        self.assertEqual([expected], verified_certificates("V2 Signer: certificate SHA-256 digest: " + expected, expected))
+        self.assertEqual([expected], verified_certificates("V3.1 Signer #1 certificate SHA-256 digest: " + expected, expected))
         for output in ["Verifies", line.replace("A", "B"), line + "\nSigner #2 certificate SHA-256 digest: " + "b" * 64]:
             with self.subTest(output=output), self.assertRaises(ValueError):
                 verified_certificates(output, expected)
         with self.assertRaises(ValueError):
             verified_certificates("Source Stamp Signer certificate SHA-256 digest: " + expected, expected)
+        with self.assertRaises(ValueError):
+            verified_certificates("V99 Signer certificate SHA-256 digest: " + expected, expected)
         observed = PublisherMismatch(line + "\nSigner #1 certificate DN: should-not-be-copied\n"
             + "Signer #1 public key SHA-256 digest: " + "b" * 64).observed
         self.assertEqual([expected.upper()], observed["certificateDigests"])

@@ -150,7 +150,7 @@ def tool_output(arguments: list[str]) -> str:
 
 def verified_certificates(output: str, expected: str) -> list[str]:
     certificates = sorted(set(value.lower() for value in re.findall(
-        r"(?m)^Signer\b[^\r\n]*certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$", output)))
+        r"(?m)^(?:V[1-4](?:\.\d+)?\s+)?Signer\b[^\r\n]*certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$", output)))
     if not HASH.fullmatch(expected) or certificates != [expected]:
         raise ValueError("Verified APK certificate differs from the pinned catalog publisher")
     return certificates
