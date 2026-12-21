@@ -102,9 +102,10 @@ class NativePackageInstallerTest {
         calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
     }
     private fun sdkLogin() = preferences.open(profile, packageKey).use { it.getSharedPreferences("cs3_datastore", 0).getString("login", null) }
-    private fun videoDefaults(digest: String = extensionSha256(bytes), firstName: String = "Shared display name"): NativeDefaultCatalog {
-        val code = NativePackageCode(repo, "Fixture", true, NativeExtensionArtifact(bytes.size.toLong(), digest), prefix, 7, false)
-        val sources = listOf("First", "Second").map { suffix -> NativeSourceDescription(packageKey, null,
+    private fun videoDefaults(digest: String = extensionSha256(bytes), firstName: String = "Shared display name",
+        address: String = repo): NativeDefaultCatalog {
+        val code = NativePackageCode(address, "Fixture", true, NativeExtensionArtifact(bytes.size.toLong(), digest), prefix, 7, false)
+        val sources = listOf("First", "Second").map { suffix -> NativeSourceDescription(code.packageKey, null,
             NativeCloudStreamSelector("$prefix\$$suffix", if (suffix == "First") firstName else "Shared display name",
                 extensionSha256("https://${suffix.lowercase()}.example.invalid".toByteArray())), 7,
             setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV), listOf("en"),
@@ -151,6 +152,31 @@ class NativePackageInstallerTest {
         assertEquals(1, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
         assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), videoSetup(videoDefaults()))
         assertNotNull(sdkLogin())
+    }
+
+    @Test fun videoDefaultsBootstrapOnlyAnAbsentRepositoryAndNeverReAddItsRemoval() = runBlocking<Unit> {
+        val address = "https://fresh-repository.example/repo.json"
+        val catalog = videoDefaults(address = address)
+        assertNull(registry.cloudStreamRepository(address))
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), videoSetup(catalog))
+        val root = requireNotNull(registry.cloudStreamRepository(address))
+        val previousDownloads = downloads
+        registry.removeCloudStreamRepository(root)
+        profile = "other"
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), videoSetup(catalog))
+        assertFalse(registry.cloudStreamRepository(address)!!.active)
+        assertEquals(previousDownloads, downloads)
+    }
+
+    @Test fun videoRepositoryRemovalInvalidatesAlreadyPreparedDefaultBeforeExecution() = runBlocking<Unit> {
+        val catalog = videoDefaults()
+        val approval = NativeDefaultApproval(catalog, catalog.videoEntries.single(), repository.lifecycle) { }
+        installer.reviewDefault(approval).use { review ->
+            assertEquals(0, loads)
+            registry.removeCloudStreamRepository(repository)
+            assertTrue(runCatching { installer.approve(review) }.isFailure)
+            assertEquals(0, loads); assertNull(packages.parent(packageKey)); assertNull(sdkLogin())
+        }
     }
     private fun source(code: NativePackageCode, suffix: String) = NativeSourceDescription(packageKey, null,
         NativeCloudStreamSelector("$prefix\$$suffix", "Shared display name", "a".repeat(64)), code.nativeVersion,
