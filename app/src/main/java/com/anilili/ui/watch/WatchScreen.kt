@@ -115,8 +115,15 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -548,6 +555,7 @@ fun WatchScreen(
                     data = data,
                     fullscreen = fullscreen || inPictureInPicture,
                     saved = saved,
+                    librarySaving = librarySaving,
                     onToggleSaved = {
                         if (!librarySaving) {
                         librarySaving = true
@@ -680,6 +688,7 @@ private fun WatchContent(
     data: WatchData,
     fullscreen: Boolean,
     saved: Boolean,
+    librarySaving: Boolean,
     onToggleSaved: () -> Unit,
     onBack: () -> Unit,
     onOpenAnime: () -> Unit,
@@ -1548,6 +1557,7 @@ private fun WatchContent(
             MobileWatchDetails(
                 data = data,
                 saved = saved,
+                librarySaving = librarySaving,
                 onToggleSaved = onToggleSaved,
                 onOpenAnime = onOpenAnime,
                 episodeDownload = episodeDownload,
@@ -1601,6 +1611,7 @@ private fun WatchContent(
                 WatchEpisodeSummary(
                     data = data,
                     saved = saved,
+                    librarySaving = librarySaving,
                     onToggleSaved = onToggleSaved,
                     onOpenAnime = onOpenAnime,
                     episodeDownload = episodeDownload,
@@ -1736,6 +1747,7 @@ internal fun windowedBackArrowIsVisible(
 private fun WatchEpisodeSummary(
     data: WatchData,
     saved: Boolean,
+    librarySaving: Boolean,
     onToggleSaved: () -> Unit,
     onOpenAnime: () -> Unit,
     episodeDownload: EpisodeDownload?,
@@ -1768,8 +1780,10 @@ private fun WatchEpisodeSummary(
     val focusScope = rememberCoroutineScope()
     var restoreHeartFocus by remember { mutableStateOf(false) }
     val toggleSaved = {
-        restoreHeartFocus = nextFocusRequester != null
-        onToggleSaved()
+        if (!librarySaving) {
+            restoreHeartFocus = nextFocusRequester != null
+            onToggleSaved()
+        }
     }
 
     LaunchedEffect(saved) {
@@ -1990,9 +2004,12 @@ private fun WatchEpisodeSummary(
                     .size(48.dp)
                     .semantics {
                         contentDescription = if (saved) "Remove from list" else "Add to list"
+                        role = Role.Button
+                        liveRegion = LiveRegionMode.Polite
+                        stateDescription = if (librarySaving) "Saving" else if (saved) "Saved" else "Not saved"
+                        if (librarySaving) disabled()
                         onClick(label = if (saved) "Remove from list" else "Add to list") {
-                            toggleSaved()
-                            true
+                            if (librarySaving) false else { toggleSaved(); true }
                         }
                     }
                     .focusRequester(heartFocus)
@@ -2030,11 +2047,15 @@ private fun WatchEpisodeSummary(
                     .focusFill(fillFocus4, CircleShape)
                     .background(fillFocus4.background(Color.Transparent), CircleShape)
                     .clip(CircleShape)
-                    .pointerInput(saved) { detectTapGestures { toggleSaved() } }
+                    .pointerInput(saved, librarySaving) { detectTapGestures { toggleSaved() } }
                     .focusable(),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
+                if (librarySaving) CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp).clearAndSetSemantics { },
+                    strokeWidth = 2.dp,
+                    color = fillFocus4.content(MaterialTheme.colorScheme.primary),
+                ) else Icon(
                     imageVector = if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = null,
                     tint = fillFocus4.content(if (saved) MaterialTheme.colorScheme.primary
@@ -2344,6 +2365,7 @@ private fun String.cleanAniListDescription(): String =
 private fun MobileWatchDetails(
     data: WatchData,
     saved: Boolean,
+    librarySaving: Boolean,
     onToggleSaved: () -> Unit,
     onOpenAnime: () -> Unit,
     episodeDownload: EpisodeDownload?,
@@ -2399,6 +2421,7 @@ private fun MobileWatchDetails(
                 WatchEpisodeSummary(
                     data = data,
                     saved = saved,
+                    librarySaving = librarySaving,
                     onToggleSaved = onToggleSaved,
                     onOpenAnime = onOpenAnime,
                     episodeDownload = episodeDownload,
