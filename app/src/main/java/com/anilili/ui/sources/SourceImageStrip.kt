@@ -10,6 +10,23 @@ import kotlinx.coroutines.sync.withLock
 
 internal data class SourceStripPage(val reader: SourceImageReaderState, val page: Int, val key: String)
 
+/** A transient viewport handoff, independent of the page used to record chapter completion. */
+internal class SourceImageCursor(val reader: SourceImageReaderState, val page: Int, val fraction: Double) {
+    val pageId: String
+    init {
+        require(page in 0 until reader.pageCount && fraction.isFinite() && fraction in 0.0..1.0)
+        pageId = reader.pageIds[page]
+        require(pageId.isNotEmpty() && reader.pageIds.indexOf(pageId) == page && reader.pageIds.lastIndexOf(pageId) == page)
+    }
+    fun belongsTo(root: SourceImageReaderState) = root.strip?.contains(reader) ?: (reader === root)
+    fun resolve(ids: List<String>): Pair<Int, Double> {
+        val index = ids.indexOf(pageId)
+        check(index >= 0 && ids.lastIndexOf(pageId) == index) { "The visible page changed before the layout transition" }
+        return index to fraction
+    }
+    override fun toString() = "SourceImageCursor"
+}
+
 internal class SourceStripSnapshot(chapters: List<SourceImageReaderState>) {
     val chapters = chapters.toList()
     val pages: List<SourceStripPage>

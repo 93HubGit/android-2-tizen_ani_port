@@ -33,6 +33,35 @@ class SourceImageStripTest {
         assertTrue(runCatching { snapshot.startAt(current, 9, Double.NaN) }.isFailure)
     }
 
+    @Test fun transientViewportCursorRestoresStablePageIdentityWithoutChangingPreviewOrOpeningPosition() {
+        val original = reader(1, count = 12)
+        val preview = SourceImageReaderState(original.unit, true, pageIds = original.pageIds, account = original.account)
+        val cursor = SourceImageCursor(preview, 9, 0.73)
+        assertTrue(cursor.belongsTo(preview)); assertFalse(cursor.belongsTo(original))
+        assertEquals(2 to 0.73, cursor.resolve(preview.pageIds.reversed()))
+        assertEquals(0, preview.page); assertEquals(0.0, preview.fraction, 0.0); assertTrue(preview.preview)
+        assertEquals(MediaKind.MANGA, preview.unit.media.kind)
+        assertTrue(runCatching { cursor.resolve(listOf("missing")) }.isFailure)
+        assertTrue(runCatching { cursor.resolve(listOf(cursor.pageId, cursor.pageId)) }.isFailure)
+        assertTrue(runCatching { SourceImageCursor(preview, 12, 0.0) }.isFailure)
+        assertTrue(runCatching { SourceImageCursor(preview, 9, Double.NaN) }.isFailure)
+    }
+
+    @Test fun adjacentViewportCursorBelongsOnlyToItsLiveWindow() = runBlocking<Unit> {
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val root = reader(0)
+        val strip = SourceImageStrip(root, workers, load = { reader(1) }, flush = {}, verify = {})
+        root.strip = strip
+        try {
+            strip.prepare(strip.snapshot.value.pages.last())
+            val next = withTimeout(5000) { strip.snapshot.first { it.chapters.size == 2 } }.chapters.last()
+            val cursor = SourceImageCursor(next, 1, 0.42)
+            assertTrue(cursor.belongsTo(root)); assertFalse(cursor.belongsTo(reader(0)))
+            strip.closeAndJoin()
+            assertFalse(cursor.belongsTo(root))
+        } finally { strip.closeAndJoin(); workers.cancel() }
+    }
+
     @Test fun appendIsLateSingleFlightAndKeepsOriginalChapterIdsAndRootIdentity() = runBlocking<Unit> {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = reader(0); val started = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>(); var calls = 0

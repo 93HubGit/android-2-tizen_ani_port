@@ -11,6 +11,7 @@ import com.anilili.playback.PublishedFile
 import com.anilili.ui.sources.stripShape
 import com.anilili.ui.sources.SourceImageStrip
 import com.anilili.ui.sources.SourceStripPage
+import com.anilili.ui.sources.SourceImageCursor
 import java.io.File
 import java.io.IOException
 import java.util.Base64
@@ -32,6 +33,49 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ReadingDownloadsViewModelTest {
+    @Test fun adjacentLayoutHandoffUsesTheVisibleOffsetWithoutRewritingCompletionProgress() {
+        val first = saved(1); val second = saved(2)
+        waitFor { vm.state.value.rows.size == 2 }
+        vm.open(first); waitFor { !vm.state.value.busy && vm.state.value.reader != null }
+        val root = requireNotNull(vm.state.value.reader)
+        val strip = requireNotNull(root.strip)
+        strip.prepare(strip.snapshot.value.pages.last())
+        waitFor { strip.snapshot.value.chapters.size == 2 }
+        val next = strip.snapshot.value.chapters.last()
+        assertEquals(second.unitId, next.unit.unitId)
+        vm.position(next.unit, 0, 1.0); vm.retrySave()
+        waitFor { runBlocking { progress.get(account.profileId, second.ref, second.unitId)?.pageFraction == 1.0 } }
+        val cursor = SourceImageCursor(next, 0, 0.37)
+        vm.chapter(next.unit, false, cursor)
+        waitFor { !vm.state.value.busy && vm.state.value.reader?.unit?.unitId == second.unitId }
+        val reopened = requireNotNull(vm.state.value.reader)
+        assertEquals(cursor.pageId, reopened.pageIds[reopened.page]); assertEquals(0.37, reopened.fraction, 0.0)
+        assertEquals(1.0, runBlocking { progress.get(account.profileId, second.ref, second.unitId)!!.pageFraction!! }, 0.0)
+        assertFalse(cursor.belongsTo(reopened))
+        vm.chapter(next.unit, false, cursor); assertSame(reopened, vm.state.value.reader)
+        runBlocking { reopened.loadPage(0).use { assertArrayEquals(png, it.file.readBytes()) } }
+        try { runBlocking { next.loadPage(0).close() }; fail("Retired chapter source remained open") } catch (_: IOException) { }
+    }
+
+    @Test fun privateAdjacentLayoutHandoffDoesNotBecomePublicWhenTheGlobalChoiceChanges() {
+        val first = saved(1); val second = saved(2)
+        waitFor { vm.state.value.rows.size == 2 }
+        runBlocking { com.anilili.data.privacy.IncognitoMode.set(true) }
+        vm.open(first); waitFor { !vm.state.value.busy && vm.state.value.reader != null }
+        val root = requireNotNull(vm.state.value.reader); val strip = requireNotNull(root.strip)
+        strip.prepare(strip.snapshot.value.pages.last()); waitFor { strip.snapshot.value.chapters.size == 2 }
+        val next = strip.snapshot.value.chapters.last()
+        runBlocking { com.anilili.data.privacy.IncognitoMode.set(false) }
+        vm.chapter(next.unit, false, SourceImageCursor(next, 0, 0.61))
+        waitFor { !vm.state.value.busy && vm.state.value.reader?.unit?.unitId == second.unitId }
+        val reopened = requireNotNull(vm.state.value.reader)
+        assertTrue(reopened.privateSession); assertEquals(0.61, reopened.fraction, 0.0)
+        vm.position(reopened.unit, 0, 0.7); vm.back()
+        waitFor { !vm.state.value.busy && vm.state.value.reader == null }
+        assertNull(runBlocking { progress.get(account.profileId, second.ref, second.unitId) })
+        runBlocking { database.transaction(account.profileId) { assertTrue(entities(LocalCollection.LIBRARY).isEmpty()) } }
+    }
+
     @Test fun offlineReadingAddsHistoryFromOwnedMetadataWithoutAParentNetworkLocator() {
         for (kind in listOf(MediaKind.MANGA, MediaKind.NOVEL)) {
             val record = saved(if (kind == MediaKind.MANGA) 1 else 2, kind = kind)
