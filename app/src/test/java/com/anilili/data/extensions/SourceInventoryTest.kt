@@ -58,7 +58,7 @@ class SourceInventoryTest {
         fun comics(repository: String, language: String): NativeInstalledPackage {
             val key = mihonPackageKey(repository, "fixture.comics")
             val source = NativeSourceDescription(key, null,
-                NativeMihonSelector("fixture.Factory", "fixture.Source", "Sample source", "9007199254740993", language),
+                NativeMihonSelector("fixture.Factory", "fixture.Source", "Sample source", if (language == "ko") "9007199254740994" else "9007199254740993", language),
                 7, setOf(MediaKind.MANGA, MediaKind.COMIC), listOf(language), setOf("search", "detail", "chapters", "pages"), "unknown-conservative", "1.6.7")
             val installed = InstalledExtensionSource(source.ownerKey, repository, source.identity, source.name, "1.6.7", 7,
                 "b".repeat(64), 1, true, null)
