@@ -4,12 +4,12 @@ import androidx.work.WorkInfo
 
 /** WorkManager owns status and retries; this view never interprets idle work as installed sources. */
 internal enum class SourceDefaultSetupStatus(val message: String) {
-    RUNNING("Setting up official sources in the background. Installed sources remain available."),
-    RETRY("Official source setup is waiting to retry interrupted work. Installed sources and your choices are kept."),
-    PENDING("Official source setup is pending. It waits for Wi-Fi, sufficient battery and idle time."),
-    SCHEDULED("Background checks for official sources are scheduled. Disabled and removed sources keep your choices."),
-    STOPPED("Official source setup is stopped. You can queue it again; installed sources are preserved."),
-    NOT_STARTED("No official source setup is queued. You can queue it for the next available background window."),
+    RUNNING("Setting up trusted sources in the background. Installed sources remain available."),
+    RETRY("Trusted source setup is waiting to retry interrupted work. Installed sources and your choices are kept."),
+    PENDING("Trusted source setup is pending. It waits for Wi-Fi, sufficient battery and idle time."),
+    SCHEDULED("Background checks for trusted sources are scheduled. Disabled and removed sources keep your choices."),
+    STOPPED("Trusted source setup is stopped. You can queue it again; installed sources are preserved."),
+    NOT_STARTED("No trusted source setup is queued. You can queue it for the next available background window."),
     UNAVAILABLE("Setup status could not be read. Installed sources and your choices are preserved.")
 }
 

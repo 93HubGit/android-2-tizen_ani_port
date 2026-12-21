@@ -186,10 +186,10 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     }
     if (repositories) MidnightModal(onDismiss = { repositories = false }) {
         MidnightModalTitle("Sources", "Repositories", "Removing a repository retains installed sources, saved media and publisher history.")
-        MidnightSettingSwitchRow("Set up official sources automatically", defaultSetup, {
+        MidnightSettingSwitchRow("Set up trusted sources automatically", defaultSetup, {
             SettingsStore.setExtensionDefaultSetup(it)
             if (it) SourceDefaultSetupScheduler.schedule(context)
-        }, description = "Installs compatible official sources on Wi-Fi without opening them. Disabled or removed sources stay that way. Comics and Movies & TV keep their own settings.")
+        }, description = "Sets up compatible official sources and reviewed release packages on Wi-Fi. Sources open lazily; disabled or removed sources keep your choices. Comics and Movies & TV keep their own settings.")
         if (defaultSetup) {
             val setupStatus by produceState(SourceDefaultSetupStatus.PENDING, context) {
                 try { SourceDefaultSetupScheduler.status(context).collect { value = it } }
@@ -198,7 +198,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
             }
             Text(setupStatus.message, style = MaterialTheme.typography.bodySmall)
             if (setupStatus in setOf(SourceDefaultSetupStatus.NOT_STARTED, SourceDefaultSetupStatus.STOPPED, SourceDefaultSetupStatus.UNAVAILABLE)) {
-                MidnightQuietAction("Queue official source setup", { SourceDefaultSetupScheduler.schedule(context) })
+                MidnightQuietAction("Queue trusted source setup", { SourceDefaultSetupScheduler.schedule(context) })
             }
         }
         MidnightSettingSwitchRow("Update installed sources automatically", autoUpdates, SettingsStore::setExtensionAutoUpdates,

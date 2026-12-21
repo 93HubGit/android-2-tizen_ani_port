@@ -23,6 +23,16 @@ internal class NativeMihonMetadataCache(private val database: MediaDatabase, pri
     suspend fun get(address: String): NativeMihonRepositoryState? = database.registryTransaction {
         root(MihonRepositoryFormat.repositoryUrl(address))
     }
+    /** Preserve live catalogs and removed-repository tombstones; bootstrap only a missing root. */
+    suspend fun addDefault(catalog: MihonRepositoryCatalog): NativeMihonRepositoryState? {
+        val old = get(catalog.url)
+        if (old != null) return old.takeIf { it.active }
+        return add(catalog, 0)
+    }
+    internal fun requireDefault(db: SQLiteDatabase, address: String, lifecycle: Long) = with(db) {
+        val actual = requireNotNull(root(address)) { "Default Comics repository was removed" }
+        check(actual.active && actual.lifecycle == lifecycle) { "Default Comics repository changed" }
+    }
     suspend fun active(): List<NativeMihonRepositoryState> = database.registryTransaction {
         query("extension_native_repositories", null, "active=1 AND format='mihon'", null, null, null, "base_url").use { rows ->
             buildList { while (rows.moveToNext()) add(readRoot(rows)) }

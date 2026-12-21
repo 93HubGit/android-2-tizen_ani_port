@@ -13,6 +13,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.*
 import eu.kanade.tachiyomi.source.model.SManga
 import com.anilili.data.extensions.fixture.MihonFixtureCapture
 import uy.kohesive.injekt.api.get
@@ -40,6 +41,9 @@ class NativeMihonInstallerTest {
     private var loads = 0
     private var downloads = 0
     private var version = 7
+    private var defaultBytes: ByteArray? = null
+    private var onDefaultDownload: () -> Unit = {}
+    private lateinit var admission: SourcePackageInstaller
     private lateinit var database: MediaDatabase
     private lateinit var registry: ExtensionRepositoryRegistry
     private lateinit var preferences: NativeSourcePreferences
@@ -52,8 +56,9 @@ class NativeMihonInstallerTest {
     private lateinit var offer: NativeMihonOfferState
     private val calls = OkHttpClient.Builder().addInterceptor { chain ->
         downloads++
+        if (defaultBytes != null) { assertFalse(admission.foregroundBusy.value); onDefaultDownload() }
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
-            .body(archive(version).toResponseBody()).build()
+            .body((defaultBytes ?: archive(version)).toResponseBody()).build()
     }.build()
 
     @Before fun open() = runBlocking<Unit> {
@@ -82,7 +87,8 @@ class NativeMihonInstallerTest {
             val code = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry("AndroidManifest.xml")).bufferedReader().use { it.readText().toInt() } }
             MihonApkMetadata(pkg, code.toLong(), "1.6.$code", null, true, prefix, 0, 22, null, listOf("c".repeat(64)))
         })
-        installer = NativePackageInstaller(registry, packages, SourcePackageInstaller(registry, true, 7, 22, "armeabi-v7a"),
+        admission = SourcePackageInstaller(registry, true, 7, 22, "armeabi-v7a")
+        installer = NativePackageInstaller(registry, packages, admission,
             preferences, files, NativePackageClient(files, calls), CloudStreamPluginLoader(files, context),
             mihonLoader = mihonLoader, mihonInspector = mihonInspector) { profile }
     }
@@ -112,6 +118,90 @@ class NativeMihonInstallerTest {
     private suspend fun refresh() {
         repository = registry.refreshMihonRepository(repository, catalog())
         offer = registry.reviewMihonOffer(repository, description().offerKey)
+    }
+
+    private fun defaults(): NativeDefaultCatalog {
+        val bytes = archive(version).also { defaultBytes = it }
+        val archive = MihonArchive(NativeExtensionArtifact(bytes.size.toLong(), extensionSha256(bytes)), pkg, version,
+            "1.6.$version", MihonLibraryVersion(1, 6), listOf(prefix), false, 22, null, listOf("c".repeat(64)))
+        return NativeDefaultCatalog.parse(extensionCanonical(buildJsonObject {
+            put("format", "anilife.native-defaults.v1"); put("provenance", JsonObject(emptyMap()))
+            put("packages", JsonArray(listOf(buildJsonObject {
+                put("offer", MihonRepositoryCodec.offer(description())); put("archive", MihonArchiveCodec.encode(archive))
+            })))
+        }))
+    }
+    private suspend fun setupDefaults(catalog: NativeDefaultCatalog, sdk: Int = 35, current: () -> Unit = {}) =
+        NativeDefaultSetup(catalog, registry, packages, installer, sdk, profile, current).run()
+
+    @Test fun shippedDefaultsUseBackgroundAdmissionKeepLiveCatalogAndInitializeEachProfileOnlyOnce() = runBlocking<Unit> {
+        val catalog = defaults()
+        version = 8; refresh(); version = 7
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), setupDefaults(catalog))
+        assertEquals(8, registry.mihonOffers(repo).single().versionCode)
+        assertEquals(7, packages.parent(packageKey)!!.currentCode!!.nativeVersion)
+        val ids = packages.installedSources(profile).map { it.source.sourceId }.toSet()
+        val firstDownloads = downloads
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), setupDefaults(catalog))
+        assertEquals(firstDownloads, downloads)
+        profile = "other"
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), setupDefaults(catalog))
+        assertEquals(ids, packages.installedSources(profile).map { it.source.sourceId }.toSet())
+        assertFalse(admission.foregroundBusy.value)
+        packages.uninstall(packages.parent(packageKey)!!)
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), setupDefaults(catalog))
+        assertFalse(packages.parent(packageKey)!!.active)
+    }
+
+    @Test fun defaultsRespectRepositoryRemovalIncompatibilityAndChoiceChangesDuringDownload() = runBlocking<Unit> {
+        val catalog = defaults()
+        assertEquals(SourceDefaultSetupResult(0, 0, 1, 0), setupDefaults(catalog, sdk = 21))
+        assertEquals(0, downloads); assertEquals(0, loads)
+        var enabled = true
+        onDefaultDownload = { enabled = false }
+        assertTrue(runCatching { setupDefaults(catalog, current = { check(enabled) }) }.isFailure)
+        assertNull(packages.parent(packageKey)); assertEquals(0, loads)
+        assertTrue(File(context.noBackupFilesDir, "native-extensions").listFiles()!!.isEmpty())
+        enabled = true; onDefaultDownload = {}
+        registry.removeMihonRepository(repository)
+        val before = downloads
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), setupDefaults(catalog))
+        assertEquals(before, downloads); assertEquals(0, loads)
+    }
+
+    @Test fun releaseApprovalCannotCommitAfterRepositoryRemovalOrChangedOptOut() = runBlocking<Unit> {
+        val catalog = defaults(); var enabled = true
+        val approval = NativeDefaultApproval(catalog, catalog.entries.single(), repository.lifecycle) { check(enabled) }
+        val discovery = installer.discoverApproved(installer.reviewDefault(approval))
+        enabled = false
+        assertTrue(runCatching { installer.commit(discovery) }.isFailure)
+        assertNull(packages.parent(packageKey))
+        enabled = true
+        val next = installer.discoverApproved(installer.reviewDefault(approval))
+        registry.removeMihonRepository(repository)
+        assertTrue(runCatching { installer.commit(next) }.isFailure)
+        assertNull(packages.parent(packageKey)); assertTrue(packages.installedSources(profile).isEmpty())
+    }
+
+    @Test fun defaultPinsRejectDifferentPublisherBeforeLoadingAndNeverDowngradeUserCode() = runBlocking<Unit> {
+        val catalog = defaults()
+        val original = catalog.entries.single()
+        val archive = MihonArchiveCodec.encode(original.archive)
+        val wrongPublisher = NativeDefaultCatalog.parse(extensionCanonical(buildJsonObject {
+            put("format", "anilife.native-defaults.v1"); put("provenance", JsonObject(emptyMap()))
+            put("packages", JsonArray(listOf(buildJsonObject {
+                put("offer", MihonRepositoryCodec.offer(original.offer))
+                put("archive", JsonObject(archive + ("signers" to JsonArray(listOf(JsonPrimitive("b".repeat(64)))))))
+            })))
+        }))
+        assertEquals(SourceDefaultSetupResult(0, 0, 0, 1), setupDefaults(wrongPublisher))
+        assertEquals(0, loads); assertNull(packages.parent(packageKey))
+        defaultBytes = null; version = 8; refresh()
+        val userInstalled = installer.approve(installer.review(offer))
+        val before = downloads
+        assertEquals(SourceDefaultSetupResult(0, 1, 0, 0), setupDefaults(catalog))
+        assertEquals(before, downloads)
+        assertEquals(userInstalled.currentCode!!.snapshotSha256, packages.parent(packageKey)!!.currentCode!!.snapshotSha256)
     }
 
     @Test fun byteReviewDoesNotExecuteAndDeclineRemovesTheStagedArchive() = runBlocking<Unit> {

@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.Flow
 
-/** Separate from updates: an empty installation must still receive the authenticated official catalog. */
+/** Official feed and exact reviewed release defaults share the original bounded background window. */
 class SourceDefaultSetupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
@@ -32,8 +32,15 @@ class SourceDefaultSetupWorker(context: Context, params: WorkerParameters) : Cor
             var result: SourceDefaultSetupResult? = null
             val completed = sourceBackgroundWindow(busy) {
                 result = withTimeout(120_000) {
-                    SourceDefaultSetup(AppGraph.sourceRegistry, AppGraph.sourceInstaller, BuildConfig.VERSION_CODE.toLong(),
-                        android.os.Build.VERSION.SDK_INT, android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(), requireCurrent).run()
+                    val official = try {
+                        SourceDefaultSetup(AppGraph.sourceRegistry, AppGraph.sourceInstaller, BuildConfig.VERSION_CODE.toLong(),
+                            android.os.Build.VERSION.SDK_INT, android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(), requireCurrent).run()
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { requireCurrent(); SourceDefaultSetupResult(0, 0, 0, 1) }
+                    val native = NativeDefaultSetup(NativeDefaultCatalog.load(applicationContext),
+                        AppGraph.sourceRegistry, AppGraph.nativePackages, AppGraph.nativePackageInstaller,
+                        android.os.Build.VERSION.SDK_INT, profile ?: "default", requireCurrent).run()
+                    official + native
                 }
             }
             val summary = result

@@ -19,8 +19,8 @@ internal class NativeParentState(val packageKey: String, val repositoryUrl: Stri
 internal class NativeCodeReview internal constructor(internal val nonce: String, val context: NativeSourcePreferences.NativePreferenceContext,
     val stamp: NativePreferenceStamp, val offer: NativeRepositoryOfferState?, val code: NativePackageCode,
     internal val parentLifecycle: Long, internal val bindingRevision: Long, internal val expiresAt: Long,
-    val mihonOffer: NativeMihonOfferState? = null) {
-    init { require(offer == null || mihonOffer == null) }
+    val mihonOffer: NativeMihonOfferState? = null, val releaseDefault: NativeDefaultApproval? = null) {
+    init { require(listOfNotNull(offer, mihonOffer, releaseDefault).size <= 1) }
     override fun toString() = "NativeCodeReview"
 }
 internal class NativeCodeConsent internal constructor(internal val review: NativeCodeReview, internal val payloadSha256: String) {
@@ -92,6 +92,11 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         require(EXTENSION_HASH.matches(packageKey))
         return database.registryTransaction { parentRow(packageKey) }
     }
+    suspend fun hasProfileBinding(profile: String, packageKey: String): Boolean = database.registryTransaction {
+        preferences.requireActiveProfile(profile)
+        require(EXTENSION_HASH.matches(packageKey))
+        bindingRevision(profile, packageKey) != 0L
+    }
 
     /** Public device code groups, including packages the current profile has not approved. */
     suspend fun packagePage(offset: Int = 0): List<NativeParentState> {
@@ -160,6 +165,24 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         return registerReview(review)
     }
 
+    /** Exact shipped bytes may initialize a profile; they cannot replace existing code or removals. */
+    suspend fun reviewDefault(context: NativeSourcePreferences.NativePreferenceContext,
+        approval: NativeDefaultApproval, code: NativePackageCode): NativeCodeReview {
+        require(preferences.owns(context) && context.isStaged()); val stamp = context.stamp()
+        require(stamp.packageKey == code.packageKey); approval.check(code)
+        val review = database.registryTransaction {
+            context.requireStamp(stamp); metadata.mihon.requireDefault(this, code.repositoryUrl, approval.repositoryLifecycle)
+            val parent = parentRow(code.packageKey)
+            require(parent == null || parent.active && parent.currentCode?.snapshotSha256 == code.snapshotSha256) {
+                "Default setup cannot replace or reinstall a native package"
+            }
+            require(bindingRevision(stamp.profileId, code.packageKey) == 0L) { "Native defaults preserve existing profile bindings" }
+            NativeCodeReview(UUID.randomUUID().toString(), context, stamp, null, code, parent?.lifecycle ?: 0,
+                0, nextTime(), releaseDefault = approval)
+        }
+        return registerReview(review)
+    }
+
     /** Review retained local code without requiring a repository offer or loading another profile. */
     suspend fun reviewInstalled(context: NativeSourcePreferences.NativePreferenceContext, expected: NativeParentState,
         rollback: Boolean = false): NativeCodeReview {
@@ -201,7 +224,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         database.registryTransaction(write = true) {
             currentReview(review)
             if (existingGrant) {
-                require(review.offer == null && review.mihonOffer == null
+                require(review.offer == null && review.mihonOffer == null && review.releaseDefault == null
                     && parentRow(review.code.packageKey)?.currentCode?.snapshotSha256 == review.code.snapshotSha256)
                 query("extension_native_code_grants", arrayOf("code_sha256"), "profile_id=? AND package_key=? AND code_sha256=?",
                     arrayOf(review.stamp.profileId, review.code.packageKey, review.code.snapshotSha256), null, null, null).use {
@@ -228,13 +251,13 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
     suspend fun commit(consent: NativeCodeConsent, discovery: NativeProfileDiscovery): NativeParentState {
         val checked = NativePackageCodec.discovery(extensionJson(extensionCanonical(NativePackageCodec.discovery(discovery)), 256 * 1024))
         val review = consent.review
-        review.mihonOffer?.let { reviewed ->
-            val declared = reviewed.offer.sources.map { it.id to it.language }.toSet()
+        (review.mihonOffer?.offer ?: review.releaseDefault?.entry?.offer)?.let { reviewed ->
+            val declared = reviewed.sources.map { it.id to it.language }.toSet()
             val discovered = checked.sources.map { source -> (source.selector as? NativeMihonSelector)?.let { it.declaredId to it.language } }.toSet()
             require(discovered == declared) { "Comics source identities differ from the reviewed repository offer" }
             val visibility = when {
-                review.code.mihonArchive?.adult == true || reviewed.offer.visibility == "adult" -> "adult"
-                review.code.mihonArchive?.adult == false && reviewed.offer.visibility == "general" -> "general"
+                review.code.mihonArchive?.adult == true || reviewed.visibility == "adult" -> "adult"
+                review.code.mihonArchive?.adult == false && reviewed.visibility == "general" -> "general"
                 else -> "unknown-conservative"
             }
             require(checked.sources.all { it.visibility == visibility }) { "Comics classification differs from the reviewed package" }
@@ -286,6 +309,7 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
             pruneCode()
             review.context.requireStamp(review.stamp); journal.apply(); operation.ensureActive()
             delete("extension_native_pending_approvals", "nonce=?", arrayOf(review.nonce))
+            review.releaseDefault?.check(review.code)
             state
         } } catch (error: Throwable) { failure = error; throw error }
         finally {
@@ -427,7 +451,11 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         require(preferences.owns(review.context)); review.context.requireStamp(review.stamp)
         check(now() < review.expiresAt && (parentRow(review.code.packageKey)?.lifecycle ?: 0) == review.parentLifecycle
             && bindingRevision(review.stamp.profileId, review.code.packageKey) == review.bindingRevision) { "Native package review changed or expired" }
-        if (review.mihonOffer != null) metadata.mihon.requireCurrent(this, review.mihonOffer)
+        if (review.releaseDefault != null) {
+            review.releaseDefault.check(review.code)
+            metadata.mihon.requireDefault(this, review.code.repositoryUrl, review.releaseDefault.repositoryLifecycle)
+        }
+        else if (review.mihonOffer != null) metadata.mihon.requireCurrent(this, review.mihonOffer)
         else if (review.offer != null) metadata.requireCurrent(this, review.offer)
         else {
             val parent = requireNotNull(parentRow(review.code.packageKey))
@@ -501,7 +529,12 @@ internal class NativePackageStore(private val database: MediaDatabase, private v
         put("code", NativePackageCodec.code(review.code)); put("parentLifecycle", review.parentLifecycle); put("bindingRevision", review.bindingRevision); put("expiresAt", review.expiresAt)
         val offer = review.offer
         val mihon = review.mihonOffer
-        if (mihon != null) {
+        val release = review.releaseDefault
+        if (release != null) {
+            put("origin", "shipped-release-default"); put("manifest", release.catalog.sha256)
+            put("repositoryLifecycle", release.repositoryLifecycle)
+            put("offer", MihonRepositoryCodec.offer(release.entry.offer))
+        } else if (mihon != null) {
             put("origin", "repository"); put("engine", "mihon")
             put("repositoryLifecycle", mihon.repository.lifecycle); put("catalogRevision", mihon.repository.catalogRevision)
             put("list", mihon.repository.url); put("listRevision", mihon.repository.catalogRevision)
