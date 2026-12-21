@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -10,6 +11,16 @@ from collect_dependency_sources import checked_candidate, inspect, collect, requ
 
 
 class DependencySourceCollectionTest(unittest.TestCase):
+    def test_reviewed_pins_cover_the_observed_hosted_source_components(self):
+        folder = Path(__file__).resolve().parent
+        rows = json.loads((folder / "dependency_source_candidates.json").read_text(encoding="utf-8"))["sources"]
+        observed = json.loads((folder / "fixtures/dependency-source-components-6e10037.json").read_text(encoding="utf-8"))
+        self.assertEqual("6e1003702e0c3b22afd8f6cd8dcee253101841cb", observed["anilifeEvidence"]["sourceCommit"])
+        require_release_coverage(rows, observed)
+        nice = next(c for c in observed["components"] if c["name"] == "NiceHttp")
+        nice["version"] = "unreviewed-next"
+        with self.assertRaises(ValueError): require_release_coverage(rows, observed)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -75,9 +86,10 @@ class DependencySourceCollectionTest(unittest.TestCase):
         with self.assertRaises(ValueError): require_release_coverage([self.row], bom)
         bom["components"][0]["version"] = "1.8.2"
         with self.assertRaises(ValueError): require_release_coverage([row], bom)
-        bom["components"] = [{"group": "unreviewed", "name": "library", "version": "1", "licenses": [
-            {"license": {"name": "GNU General Public License v3.0"}}]}]
-        with self.assertRaises(ValueError): require_release_coverage([row], bom)
+        for name in ("GNU General Public License v3.0", "GNU Lesser General Public License", "Eclipse Public License"):
+            bom["components"] = [{"group": "unreviewed", "name": "library", "version": "1", "licenses": [
+                {"license": {"name": name}}]}]
+            with self.assertRaises(ValueError): require_release_coverage([row], bom)
 
     def test_failed_or_oversized_download_removes_partial_without_overwriting_existing_files(self):
         directory = Path(self.temporary.name)
@@ -91,6 +103,14 @@ class DependencySourceCollectionTest(unittest.TestCase):
         target = directory / self.row["name"]; target.write_bytes(b"preserved")
         with self.assertRaises(ValueError): collect(self.row, directory)
         self.assertEqual(b"preserved", target.read_bytes())
+
+    def test_external_test_corpus_declarations_remain_explicit_and_cannot_change_silently(self):
+        member = tarfile.TarInfo(self.prefix + "/.gitmodules")
+        self.archive([(member, b'[submodule "test262"]\npath = tests/test262\nurl = https://github.com/tc39/test262.git\n')], omit=[".gitmodules"])
+        module = dict(path="tests/test262", repository="https://github.com/tc39/test262.git", revision="b" * 40)
+        row = {**self.row, "submodules": [module]}
+        self.assertTrue(inspect(self.path, row)["hasGitmodules"])
+        with self.assertRaises(ValueError): inspect(self.path, {**row, "submodules": [{**module, "path": "different"}]})
 
 
 if __name__ == "__main__":

@@ -65,7 +65,7 @@ def build_source_archive(project: Path, revision: str, output: Path) -> dict:
     return {"format": "anilife.repository-source.v1", "commit": revision,
         "tree": git(project, "rev-parse", revision + "^{tree}").decode().strip(), "files": len(tracked),
         "archive": {"name": output.name, "bytes": output.stat().st_size, "sha256": digest.hexdigest()},
-        "scope": "Exact repository source and received runtimes; external dependencies are identified by build files, upstream receipts and the release SBOM."}
+        "scope": "Exact repository source and received runtimes. Reviewed dependency source archives and their resolved-SBOM index are packaged separately; remaining dependency identities and terms are recorded in build files, receipts and the release SBOM."}
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import configparser
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -29,6 +30,12 @@ def checked_candidate(row: dict) -> str:
         if (type(pin.get("bytes")) is not int or not 1 <= pin["bytes"] <= MAX_DOWNLOAD
             or not re.fullmatch(r"[a-f0-9]{64}", pin.get("sha256", ""))):
             raise ValueError("Invalid reviewed source archive pin")
+    for module in row.get("submodules", []):
+        path = PurePosixPath(module.get("path", ""))
+        if (not path.parts or path.is_absolute() or ".." in path.parts
+            or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git", module.get("repository", ""))
+            or not re.fullmatch(r"[a-f0-9]{40}", module.get("revision", ""))):
+            raise ValueError("Invalid reviewed source submodule evidence")
     return "https://codeload.github.com/" + row["repository"] + "/tar.gz/" + row["revision"]
 
 
@@ -43,7 +50,7 @@ class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
 def inspect(path: Path, row: dict) -> dict:
     checked_candidate(row)
     prefix = row["repository"].split("/")[-1] + "-" + row["revision"]
-    names = set(); regular = set(); total = 0; files = 0; licences = []
+    names = set(); regular = set(); total = 0; files = 0; licences = []; gitmodules = None
     with tarfile.open(path, "r:gz") as archive:
         for member in archive:
             p = PurePosixPath(member.name)
@@ -64,6 +71,10 @@ def inspect(path: Path, row: dict) -> dict:
                 if total > MAX_EXPANDED:
                     raise ValueError("Source archive expansion limit")
                 relative = p.relative_to(prefix).as_posix()
+                if relative == ".gitmodules":
+                    if member.size > 32768:
+                        raise ValueError("Source submodule metadata byte limit")
+                    gitmodules = archive.extractfile(member).read().decode("utf-8")
                 if relative in row["licenseFiles"]:
                     if not 1 <= member.size <= 1024 * 1024:
                         raise ValueError("Source licence notice byte limit")
@@ -71,6 +82,15 @@ def inspect(path: Path, row: dict) -> dict:
                     licences.append({"path": relative, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     if not {prefix + "/" + name for name in row["requiredFiles"] + row["licenseFiles"]} <= regular:
         raise ValueError("Source archive lacks required build or licence files")
+    if "submodules" in row:
+        if gitmodules is None:
+            raise ValueError("Reviewed source submodule metadata is missing")
+        config = configparser.ConfigParser(interpolation=None)
+        config.read_string(gitmodules)
+        actual = {config[section]["path"]: config[section]["url"] for section in config.sections()}
+        expected = {module["path"]: module["repository"] for module in row["submodules"]}
+        if actual != expected:
+            raise ValueError("Upstream source submodule declarations differ from review")
     digest = hashlib.sha256()
     with path.open("rb") as source:
         while block := source.read(1024 * 1024):
@@ -122,7 +142,7 @@ def require_release_coverage(rows: list[dict], bom: dict) -> None:
         covered.update(coordinates)
     for component in bom.get("components", []):
         terms = json.dumps(component.get("licenses", []), ensure_ascii=True).lower()
-        if not re.search(r"gpl|gnu general public|mozilla public|mpl-|epl-|cddl|common public license", terms):
+        if not re.search(r"gpl|gnu.*general public|mozilla public|mpl-|epl-|eclipse public|cddl|common (?:development and distribution|public) license", terms):
             continue
         if component.get("group") == "Anilife" and component.get("name") in ("cloudstream-runtime", "mihon-runtime"):
             continue  # Exact received source, build files and notices are in Anilife-source.tar.gz.
@@ -150,6 +170,8 @@ if __name__ == "__main__":
     results = [collect(row, args.output) for row in pin["sources"]]
     inventory = {"format": pin["format"], "complete": True, "qualification": pin["qualification"], "sources": results}
     if args.release:
+        inventory["format"] = "anilife.dependency-source-bundle.v1"
+        inventory["qualification"] = "Reviewed source archives covering known resolved copyleft dependency components; exact app/received-runtime source is packaged separately. No executable package approval, external conformance corpus or reproducible-binary claim."
         inventory["resolvedBomSha256"] = hashlib.sha256(args.sbom.read_bytes()).hexdigest()
     (args.output / ("DEPENDENCY-SOURCES.json" if args.release else "inventory.json")).write_text(
         json.dumps(inventory, indent=2) + "\n", encoding="utf-8")

@@ -20,6 +20,14 @@ This runbook defines the evidence required for maintainers to prepare and publis
 The candidate workflow uploads a private workflow artifact for seven days. It cannot create a
 GitHub release.
 
+The candidate also includes `Anilife-source.tar.gz` and `SOURCE-PROVENANCE.json` for its exact
+repository commit, plus reviewed NiceHttp, NewPipeExtractor and Rhino source archives and
+`DEPENDENCY-SOURCES.json`. The dependency index binds archive digests to the resolved release
+SBOM; the source archives are included in build provenance and checksums. Source digests identify
+source files and do not assert that an upstream binary was reproduced. Rhino's external Test262
+conformance corpus is identified separately in the source index and is not included in the runtime
+source archive. Original licence and attribution notices remain in the source archives and APK.
+
 ## Draft release
 
 After the candidate evidence is accepted, run `Draft GitHub release` from `main`. It rebuilds and
@@ -27,6 +35,11 @@ re-verifies the assets behind the same release-environment review gate, regenera
 SBOM and build provenance, then creates or refreshes a draft prerelease. Refreshing is allowed only
 while the release remains a draft; a published tag is never overwritten. A draft is not public and
 must be inspected before publication.
+
+Compare all six draft APK hashes with the tester-accepted candidate record before publication.
+If a rebuild changes the APK bytes or source identity, qualify those artifacts as a new candidate;
+an earlier candidate pass does not qualify a rebuilt draft. A release may reuse the verified,
+protected candidate artifacts with their matching source, SBOM and attestations.
 
 Publishing requires an authorised maintainer's explicit approval. Asset, rights, legal, provider,
 CI, signing, and update-integrity gates apply to every release.
