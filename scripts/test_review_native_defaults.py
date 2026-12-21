@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
-from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch, library_tree_values
+from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch, library_tree_values, manifest_with_typed_library
 
 
 class NativeDefaultInspectionTest(unittest.TestCase):
@@ -109,6 +109,21 @@ class NativeDefaultInspectionTest(unittest.TestCase):
     A: android:value="must-not-be-copied"
 '''
         self.assertEqual(["(type 0x04)0x3fcccccd"], library_tree_values(tree))
+
+    def test_bad_float_rendering_needs_an_independent_exact_supported_resource_value(self):
+        xml = self.xml.replace('android:value="0.0"', 'android:value="1070386368.000000"')
+        tree = '''E: application
+  E: meta-data
+    A: http://schemas.android.com/apk/res/android:name(0x01010003)="tachiyomix.extensionLib" (Raw: "tachiyomix.extensionLib")
+    A: http://schemas.android.com/apk/res/android:value(0x01010024)=1.6
+'''
+        with self.assertRaises(ValueError):
+            manifest_summary(xml, self.expected)
+        self.assertEqual("1.6", manifest_with_typed_library(xml, self.expected, tree)["library"])
+        for invalid in [tree.replace("=1.6", "=1.7"), tree + tree, tree.replace("tachiyomix.extensionLib", "other"),
+                        tree.replace("=1.6", '=\"1.6\" (Raw: \"1.6\")')]:
+            with self.subTest(tree=invalid), self.assertRaises(ValueError):
+                manifest_with_typed_library(xml, self.expected, invalid)
 
 
 if __name__ == "__main__":

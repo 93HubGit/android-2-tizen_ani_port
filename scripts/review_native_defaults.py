@@ -84,7 +84,7 @@ def archive_summary(path: Path) -> dict:
         return {"nativeLibraries": [name for name in names if name.endswith(".so")], "entries": len(entries)}
 
 
-def manifest_summary(xml: str, expected: dict) -> dict:
+def manifest_summary(xml: str, expected: dict, *, typed_library: str | None = None) -> dict:
     if len(xml.encode()) > 2 * 1024 * 1024 or "<!DOCTYPE" in xml or "<!ENTITY" in xml:
         raise ValueError("Candidate manifest framing")
     root = ET.fromstring(xml)
@@ -109,6 +109,10 @@ def manifest_summary(xml: str, expected: dict) -> dict:
         raise ValueError("Candidate is not a Comics extension")
     override = metadata.get("tachiyomix.extensionLib")
     library = override if override not in (None, "", "0", "0.0") else ".".join(expected["versionName"].split(".")[:2])
+    if typed_library is not None:
+        if typed_library != "1.6":
+            raise CandidateLibraryMismatch(typed_library)
+        library = typed_library
     if library != "1.6":
         raise CandidateLibraryMismatch(library)
     sdk = root.find("uses-sdk")
@@ -199,6 +203,16 @@ def library_tree_values(tree: str) -> list[str]:
     return values
 
 
+def manifest_with_typed_library(xml: str, expected: dict, tree: str) -> dict:
+    # APK Analyzer may print the integer representation of a TYPE_FLOAT attribute. AAPT2
+    # independently decodes that exact resource. Never round/infer an ABI from the bad number.
+    if library_tree_values(tree) != ["1.6"]:
+        raise CandidateLibraryMismatch("unsupported or ambiguous typed library metadata")
+    result = manifest_summary(xml, expected, typed_library="1.6")
+    result["libraryMetadataReader"] = "aapt2 numeric resource value"
+    return result
+
+
 class PublisherMismatch(ValueError):
     def __init__(self, output: str):
         super().__init__("Verified APK certificate differs from the pinned catalog publisher")
@@ -220,12 +234,18 @@ def inspect_candidate(row: dict, output: Path, signer: str, analyzer: str, expec
         certificates = verified_certificates(signatures, expected_signer)
     except ValueError:
         raise PublisherMismatch(signatures) from None
+    xml = tool_output([analyzer, "manifest", "print", str(path)])
+    expected = {"packageName": row["packageName"], "versionCode": int(row["versionCode"]), "versionName": row["versionName"]}
     try:
-        metadata = manifest_summary(tool_output([analyzer, "manifest", "print", str(path)]),
-            {"packageName": row["packageName"], "versionCode": int(row["versionCode"]), "versionName": row["versionName"]})
+        metadata = manifest_summary(xml, expected)
     except CandidateLibraryMismatch as error:
         error.artifact = path
-        raise
+        tree = tool_output([str(Path(signer).parent / "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", str(path)])
+        try:
+            metadata = manifest_with_typed_library(xml, expected, tree)
+        except CandidateLibraryMismatch as typed_error:
+            typed_error.artifact = path
+            raise
     return {**metadata, **layout, "status": "inspected", "apkUrl": row["resources"]["apkUrl"], "bytes": len(data), "sha256": digest,
         "signers": [value.lower() for value in certificates], "sources": row["sources"], "contentWarning": row["contentWarning"]}
 
