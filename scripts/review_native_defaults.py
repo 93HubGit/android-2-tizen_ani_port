@@ -22,6 +22,7 @@ class CandidateLibraryMismatch(ValueError):
     def __init__(self, value: str):
         super().__init__("Candidate needs an unsupported Comics library API")
         self.declared = value[:64]
+        self.artifact: Path | None = None
 
 
 def checked_url(value: str, *, redirect: bool = False) -> str:
@@ -162,29 +163,39 @@ def verified_certificates(output: str, expected: str) -> list[str]:
     return certificates
 
 
-def library_tree_values(tree: str) -> list[str]:
-    """Only the numeric value associated with this metadata name, never adjacent manifest values."""
+def library_tree_fields(tree: str) -> list[str]:
+    """Only this API metadata block, never adjacent manifest values or other string metadata."""
     blocks = []; block = []; indent = None
     for line in tree.splitlines():
         depth = len(line) - len(line.lstrip())
         if indent is not None and line.lstrip().startswith("E:") and depth <= indent:
             blocks.append(block); block = []; indent = None
-        if line.lstrip().startswith("E: meta-data"):
+        if re.match(r"E:\s*meta-data\b", line.lstrip()):
             if block:
                 blocks.append(block)
             block = []; indent = depth
         if indent is not None:
             block.append(line)
     blocks.append(block)
-    values = []
+    fields = []
     for lines in blocks:
-        if not any('"tachiyomix.extensionLib"' in line and "A: android:name" in line for line in lines):
+        if not any('"tachiyomix.extensionLib"' in line for line in lines):
             continue
         for line in lines:
-            if "A: android:value" in line and "=" in line:
-                value = line.split("=", 1)[1].strip()
-                if re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?[0-9a-fA-Fx.+\- ]{1,80}", value):
-                    values.append(value)
+            if "value" in line or '"tachiyomix.extensionLib"' in line:
+                line = re.sub(r'"([^"\r\n]*)"', lambda match: match.group(0) if match.group(1) == "tachiyomix.extensionLib"
+                    or re.fullmatch(r"[0-9xabcdefABCDEF.+-]{1,64}", match.group(1)) else '"<text>"', line)
+                fields.append(line.strip()[:256])
+    return fields
+
+
+def library_tree_values(tree: str) -> list[str]:
+    values = []
+    for line in library_tree_fields(tree):
+        if "value" in line and "=" in line:
+            value = line.split("=", 1)[1].strip()
+            if re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?[0-9a-fA-Fx.+\- ]{1,80}", value):
+                values.append(value)
     return values
 
 
@@ -209,8 +220,12 @@ def inspect_candidate(row: dict, output: Path, signer: str, analyzer: str, expec
         certificates = verified_certificates(signatures, expected_signer)
     except ValueError:
         raise PublisherMismatch(signatures) from None
-    metadata = manifest_summary(tool_output([analyzer, "manifest", "print", str(path)]),
-        {"packageName": row["packageName"], "versionCode": int(row["versionCode"]), "versionName": row["versionName"]})
+    try:
+        metadata = manifest_summary(tool_output([analyzer, "manifest", "print", str(path)]),
+            {"packageName": row["packageName"], "versionCode": int(row["versionCode"]), "versionName": row["versionName"]})
+    except CandidateLibraryMismatch as error:
+        error.artifact = path
+        raise
     return {**metadata, **layout, "status": "inspected", "apkUrl": row["resources"]["apkUrl"], "bytes": len(data), "sha256": digest,
         "signers": [value.lower() for value in certificates], "sources": row["sources"], "contentWarning": row["contentWarning"]}
 
@@ -245,9 +260,12 @@ def main() -> None:
             if isinstance(error, CandidateLibraryMismatch):
                 result["manifestLibraryDeclaration"] = error.declared
                 try:
-                    artifact = output / (hashlib.sha256(download(row["resources"]["apkUrl"], MAX_APK)).hexdigest() + ".apk")
+                    artifact = error.artifact
+                    if artifact is None:
+                        raise ValueError("Candidate artifact context is unavailable")
                     tree = tool_output([str(Path(signer).parent / "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", str(artifact)])
                     result["libraryTypedValues"] = library_tree_values(tree)
+                    result["libraryTypeFieldLines"] = library_tree_fields(tree)
                 except Exception as diagnostic:
                     result["libraryTypeInspection"] = type(diagnostic).__name__
             results.append(result)
