@@ -9,6 +9,7 @@ import json
 import os
 import re
 import tempfile
+import tomllib
 from pathlib import Path, PurePosixPath
 
 
@@ -55,7 +56,28 @@ def verify_source(project: Path) -> dict:
     return pin
 
 
-def enrich(bom: dict, pin: dict) -> None:
+def verify_compression(project: Path) -> dict:
+    pin = json.loads((project / "mihon-runtime/COMPRESSION.json").read_text(encoding="utf-8"))
+    versions = tomllib.loads((project / "gradle/libs.versions.toml").read_text(encoding="utf-8"))
+    if (pin["format"] != "anilife.compression-dependencies.v1"
+        or pin["okhttpVersion"] != versions["versions"]["okhttp"]
+        or pin["zstdKmpVersion"] != versions["libraries"]["mihon-zstd-okio"]["version"]):
+        raise ValueError("Compression dependency notice versions changed")
+    files = {"compression-NOTICE.txt", "compression-Apache-2.0.txt", "zstd-BSD-3-Clause.txt", "brotli-MIT.txt"}
+    if len(pin["notices"]) != 4 or {item["file"] for item in pin["notices"]} != files:
+        raise ValueError("Compression notices are incomplete")
+    for item in pin["notices"]:
+        if hashlib.sha256((project / "app/src/main/assets/licenses" / item["file"]).read_bytes()).hexdigest() != item["sha256"]:
+            raise ValueError("Compression licence notice changed")
+    native = pin["nativeSource"]
+    if (not re.fullmatch(r"[0-9a-f]{40}", native["commit"]) or native["license"] != "BSD-3-Clause"
+        or native["sourceUrl"] != f"https://github.com/facebook/zstd/tree/{native['commit']}"
+        or native["packagedBy"] != f"com.squareup.zstd:zstd-kmp-android:{pin['zstdKmpVersion']}"):
+        raise ValueError("Invalid native compression source pin")
+    return pin
+
+
+def enrich(bom: dict, pin: dict, compression: dict | None = None) -> None:
     if bom.get("bomFormat") != "CycloneDX":
         raise ValueError("Expected CycloneDX BOM")
     root = bom.get("metadata", {}).get("component", {}).get("bom-ref")
@@ -70,6 +92,20 @@ def enrich(bom: dict, pin: dict) -> None:
     }
     if pin["patches"]:
         component["properties"] = [{"name": "anilife:source-patches", "value": json.dumps(pin["patches"], sort_keys=True)}]
+    include_component(bom, component)
+    if compression is not None:
+        native = compression["nativeSource"]
+        reference = f"pkg:generic/zstd@{native['commit']}"
+        include_component(bom, {"type": "library", "bom-ref": reference, "purl": reference,
+            "name": native["name"], "version": native["commit"],
+            "licenses": [{"license": {"id": native["license"]}}],
+            "externalReferences": [{"type": "vcs", "url": native["sourceUrl"]}],
+            "properties": [{"name": "anilife:packaged-by", "value": native["packagedBy"]}]})
+
+
+def include_component(bom: dict, component: dict) -> None:
+    root = bom["metadata"]["component"]["bom-ref"]
+    reference = component["bom-ref"]
     components = bom.setdefault("components", [])
     existing = [item for item in components if item.get("bom-ref") == reference]
     if existing and existing != [component]:
@@ -94,10 +130,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bom", nargs="?", type=Path, help="Generated BOM to enrich; omit to verify source only")
     args = parser.parse_args()
-    pin = verify_source(Path(__file__).resolve().parents[1])
+    project = Path(__file__).resolve().parents[1]
+    pin = verify_source(project)
+    compression = verify_compression(project)
     if args.bom is not None:
         bom = json.loads(args.bom.read_text(encoding="utf-8"))
-        enrich(bom, pin)
+        enrich(bom, pin, compression)
         descriptor, temporary = tempfile.mkstemp(prefix=".native-bom-", dir=args.bom.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as output:
@@ -108,7 +146,7 @@ def main() -> None:
             os.replace(temporary, args.bom)
         finally:
             Path(temporary).unlink(missing_ok=True)
-    print(f"Verified {len(pin['files'])} QuickJS {pin['version']} source pins, {len(pin['patches'])} documented patches and APK licence" + ("; enriched BOM" if args.bom else ""))
+    print(f"Verified {len(pin['files'])} QuickJS {pin['version']} source pins, {len(pin['patches'])} documented patches, APK licence and compression provenance/notices" + ("; enriched BOM" if args.bom else ""))
 
 
 if __name__ == "__main__":

@@ -6,4 +6,6 @@
 -keep class rx.** { *; }
 -keep class uy.kohesive.injekt.** { *; }
 -keep class androidx.preference.** { *; }
+# Native extensions call the public compression bridge after app shrinking; JNI uses these names.
+-keep class com.squareup.zstd.** { *; }
 -keepattributes Signature,InnerClasses,EnclosingMethod

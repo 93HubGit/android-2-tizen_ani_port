@@ -1,0 +1,38 @@
+{
+  "format": "anilife.compression-dependencies.v1",
+  "okhttpVersion": "5.3.2",
+  "zstdKmpVersion": "0.4.0",
+  "nativeSource": {
+    "name": "Zstandard",
+    "commit": "1dbc2e09084e843f6c0dcc2d0791610015c50979",
+    "license": "BSD-3-Clause",
+    "sourceUrl": "https://github.com/facebook/zstd/tree/1dbc2e09084e843f6c0dcc2d0791610015c50979",
+    "packagedBy": "com.squareup.zstd:zstd-kmp-android:0.4.0"
+  },
+  "notices": [
+    {
+      "file": "compression-NOTICE.txt",
+      "sha256": "8d9482ab54c182a4832d74fa5c9d284b6a554be6b62b67895b0858fe8b94f441",
+      "url": "https://github.com/anilifecommunity/android-and-tv",
+      "attribution": "Anilife's attribution summary; original notices below are unchanged."
+    },
+    {
+      "file": "compression-Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/square/zstd-kmp/4fbdf35df030888d2a0cce4a84329d107438134f/LICENSE",
+      "attribution": "OkHttp compression adapters and Zstd-KMP: Copyright Square, Inc. Apache-2.0."
+    },
+    {
+      "file": "zstd-BSD-3-Clause.txt",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+      "url": "https://raw.githubusercontent.com/facebook/zstd/1dbc2e09084e843f6c0dcc2d0791610015c50979/LICENSE",
+      "attribution": "Native Zstandard is distributed under the upstream BSD-3-Clause option."
+    },
+    {
+      "file": "brotli-MIT.txt",
+      "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "url": "https://raw.githubusercontent.com/google/brotli/46c1a881b41bb638c76247558aa04b1591af3aa7/LICENSE",
+      "attribution": "org.brotli:dec:0.1.2. Java decoder source: Copyright 2015 Google Inc. All Rights Reserved. Distributed under MIT license."
+    }
+  ]
+}

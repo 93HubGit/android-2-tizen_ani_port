@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from check_quickjs_apk import JNI_METHODS, NOTICE, check_apk
 from test_check_elf_alignment import elf64
+from native_sbom import verify_compression
 
 
 class QuickJsApkTest(unittest.TestCase):
@@ -18,13 +19,20 @@ class QuickJsApkTest(unittest.TestCase):
         self.text = "\n".join(".method public final native " + signature + "\n.end method" for signature in JNI_METHODS)
         self.text += "\n.method public final extractHtml([BZ)[B\n.end method"
 
-    def archive(self, alignment=16384, machine=183, missing_abi=False, notice=True):
+    def archive(self, alignment=16384, machine=183, missing_abi=False, notice=True, zstd=True, zstd_alignment=16384, zstd_machine=183):
         library = bytearray(elf64(alignment))
         struct.pack_into("<H", library, 18, machine)
         with zipfile.ZipFile(self.apk, "w") as archive:
             archive.writestr("lib/arm64-v8a/libanilife_quickjs.so", library)
+            if zstd:
+                codec = bytearray(elf64(zstd_alignment))
+                struct.pack_into("<H", codec, 18, zstd_machine)
+                archive.writestr("lib/arm64-v8a/libzstd-kmp.so", codec)
             if notice:
                 archive.writestr("assets/licenses/quickjs-MIT.txt", NOTICE.read_bytes())
+            project = Path(__file__).resolve().parents[1]
+            for item in verify_compression(project)["notices"]:
+                archive.writestr("assets/licenses/" + item["file"], (project / "app/src/main/assets/licenses" / item["file"]).read_bytes())
             if missing_abi:
                 archive.writestr("lib/x86/libother.so", b"other")
 
@@ -62,6 +70,15 @@ class QuickJsApkTest(unittest.TestCase):
         self.archive(notice=False)
         with self.assertRaisesRegex(ValueError, "licence notice"):
             check_apk(self.apk, "java", Path("analyzer.jar"))
+
+    def test_comics_codec_needs_android_native_bytes_and_matching_alignment_and_machine(self):
+        for options, message in (({"zstd": False}, "Zstd missing"),
+                                 ({"zstd_alignment": 4096}, "Zstd LOAD alignment"),
+                                 ({"zstd_machine": 62}, "wrong Zstd machine")):
+            with self.subTest(options=options):
+                self.archive(**options)
+                with self.assertRaisesRegex(ValueError, message):
+                    check_apk(self.apk, "java", Path("analyzer.jar"))
 
 
 if __name__ == "__main__":

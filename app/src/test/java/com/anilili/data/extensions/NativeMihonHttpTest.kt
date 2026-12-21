@@ -19,6 +19,7 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.buffer
+import okio.ByteString.Companion.decodeHex
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -39,6 +40,39 @@ class NativeMihonHttpTest {
     private val packageKey = "a".repeat(64)
     private val url = "https://source.example/".toHttpUrl()
     private lateinit var preferences: NativeSourcePreferences
+
+    @Test fun producerCompressionUsesTheOriginalTransportAndLimitsDecodedBodies() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner, maxBodyBytes = 64).use { network ->
+            withNativeMihonBindings(owner, network, "Anilife fixture") {
+                val original = Injekt.get<NetworkHelper>().client
+                // Merely linking Zstd is not native Android decoding evidence. The native codec is
+                // packaged for APK/device qualification; gzip/Brotli decoding is exercised here.
+                assertEquals("zstd", okhttp3.zstd.Zstd.encoding)
+                fun client(bytes: ByteArray, encoding: String) = original.newBuilder()
+                    .addInterceptor(CompressionInterceptor(Gzip, okhttp3.brotli.Brotli, okhttp3.zstd.Zstd))
+                    .addInterceptor { chain ->
+                        assertEquals(setOf("gzip", "br", "zstd"), chain.request().header("Accept-Encoding")?.split(',')?.map(String::trim)?.toSet())
+                        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                            .header("Content-Encoding", encoding).body(bytes.toResponseBody()).build()
+                    }.build()
+                val expected = "Anilife private Comics response"
+                val brotli = "1b1e00f8c529471a698b300aeaf02c44135bb2023ee2890bfbaf6bfc08".decodeHex().toByteArray()
+                val gzip = okio.Buffer().also { buffer -> okio.GzipSink(buffer).buffer().use { it.writeUtf8(expected) } }.readByteArray()
+                for ((bytes, encoding) in listOf(brotli to "br", gzip to "gzip")) {
+                    val compressed = client(bytes, encoding)
+                    assertSame(original.cookieJar, compressed.cookieJar); assertSame(original.dns, compressed.dns)
+                    assertSame(original.dispatcher, compressed.dispatcher)
+                    compressed.newCall(Request.Builder().url(url).build()).execute().use {
+                        assertEquals(expected, it.body.string()); assertNull(it.header("Content-Encoding"))
+                    }
+                }
+                val oversized = "1bff03f825f0a2b1402037".decodeHex().toByteArray() // 1024 decoded bytes.
+                val failure = runCatching { client(oversized, "br").newCall(Request.Builder().url(url).build()).execute().use { it.body.string() } }.exceptionOrNull()
+                assertTrue(failure is java.io.IOException)
+                assertEquals("Native response byte limit", failure?.message)
+            }
+        } }
+    }
 
     @Test fun currentProducerInterceptorsKeepPrivateTransportAndCloseOnlyExplicitChallenges() = runBlocking<Unit> {
         val closed = java.util.concurrent.atomic.AtomicInteger()

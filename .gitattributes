@@ -12,6 +12,9 @@ docs/ERROR_CODES.md text eol=lf
 cloudstream-runtime/upstream/** -text
 app/src/main/cpp/quickjs/upstream/** -text
 app/src/main/assets/extensions/predecessor-bootstrap.js -text
+app/src/main/assets/licenses/compression-* -text
+app/src/main/assets/licenses/brotli-MIT.txt -text
+app/src/main/assets/licenses/zstd-BSD-3-Clause.txt -text
 app/src/test/resources/extension-contract/official-* -text
 app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt text eol=lf

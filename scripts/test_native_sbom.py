@@ -2,10 +2,11 @@ import copy
 import hashlib
 import json
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 
-from native_sbom import enrich, verify_source
+from native_sbom import enrich, verify_source, verify_compression
 
 
 class NativeSbomTest(unittest.TestCase):
@@ -50,6 +51,30 @@ class NativeSbomTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             enrich({"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}},
                 "components": [{"bom-ref": "pkg:generic/quickjs@2026-06-04", "license": "wrong"}]}, self.pin)
+
+    def test_compression_native_source_and_original_notices_are_accounted_separately_from_binary_hashes(self):
+        project = Path(__file__).resolve().parents[1]
+        compression = verify_compression(project)
+        bom = {"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}}}
+        enrich(bom, self.pin, compression)
+        first = copy.deepcopy(bom)
+        enrich(bom, self.pin, compression)
+        self.assertEqual(first, bom)
+        native = bom["components"][-1]
+        self.assertEqual("BSD-3-Clause", native["licenses"][0]["license"]["id"])
+        self.assertEqual(compression["nativeSource"]["commit"], native["version"])
+        self.assertNotIn("hashes", native)
+        self.assertIn(native["bom-ref"], bom["dependencies"][0]["dependsOn"])
+        paths = ["mihon-runtime/COMPRESSION.json", "gradle/libs.versions.toml"] + [
+            "app/src/main/assets/licenses/" + item["file"] for item in compression["notices"]]
+        for relative in paths:
+            target = self.project / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(project / relative, target)
+        notice = self.project / "app/src/main/assets/licenses" / compression["notices"][0]["file"]
+        notice.write_text("altered")
+        with self.assertRaisesRegex(ValueError, "licence notice changed"):
+            verify_compression(self.project)
 
     def test_changed_extra_source_and_notice_are_rejected(self):
         source = self.directory / "upstream"
