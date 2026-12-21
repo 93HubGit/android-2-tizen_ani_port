@@ -229,7 +229,10 @@ class NativeMihonInstallerTest {
             val reopened = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
             try {
                 assertEquals(ids.reversed(), com.anilili.data.reading.sourcePageIds(reopened))
-                assertNotEquals(sourcePageCacheKey(pages[0], requireNotNull(pages[0].authority)), sourcePageCacheKey(reopened[0], requireNotNull(reopened[0].authority)))
+                assertNotEquals(sourcePageCacheKey(pages[0], requireNotNull(pages[0].authority)), sourcePageCacheKey(reopened.last(), requireNotNull(reopened.last().authority)))
+                images.load(reopened.last()).use { assertEquals(1, it.width) }
+                assertEquals(3, MihonFixtureCapture.imageRequests.size)
+                assertEquals(1, MihonFixtureCapture.imageUrlsResolved.get())
             } finally { closeSourcePageResourcesAndJoin(reopened) }
             images.clearCache()
         } finally { closeSourcePageResourcesAndJoin(pages); controller.close() }
