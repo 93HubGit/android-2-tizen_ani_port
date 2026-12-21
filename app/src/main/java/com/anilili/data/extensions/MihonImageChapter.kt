@@ -9,6 +9,28 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.Headers
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** Identity only: never rewrite the actual Page objects or transport arguments. */
+internal fun mihonPageIdentities(sourceId: String, chapterId: String, pages: List<Page>): List<String> {
+    val locators = pages.groupingBy { it.url }.eachCount()
+    val images = pages.groupingBy { it.imageUrl }.eachCount()
+    fun transportContext(value: String): Boolean {
+        // MD@Home uses "host,refresh endpoint,fetched-at" as request state, including for
+        // single-page chapters. It is not a page locator; preserve it for getImageRequest.
+        val fields = value.split(',')
+        return fields.size == 3 && fields[0].toHttpUrlOrNull() != null && fields[1].toHttpUrlOrNull() != null
+            && fields[2].toLongOrNull() != null
+    }
+    return pages.mapIndexed { index, page -> extensionSha256(extensionCanonical(buildJsonArray {
+        add("mihon-page-v1"); add(sourceId); add(chapterId)
+        when {
+            page.url.isNotBlank() && locators[page.url] == 1 && !transportContext(page.url) -> { add("page"); add(page.url) }
+            !page.imageUrl.isNullOrBlank() && images[page.imageUrl] == 1 -> { add("image"); add(page.imageUrl) }
+            else -> { add("position"); add(index) }
+        }
+    })) }
+}
 
 /** Actual Page instances remain in their approved SDK scope through reader/download disposal. */
 internal class MihonImageChapter internal constructor(private val installed: NativeInstalledPackage,
@@ -25,16 +47,7 @@ internal class MihonImageChapter internal constructor(private val installed: Nat
         require(pages.size in 1..2000 && pages.sumOf { it.url.toByteArray(Charsets.UTF_8).size.toLong() + (it.imageUrl?.toByteArray(Charsets.UTF_8)?.size ?: 0) } <= 1024 * 1024)
         require(pages.all { it.url.length <= 8192 && (it.imageUrl?.length ?: 0) <= 8192 })
     }
-    private val ids = pages.mapIndexed { index, page -> extensionSha256(extensionCanonical(buildJsonArray {
-        add("mihon-page-v1"); add(installed.source.sourceId); add(chapterId)
-        // Resolution/auth URLs can change without changing the page. Prefer the source's
-        // original page locator; position is only the fallback for truly unaddressed pages.
-        when {
-            page.url.isNotBlank() -> { add("page"); add(page.url) }
-            !page.imageUrl.isNullOrBlank() -> { add("image"); add(page.imageUrl) }
-            else -> { add("position"); add(index) }
-        }
-    })) }
+    private val ids = mihonPageIdentities(installed.source.sourceId, chapterId, pages)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cleanup = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         try { awaitCancellation() } finally { withContext(NonCancellable) { lease.close() } }
