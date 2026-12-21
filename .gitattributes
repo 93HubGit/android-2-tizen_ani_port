@@ -25,6 +25,12 @@ app/src/main/assets/licenses/aslafy-z-cloudstream-plugins-MIT.txt -text
 cloudstream-runtime/licenses/*.txt -text whitespace=-blank-at-eol,-blank-at-eof
 app/src/main/assets/licenses/rhino-*.txt -text whitespace=-blank-at-eol,-blank-at-eof
 app/src/main/assets/licenses/nanojson-NOTICE.txt -text
+licenses/desugar_jdk_libs/LICENSE -text whitespace=-blank-at-eol,-blank-at-eof
+licenses/desugar_jdk_libs/ASSEMBLY_EXCEPTION -text whitespace=-blank-at-eol,-blank-at-eof
+licenses/desugar_jdk_libs/THIRD_PARTY_README -text whitespace=-blank-at-eol,-blank-at-eof
+licenses/desugar_jdk_libs/R8-LICENSE -text whitespace=-blank-at-eol,-blank-at-eof
+licenses/desugar_jdk_libs/R8-AUTHORS -text whitespace=-blank-at-eol,-blank-at-eof
+app/src/main/assets/licenses/desugar-*.txt -text whitespace=-blank-at-eol,-blank-at-eof
 app/src/test/resources/extension-contract/official-* -text
 app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt text eol=lf

@@ -131,6 +131,80 @@ def supplement_reviewed_licenses(bom: dict) -> None:
             properties.append(property)
 
 
+def verify_backport_source(project: Path) -> dict:
+    """Validate exact source/notices for the existing resolved Android backport inputs."""
+    from source_notices import PINNED_SOURCES
+    directory = project / "licenses/desugar_jdk_libs"
+    pin = json.loads((directory / "UPSTREAM.json").read_text(encoding="utf-8"))
+    if (pin.get("format") != "anilife.android-backport-materials.v1"
+        or not re.fullmatch(r"\d+\.\d+\.\d+", pin.get("version", ""))
+        or pin.get("sourceRepository") != "google/desugar_jdk_libs"
+        or not re.fullmatch(r"[a-f0-9]{40}", pin.get("sourceRevision", ""))):
+        raise ValueError("Invalid Android backport provenance")
+    declaration = f'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:{pin["version"]}")'
+    if declaration not in (project / "app/build.gradle.kts").read_text(encoding="utf-8"):
+        raise ValueError("Backport declaration differs from reviewed materials")
+    manifest = json.loads((project / "scripts/dependency_source_candidates.json").read_text(encoding="utf-8"))
+    rows = [r for r in manifest["sources"] if f'com.android.tools:desugar_jdk_libs:{pin["version"]}' in r.get("coordinates", [])]
+    source = pin["sourceArchive"]
+    if (len(rows) != 1 or rows[0]["repository"] != pin["sourceRepository"]
+        or rows[0]["revision"] != pin["sourceRevision"] or rows[0]["name"] != source["name"]
+        or rows[0].get("reviewedArchive") != {"bytes": source["bytes"], "sha256": source["sha256"]}):
+        raise ValueError("Backport source archive differs from reviewed provenance")
+    names = {"LICENSE", "ASSEMBLY_EXCEPTION", "THIRD_PARTY_README", "R8-LICENSE", "R8-AUTHORS"}
+    if len(pin["notices"]) != len(names) or {n["file"] for n in pin["notices"]} != names:
+        raise ValueError("Backport original notices are incomplete")
+    for notice in pin["notices"]:
+        data = (directory / notice["file"]).read_bytes()
+        expected = PINNED_SOURCES.get("licenses/desugar_jdk_libs/" + notice["file"])
+        if notice["sha256"] != expected or hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("Backport notice differs from reviewed original bytes")
+    artifacts = pin["artifacts"]
+    if len(artifacts) != 2 or {a["name"] for a in artifacts} != {"desugar_jdk_libs", "desugar_jdk_libs_configuration"}:
+        raise ValueError("Backport resolved input pins are incomplete")
+    for artifact in artifacts:
+        runtime = artifact["name"] == "desugar_jdk_libs"
+        if (artifact["group"] != "com.android.tools" or artifact["version"] != pin["version"]
+            or artifact.get("declaredLicense") != ("GPL-2.0-only WITH Classpath-exception-2.0" if runtime else "BSD-3-Clause")
+            or artifact.get("kind") != ("runtime-backport" if runtime else "configuration-and-conversion-support")
+            or artifact.get("pomUrl") != f'https://dl.google.com/dl/android/maven2/com/android/tools/{artifact["name"]}/{pin["version"]}/{artifact["name"]}-{pin["version"]}.pom'
+            or any(not re.fullmatch(r"[a-f0-9]{64}", artifact.get(key, "")) for key in ("sha256", "pomSha256"))):
+            raise ValueError("Invalid backport input provenance")
+    return pin
+
+
+def require_resolved_backport(bom: dict, pin: dict) -> None:
+    """Never infer resolution from the build declaration: require the actual pinned JAR hashes."""
+    for artifact in pin["artifacts"]:
+        matches = [c for c in bom.get("components", []) if c.get("group") == artifact["group"] and c.get("name") == artifact["name"]]
+        if len(matches) != 1 or matches[0].get("version") != artifact["version"]:
+            raise ValueError("Resolved core-library input is missing or changed: " + artifact["name"])
+        component = matches[0]
+        hashes = {h.get("content") for h in component.get("hashes", []) if h.get("alg") == "SHA-256"}
+        if artifact["sha256"] not in hashes:
+            raise ValueError("Resolved backport JAR differs from reviewed input: " + artifact["name"])
+        expected = artifact["declaredLicense"]
+        terms = [c.get("expression") or c.get("license", {}).get("id") or c.get("license", {}).get("name") for c in component.get("licenses", [])]
+        accepted = {expected}
+        if artifact["name"] == "desugar_jdk_libs":
+            accepted.update({"GPL-2.0", "GPL-2.0-only", "GPL-2.0-with-classpath-exception", "GNU General Public License, version 2, with the Classpath Exception"})
+            canonical = [{"expression": expected}]
+        else:
+            canonical = [{"license": {"id": expected}}]
+        if terms and (len(terms) != 1 or terms[0] not in accepted):
+            raise ValueError("Backport licence metadata conflicts with its exact upstream POM")
+        component["licenses"] = canonical
+        facts = {"anilife:input-configuration": "coreLibraryDesugaring", "anilife:input-kind": artifact["kind"],
+            "anilife:license-evidence": artifact["pomUrl"] + "#sha256=" + artifact["pomSha256"]}
+        properties = component.setdefault("properties", [])
+        for name, value in facts.items():
+            existing = [p for p in properties if p.get("name") == name]
+            if existing and existing != [{"name": name, "value": value}]:
+                raise ValueError("Conflicting backport material evidence")
+            if not existing:
+                properties.append({"name": name, "value": value})
+
+
 def include_component(bom: dict, component: dict) -> None:
     root = bom["metadata"]["component"]["bom-ref"]
     reference = component["bom-ref"]
@@ -161,9 +235,11 @@ def main() -> None:
     project = Path(__file__).resolve().parents[1]
     pin = verify_source(project)
     compression = verify_compression(project)
+    backport = verify_backport_source(project)
     if args.bom is not None:
         bom = json.loads(args.bom.read_text(encoding="utf-8"))
         supplement_reviewed_licenses(bom)
+        require_resolved_backport(bom, backport)
         enrich(bom, pin, compression)
         descriptor, temporary = tempfile.mkstemp(prefix=".native-bom-", dir=args.bom.parent)
         try:
@@ -175,7 +251,7 @@ def main() -> None:
             os.replace(temporary, args.bom)
         finally:
             Path(temporary).unlink(missing_ok=True)
-    print(f"Verified {len(pin['files'])} QuickJS {pin['version']} source pins, {len(pin['patches'])} documented patches, APK licence and compression provenance/notices" + ("; enriched BOM" if args.bom else ""))
+    print(f"Verified {len(pin['files'])} QuickJS {pin['version']} source pins, {len(pin['patches'])} documented patches, APK licences, compression and backport materials" + ("; enriched BOM with resolved backport inputs" if args.bom else ""))
 
 
 if __name__ == "__main__":

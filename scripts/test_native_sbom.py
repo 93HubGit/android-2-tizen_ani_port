@@ -6,7 +6,55 @@ import shutil
 import unittest
 from pathlib import Path
 
-from native_sbom import enrich, verify_source, verify_compression, supplement_reviewed_licenses
+from native_sbom import enrich, verify_source, verify_compression, supplement_reviewed_licenses, verify_backport_source, require_resolved_backport
+
+
+class BackportSbomTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[1]
+        self.pin = verify_backport_source(self.root)
+        self.bom = {"components": [{"group": a["group"], "name": a["name"], "version": a["version"],
+            "hashes": [{"alg": "SHA-256", "content": a["sha256"]}],
+            "licenses": [{"license": {"name": "GNU General Public License, version 2, with the Classpath Exception" if a["name"] == "desugar_jdk_libs" else "BSD-3-Clause"}}]}
+            for a in self.pin["artifacts"]]}
+
+    def test_resolved_inputs_keep_classpath_exception_and_exact_pom_evidence_idempotently(self):
+        require_resolved_backport(self.bom, self.pin)
+        self.assertEqual([{"expression": "GPL-2.0-only WITH Classpath-exception-2.0"}], self.bom["components"][0]["licenses"])
+        self.assertEqual([{"license": {"id": "BSD-3-Clause"}}], self.bom["components"][1]["licenses"])
+        self.assertTrue(all(any(p["name"] == "anilife:input-configuration" and p["value"] == "coreLibraryDesugaring" for p in c["properties"]) for c in self.bom["components"]))
+        expected = copy.deepcopy(self.bom)
+        require_resolved_backport(self.bom, self.pin)
+        self.assertEqual(expected, self.bom)
+
+    def test_declaration_alone_wrong_version_duplicate_or_changed_binary_cannot_claim_resolution(self):
+        for variant in ([], self.bom["components"][:1], self.bom["components"] * 2):
+            with self.subTest(components=len(variant)), self.assertRaisesRegex(ValueError, "missing or changed"):
+                require_resolved_backport({"components": variant}, self.pin)
+        for field, value in (("version", "2.0.4"), ("hashes", []), ("hashes", [{"alg": "SHA-256", "content": "0" * 64}])):
+            changed = copy.deepcopy(self.bom); changed["components"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError): require_resolved_backport(changed, self.pin)
+
+    def test_conflicting_licence_or_material_evidence_is_not_silently_rewritten(self):
+        changed = copy.deepcopy(self.bom)
+        changed["components"][0]["licenses"] = [{"license": {"id": "MIT"}}]
+        with self.assertRaisesRegex(ValueError, "licence metadata conflicts"): require_resolved_backport(changed, self.pin)
+        changed = copy.deepcopy(self.bom)
+        changed["components"][1]["properties"] = [{"name": "anilife:input-configuration", "value": "unreviewed"}]
+        with self.assertRaisesRegex(ValueError, "Conflicting backport"): require_resolved_backport(changed, self.pin)
+
+    def test_original_notice_and_source_manifest_pins_cannot_drift_together(self):
+        with tempfile.TemporaryDirectory(prefix="backport-material-fixture-") as temporary:
+            project = Path(temporary).resolve()
+            self.assertTrue(project.is_relative_to(Path(tempfile.gettempdir()).resolve()))
+            for name in ("app/build.gradle.kts", "scripts/dependency_source_candidates.json", "licenses/desugar_jdk_libs/UPSTREAM.json"):
+                target = project / name; target.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(self.root / name, target)
+            for notice in self.pin["notices"]:
+                name = "licenses/desugar_jdk_libs/" + notice["file"]
+                shutil.copyfile(self.root / name, project / name)
+            verify_backport_source(project)
+            (project / "licenses/desugar_jdk_libs/LICENSE").write_bytes(b"Changed original notice")
+            with self.assertRaisesRegex(ValueError, "original bytes"): verify_backport_source(project)
 
 
 class NativeSbomTest(unittest.TestCase):

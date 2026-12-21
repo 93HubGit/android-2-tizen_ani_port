@@ -74,7 +74,7 @@ tasks.named<CyclonedxDirectTask>("cyclonedxDirectBom") {
     componentName = "Anilife"
     componentVersion = appVersionName
     projectType = Component.Type.APPLICATION
-    includeConfigs = listOf("mobileReleaseRuntimeClasspath", "tvReleaseRuntimeClasspath")
+    includeConfigs = listOf("mobileReleaseRuntimeClasspath", "tvReleaseRuntimeClasspath", "coreLibraryDesugaring")
     testConfigs = emptyList()
 }
 

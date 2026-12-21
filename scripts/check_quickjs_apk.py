@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check packaged native ABIs, alignment and actual retained JNI declarations."""
+"""Check packaged ABIs, notices and retained JNI/backport class definitions."""
 
 from __future__ import annotations
 
@@ -62,6 +62,14 @@ def check_apk(path: Path, java: str, analyzer: Path) -> int:
             raise ValueError(f"{path.name}: missing native declaration {signature}")
     if not re.search(r"(?m)^\.method[^\r\n]*\bextractHtml\(\[BZ\)\[B\s*$", result.stdout):
         raise ValueError(f"{path.name}: missing HTML callback declaration")
+    backport = subprocess.run([java, f"-Dcom.android.sdklib.toolsdir={analyzer.parent.parent}",
+        "-classpath", str(analyzer), "com.android.tools.apk.analyzer.ApkAnalyzerCli",
+        "dex", "code", "--class", "j$.time.LocalTime", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    if backport.returncode != 0 or not re.search(
+        r"(?m)^\.class[^\r\n]*\sLj\$/time/LocalTime;\s*$", backport.stdout
+    ):
+        raise ValueError(f"{path.name}: SDK could not resolve the retained Android time backport definition")
     return len(abis)
 
 
@@ -79,7 +87,7 @@ def main() -> None:
     java = str(Path(java_home) / "bin" / ("java.exe" if os.name == "nt" else "java")) if java_home else "java"
     for path in args.apks:
         count = check_apk(path, java, analyzer)
-        print(f"{path.name}: {count} native ABIs aligned; JNI declarations and HTML callback retained")
+        print(f"{path.name}: {count} native ABIs aligned; JNI, HTML callback and Android time backport retained")
 
 
 if __name__ == "__main__":

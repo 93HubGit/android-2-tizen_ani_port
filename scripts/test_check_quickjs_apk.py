@@ -19,6 +19,16 @@ class QuickJsApkTest(unittest.TestCase):
         self.apk = Path(self.temporary.name) / "test.apk"
         self.text = "\n".join(".method public final native " + signature + "\n.end method" for signature in JNI_METHODS)
         self.text += "\n.method public final extractHtml([BZ)[B\n.end method"
+        self.backport = ".class public final Lj$/time/LocalTime;\n.super Ljava/lang/Object;\n"
+
+    def disassembler(self, command, **kwargs):
+        self.assertEqual("--class", command[-3])
+        selected = command[-2]
+        self.assertIn(selected, ("com.anilili.data.extensions.QuickJsNative", "j$.time.LocalTime"))
+        self.assertEqual(str(self.apk), command[-1])
+        self.assertNotIn("shell", kwargs)
+        return subprocess.CompletedProcess(command, 0,
+            self.backport if selected == "j$.time.LocalTime" else self.text, "")
 
     def archive(self, alignment=16384, machine=183, missing_abi=False, notice=True, zstd=True, zstd_alignment=16384, zstd_machine=183, source_notices=True):
         library = bytearray(elf64(alignment))
@@ -43,18 +53,37 @@ class QuickJsApkTest(unittest.TestCase):
     @patch("check_quickjs_apk.subprocess.run")
     def test_requires_definitions_not_just_names(self, run):
         self.archive()
-        run.return_value = subprocess.CompletedProcess([], 0, self.text, "")
+        run.side_effect = self.disassembler
         self.assertEqual(1, check_apk(self.apk, "java", Path("analyzer.jar")))
+        self.assertEqual(["com.anilili.data.extensions.QuickJsNative", "j$.time.LocalTime"],
+            [call.args[0][-2] for call in run.call_args_list])
         self.assertIn("-Dcom.android.sdklib.toolsdir=.", run.call_args.args[0])
         self.assertNotIn("shell", run.call_args.kwargs)
-        run.return_value = subprocess.CompletedProcess([], 0, self.text.replace("native respond", "respond"), "")
+        original = self.text
+        self.text = original.replace("native respond", "respond")
         with self.assertRaisesRegex(ValueError, "missing native declaration"):
             check_apk(self.apk, "java", Path("analyzer.jar"))
-        run.return_value = subprocess.CompletedProcess([], 0, self.text.replace("extractHtml([BZ)[B", "other([BZ)[B"), "")
+        self.text = original.replace("extractHtml([BZ)[B", "other([BZ)[B")
         with self.assertRaisesRegex(ValueError, "missing HTML callback"):
             check_apk(self.apk, "java", Path("analyzer.jar"))
+        run.side_effect = None
         run.return_value = subprocess.CompletedProcess([], 1, "Lcom/anilili/data/extensions/QuickJsNative;", "missing definition")
         with self.assertRaisesRegex(ValueError, "could not resolve"):
+            check_apk(self.apk, "java", Path("analyzer.jar"))
+
+    @patch("check_quickjs_apk.subprocess.run")
+    def test_time_backport_requires_the_selected_definition_not_a_type_reference(self, run):
+        self.archive()
+        run.side_effect = self.disassembler
+        for output in ("Lj$/time/LocalTime;", ".class public Ljava/time/LocalTime;\n",
+                       ".class public Lj$/time/LocalDate;\n", ""):
+            with self.subTest(output=output):
+                self.backport = output
+                with self.assertRaisesRegex(ValueError, "time backport definition"):
+                    check_apk(self.apk, "java", Path("analyzer.jar"))
+        run.side_effect = [subprocess.CompletedProcess([], 0, self.text, ""),
+            subprocess.CompletedProcess([], 1, ".class public Lj$/time/LocalTime;\n", "error")]
+        with self.assertRaisesRegex(ValueError, "time backport definition"):
             check_apk(self.apk, "java", Path("analyzer.jar"))
 
     def test_all_packaged_abis_need_the_runtime(self):
