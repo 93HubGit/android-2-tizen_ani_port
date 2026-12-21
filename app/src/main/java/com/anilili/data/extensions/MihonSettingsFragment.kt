@@ -33,7 +33,7 @@ class MihonSettingsFragment : PreferenceFragmentCompat() {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PreferenceViewHolder =
                 requireNotNull(owner).call { super.onCreateViewHolder(parent, viewType) }
             override fun onBindViewHolder(holder: PreferenceViewHolder, position: Int) {
-                requireNotNull(owner).call { preferences?.wrap(screen); super.onBindViewHolder(holder, position) }
+                requireNotNull(owner).call { getItem(position)?.let { preferences?.wrap(it) }; super.onBindViewHolder(holder, position) }
             }
         }
 
