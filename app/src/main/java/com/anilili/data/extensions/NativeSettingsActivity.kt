@@ -102,7 +102,7 @@ class NativeSettingsActivity : FragmentActivity() {
                                     val callbacks = MihonSourceBindings.callbackScope()
                                     setTheme(com.anilili.R.style.Theme_Anilife_SourcePreferences)
                                     val themed = androidx.appcompat.view.ContextThemeWrapper(context, com.anilili.R.style.Theme_Anilife_SourcePreferences)
-                                    val fragment = MihonSettingsFragment().apply { privateContext = themed; source = configurable; owner = callbacks }
+                                    val fragment = MihonSettingsFragment().apply { privateContext = themed; source = configurable; this.owner = callbacks }
                                     val container = FrameLayout(this@NativeSettingsActivity).apply { id = android.view.View.generateViewId() }
                                     layout.addView(container, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
                                     try {
