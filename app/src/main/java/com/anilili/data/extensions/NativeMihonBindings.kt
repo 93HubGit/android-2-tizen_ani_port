@@ -36,6 +36,24 @@ import uy.kohesive.injekt.api.addSingleton
 internal suspend fun <T> withNativeMihonBindings(owner: NativeSourcePreferences.NativePreferenceContext,
     network: NativeSourceNetwork, userAgent: String = "Anilife Sources", client: OkHttpClient = network.client,
     action: suspend () -> T): T {
+    val namespace = owner.stamp().let { nativeMihonCacheNamespace(it.profileId, it.packageKey) }
+    return withMihonPrivateBindings(owner, owner, namespace, network, userAgent, client, action)
+}
+
+internal fun nativeMihonCacheNamespace(profile: String, packageKey: String): String {
+    com.anilili.data.storage.validateLocalId(profile); require(EXTENSION_HASH.matches(packageKey))
+    return extensionSha256(extensionCanonical(JsonArray(listOf("mihon-cache-v1", profile, packageKey).map(::JsonPrimitive))))
+}
+
+/** The checked Binder context is a live view of the same original USER_SETTINGS owner. */
+internal suspend fun <T> withNativeMihonSettingsBindings(owner: NativeSettingsPrivateContext, namespace: String,
+    network: NativeSourceNetwork, action: suspend () -> T): T =
+    withMihonPrivateBindings(owner, owner, namespace, network, "Anilife Sources", network.client, action)
+
+@OptIn(ExperimentalSerializationApi::class)
+private suspend fun <T> withMihonPrivateBindings(context: Context, owner: NativePrivateAccess, namespace: String,
+    network: NativeSourceNetwork, userAgent: String, client: OkHttpClient, action: suspend () -> T): T {
+    require(EXTENSION_HASH.matches(namespace) && context.applicationContext === owner)
     val original = network.client
     require(client.cookieJar === original.cookieJar && client.dispatcher === original.dispatcher
         && client.connectionPool === original.connectionPool && client.dns === original.dns
@@ -50,19 +68,16 @@ internal suspend fun <T> withNativeMihonBindings(owner: NativeSourcePreferences.
         "Comics transport must retain its original private owner"
     }
     return MihonSourceBindings.withBindings(owner::requireCurrent, {
-        addSingleton<Application>(MihonSourceApplication(owner))
-        addSingleton(NetworkHelper(owner, client, userAgent, network::clearCookies))
+        addSingleton<Application>(MihonSourceApplication(context, namespace))
+        addSingleton(NetworkHelper(context, client, userAgent, network::clearCookies))
         addSingleton(Json { ignoreUnknownKeys = true; explicitNulls = false })
         addSingleton<ProtoBuf>(ProtoBuf)
     }, action)
 }
 
 /** SDK preferences and cache keep their original owner. Other native APIs retain app permissions. */
-private class MihonSourceApplication(private val owner: NativeSourcePreferences.NativePreferenceContext) : Application() {
+private class MihonSourceApplication(private val owner: Context, private val cacheNamespace: String) : Application() {
     private val requireCurrent = MihonSourceBindings.ownedGuard()
-    private val cacheNamespace = owner.stamp().let {
-        extensionSha256(extensionCanonical(JsonArray(listOf("mihon-cache-v1", it.profileId, it.packageKey).map(::JsonPrimitive))))
-    }
     init { attachBaseContext(owner) }
     override fun getApplicationContext(): Context { requireCurrent(); return this }
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {

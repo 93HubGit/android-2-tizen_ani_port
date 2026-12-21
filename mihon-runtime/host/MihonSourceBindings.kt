@@ -2,6 +2,7 @@ package cc.anilife.mihon.runtime
 
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
+import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -36,6 +37,23 @@ object MihonSourceBindings {
     fun ownedGuard(): () -> Unit {
         val owner = requireNotNull(thread.get()) { "Comics SDK setup requires its original source call" }.current()
         return { owner.current(); Unit }
+    }
+
+    /** Explicit UI callbacks may re-enter only their captured, still-live visit. */
+    class CallbackScope internal constructor(private val guard: () -> Unit, private val enter: () -> Closeable) {
+        fun <T> call(action: () -> T): T = enter().use { guard(); action().also { guard() } }
+        override fun toString() = "OwnedComicsCallbackScope"
+    }
+
+    fun callbackScope(): CallbackScope {
+        val owner = requireNotNull(thread.get()) { "Comics callbacks need their original source scope" }.current()
+        return CallbackScope({ owner.current(); Unit }, {
+            owner.current()
+            val previous = thread.get()
+            check(previous == null || previous === owner) { "Comics callback belongs to another source scope" }
+            thread.set(owner)
+            Closeable { thread.set(previous) }
+        })
     }
 
     /** Lazy host setup only. No source, credentials, application context or private values live here. */

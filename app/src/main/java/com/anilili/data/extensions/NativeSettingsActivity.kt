@@ -17,13 +17,17 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.ComponentActivity
+import android.widget.FrameLayout
+import android.view.KeyEvent
+import android.view.MotionEvent
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.OnBackPressedCallback
+import cc.anilife.mihon.runtime.MihonSourceBindings
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 
 /** A fresh process per source settings visit; no application graph or copied preference database. */
-class NativeSettingsActivity : ComponentActivity() {
+class NativeSettingsActivity : FragmentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dismissed = CompletableDeferred<Unit>()
     private val connected = CompletableDeferred<Unit>()
@@ -34,6 +38,7 @@ class NativeSettingsActivity : ComponentActivity() {
     private var ownsProcess = false
     private var finished = false
     private lateinit var status: TextView
+    private var mihonCallbacks: MihonSourceBindings.CallbackScope? = null
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) { connected.complete(Unit) }
         override fun onServiceDisconnected(name: ComponentName?) { requestClose() }
@@ -46,7 +51,8 @@ class NativeSettingsActivity : ComponentActivity() {
         privateContext?.getSharedPreferences(name, mode) ?: super.getSharedPreferences(name, mode)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Native fragments/callbacks must never be restored without a fresh checked capability.
+        super.onCreate(null)
         val process = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else
             (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.runningAppProcesses
                 ?.singleOrNull { it.pid == Process.myPid() }?.processName
@@ -86,6 +92,35 @@ class NativeSettingsActivity : ComponentActivity() {
                 val loader = CloudStreamPluginLoader(files, context, recovery = recovery)
                 val cookies = NativeSettingsCookieAccess(context, context)
                 NativeSourceNetwork(cookies).use { network ->
+                    if (launch.source.engine == "mihon") {
+                        val archive = MihonArchiveInspector(context).installed(files, requireNotNull(launch.code.mihonArchive))
+                        MihonPluginLoader(files, context, recovery = recovery).withSettingsSources(archive, launch.code.packageKey,
+                            context, requireNotNull(launch.mihonCacheNamespace), network, { context.requireCurrent() }) { loaded ->
+                            loaded.withSource(launch.source) { api ->
+                                val configurable = requireNotNull(api as? eu.kanade.tachiyomi.source.ConfigurableSource)
+                                withContext(Dispatchers.Main.immediate) {
+                                    val callbacks = MihonSourceBindings.callbackScope()
+                                    setTheme(com.anilili.R.style.Theme_Anilife_SourcePreferences)
+                                    val themed = androidx.appcompat.view.ContextThemeWrapper(context, com.anilili.R.style.Theme_Anilife_SourcePreferences)
+                                    val fragment = MihonSettingsFragment().apply { privateContext = themed; source = configurable; owner = callbacks }
+                                    val container = FrameLayout(this@NativeSettingsActivity).apply { id = android.view.View.generateViewId() }
+                                    layout.addView(container, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                                    try {
+                                        mihonCallbacks = callbacks
+                                        callbacks.call { supportFragmentManager.beginTransaction().replace(container.id, fragment).commitNow() }
+                                        val visit = nativeSettingsCookieVisit(context, context)
+                                        status.text = if (visit == null) "${launch.source.name} · Private browser login transfer is unavailable on this device." else launch.source.name
+                                        callbacks.call { fragment.listView?.requestFocus() }
+                                        val show: suspend () -> Unit = { dismissed.await(); Unit }
+                                        if (visit == null) show() else visit.run((api as? eu.kanade.tachiyomi.source.online.HttpSource)?.getHomeUrl(), show)
+                                    } finally { withContext(NonCancellable) {
+                                        try { callbacks.call { supportFragmentManager.beginTransaction().remove(fragment).commitNowAllowingStateLoss() } }
+                                        finally { mihonCallbacks = null; layout.removeView(container) }
+                                    } }
+                                }
+                            }
+                        }
+                    } else {
                     val archive = withContext(Dispatchers.IO) {
                         CloudStreamArchive.inspect(files, launch.code.artifact, launch.code.entryClass, launch.code.nativeVersion).also {
                             require(it.requiresResources == launch.code.requiresResources)
@@ -103,6 +138,7 @@ class NativeSettingsActivity : ComponentActivity() {
                             }
                             if (visit == null) show() else visit.run(loaded.settingsBrowserUrl(launch.source), show)
                         }
+                    }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -128,6 +164,8 @@ class NativeSettingsActivity : ComponentActivity() {
     }
 
     private fun requestClose() { dismissed.complete(Unit); runner?.cancel() }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = mihonCallbacks?.call { super.dispatchKeyEvent(event) } ?: super.dispatchKeyEvent(event)
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = mihonCallbacks?.call { super.dispatchTouchEvent(event) } ?: super.dispatchTouchEvent(event)
     override fun finish() { if (ownsProcess && !finished) requestClose() else super.finish() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); requestClose() }
     override fun onSaveInstanceState(outState: Bundle) {

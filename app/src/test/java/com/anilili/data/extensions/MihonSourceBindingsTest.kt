@@ -13,6 +13,41 @@ import uy.kohesive.injekt.api.get
 class MihonSourceBindingsTest {
     private class ProfileValue(val profile: String)
 
+    @Test fun explicitUiCallbacksKeepTheirOwnerAndRestoreTheCallingThreadEvenAfterFailure() = runBlocking<Unit> {
+        lateinit var callback: MihonSourceBindings.CallbackScope
+        MihonSourceBindings.withBindings({}, { addSingleton(ProfileValue("original")) }) {
+            callback = MihonSourceBindings.callbackScope()
+            val failure = AtomicReference<Throwable?>()
+            val raw = Thread {
+                try {
+                    assertTrue(runCatching { Injekt.get<ProfileValue>() }.isFailure)
+                    assertEquals("original", callback.call { Injekt.get<ProfileValue>().profile })
+                    assertTrue(runCatching { callback.call { error("fixture") } }.isFailure)
+                    assertTrue(runCatching { Injekt.get<ProfileValue>() }.isFailure)
+                } catch (error: Throwable) { failure.set(error) }
+            }
+            raw.start(); raw.join(5000); assertFalse(raw.isAlive); failure.get()?.let { throw it }
+        }
+        assertTrue(runCatching { callback.call { Injekt.get<ProfileValue>() } }.isFailure)
+        assertTrue(runCatching { Injekt.get<ProfileValue>() }.isFailure)
+    }
+
+    @Test fun uiCallbacksCannotReplaceAnotherActiveOwnersBindings() = runBlocking<Unit> {
+        val entered = CompletableDeferred<MihonSourceBindings.CallbackScope>(); val release = CompletableDeferred<Unit>()
+        val first = launch(Dispatchers.Default) {
+            MihonSourceBindings.withBindings({}, { addSingleton(ProfileValue("first")) }) {
+                entered.complete(MihonSourceBindings.callbackScope()); release.await()
+            }
+        }
+        try {
+            val callback = entered.await()
+            MihonSourceBindings.withBindings({}, { addSingleton(ProfileValue("second")) }) {
+                assertTrue(runCatching { callback.call { Injekt.get<ProfileValue>() } }.isFailure)
+                assertEquals("second", Injekt.get<ProfileValue>().profile)
+            }
+        } finally { release.complete(Unit); first.join() }
+    }
+
     @Test fun dependenciesConstructedDuringSetupCaptureAnOwnerThatCannotBeBorrowedLater() = runBlocking<Unit> {
         var oldGuard: (() -> Unit)? = null
         MihonSourceBindings.withBindings({}, {

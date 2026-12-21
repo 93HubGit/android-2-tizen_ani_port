@@ -18,6 +18,7 @@ import com.anilili.data.model.MediaKind
 import dalvik.system.DexClassLoader
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -49,7 +50,8 @@ internal class MihonPluginLoader(private val files: NativeExtensionFiles, contex
             require(code.engine == "mihon" && code.packageKey == packageOwner && code.artifact == archive.artifact
                 && code.mihonArchive?.fingerprint == archive.fingerprint)
             val result = sources.map { bound -> NativeSourceDescription(packageOwner, null, bound.selector, archive.versionCode,
-                setOf(MediaKind.MANGA, MediaKind.COMIC), listOf(bound.selector.language), setOf("search", "detail", "chapters", "pages"),
+                setOf(MediaKind.MANGA, MediaKind.COMIC), listOf(bound.selector.language),
+                setOf("search", "detail", "chapters", "pages") + if (bound.source is ConfigurableSource) setOf("settings") else emptySet(),
                 visibility, archive.versionName) }
             NativeProfileDiscovery("validation", code, 0, result)
             requireOwned(); return result
@@ -66,10 +68,22 @@ internal class MihonPluginLoader(private val files: NativeExtensionFiles, contex
     }
 
     suspend fun <T> withSources(archive: MihonArchive, packageOwner: String, owner: NativeSourcePreferences.NativePreferenceContext,
-        network: NativeSourceNetwork, requireCurrent: suspend () -> Unit, action: suspend (Loaded) -> T): T =
+        network: NativeSourceNetwork, requireCurrent: suspend () -> Unit, action: suspend (Loaded) -> T): T {
+        require(owner.stamp().packageKey == packageOwner)
+        return withPrivateSources(archive, packageOwner, owner, requireCurrent,
+            { operation -> withNativeMihonBindings(owner, network, action = operation) }, action)
+    }
+
+    suspend fun <T> withSettingsSources(archive: MihonArchive, packageOwner: String, owner: NativeSettingsPrivateContext,
+        namespace: String, network: NativeSourceNetwork, requireCurrent: suspend () -> Unit, action: suspend (Loaded) -> T): T =
+        withPrivateSources(archive, packageOwner, owner, requireCurrent,
+            { operation -> withNativeMihonSettingsBindings(owner, namespace, network, operation) }, action)
+
+    private suspend fun <T> withPrivateSources(archive: MihonArchive, packageOwner: String, owner: NativePrivateAccess,
+        requireCurrent: suspend () -> Unit, bind: suspend (suspend () -> T) -> T, action: suspend (Loaded) -> T): T =
         withManagedLoad(packageOwner, archive.artifact) {
         withContext(Dispatchers.IO) {
-            require(EXTENSION_HASH.matches(packageOwner) && owner.stamp().packageKey == packageOwner)
+            require(EXTENSION_HASH.matches(packageOwner))
             require(Build.VERSION.SDK_INT >= archive.minSdk && (archive.maxSdk == null || Build.VERSION.SDK_INT <= archive.maxSdk)) {
                 "Comics package does not support this Android version"
             }
@@ -79,7 +93,7 @@ internal class MihonPluginLoader(private val files: NativeExtensionFiles, contex
             var loader: ClassLoader? = null
             var failure: Throwable? = null
             try {
-                withNativeMihonBindings(owner, network) {
+                bind {
                     requireCurrent(); currentCoroutineContext().ensureActive()
                     val parent = requireNotNull(Source::class.java.classLoader)
                     load = if (classLoader == null) recovery.begin(packageOwner, archive.artifact) else null

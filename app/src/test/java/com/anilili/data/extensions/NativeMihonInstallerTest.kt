@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.int
 import eu.kanade.tachiyomi.source.model.SManga
 import com.anilili.data.extensions.fixture.MihonFixtureCapture
+import uy.kohesive.injekt.api.get
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -144,6 +145,62 @@ class NativeMihonInstallerTest {
     private suspend fun installImageSource(): NativeParentState {
         preferences.open(profile, packageKey).use { it.getSharedPreferences("mihon_fixture", 0).edit().putString("mode", "images").commit() }
         return installer.approve(installer.review(offer))
+    }
+
+    @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+    @Test fun configurableSourcesUseTheSameCheckedPrivateSettingsOwnerAndRetireUiCallbacks() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use {
+            it.getSharedPreferences("mihon_fixture", 0).edit().putString("mode", "settings").commit()
+            it.getSharedPreferences("source_9007199254740993", 0).edit().putString("existing", "original").commit()
+        }
+        val parent = installer.approve(installer.review(offer))
+        val installed = packages.load(profile, imageOwner())
+        assertTrue("settings" in installed.source.capabilities)
+        assertTrue(packages.installedSources(profile).filter { it.source.ownerKey != installed.source.ownerKey }.all { "settings" !in it.source.capabilities })
+        val namespace = nativeMihonCacheNamespace(profile, packageKey)
+        val launch = NativeSettingsLaunch(requireNotNull(parent.currentCode), installed.source,
+            nativeSettingsBrowserDomain(profile, packageKey), mihonCacheNamespace = namespace)
+        assertEquals(namespace, NativeSettingsLaunch.decode(launch.encode()).mihonCacheNamespace)
+        assertTrue(runCatching { NativeSettingsLaunch(launch.code, launch.source, launch.browserDomain) }.isFailure)
+        val ui = newSingleThreadContext("comics-settings-fixture")
+        var escaped: androidx.preference.EditTextPreference? = null
+        try {
+            withContext(ui) { if (android.os.Looper.myLooper() == null) android.os.Looper.prepare() }
+            preferences.open(profile, packageKey, NativePreferencePurpose.USER_SETTINGS).use { local ->
+                val before = local.stamp().configurationRevision
+                val endpoint = NativeSettingsCheckedRpc(packages, installed, NativeSettingsPreferencesEndpoint(local) {})
+                NativeSettingsPrivateContext(context, endpoint).use { remote ->
+                    NativeSourceNetwork(NativeSettingsCookieAccess(remote, remote)).use { network ->
+                        val archive = mihonInspector.installed(files, requireNotNull(launch.code.mihonArchive))
+                        mihonLoader.withSettingsSources(archive, packageKey, remote, namespace, network,
+                            { packages.withSettings(installed) { remote.requireCurrent() } }) { loaded ->
+                            loaded.withSource(installed.source) { api -> withContext(ui) {
+                                val themed = androidx.appcompat.view.ContextThemeWrapper(remote, com.anilili.R.style.Theme_Anilife_SourcePreferences)
+                                val manager = androidx.preference.PreferenceManager(themed)
+                                val screen = MihonPreferenceScreen(api as eu.kanade.tachiyomi.source.ConfigurableSource,
+                                    cc.anilife.mihon.runtime.MihonSourceBindings.callbackScope()).create(manager, themed)
+                                val setting = screen.findPreference<androidx.preference.EditTextPreference>("setting")!!
+                                escaped = setting
+                                assertEquals("source_9007199254740993", manager.sharedPreferencesName)
+                                assertEquals("original", setting.summary)
+                                assertTrue(setting.callChangeListener("accepted")); setting.text = "accepted"
+                                assertFalse(setting.callChangeListener("reject"))
+                                assertEquals("accepted", remote.getSharedPreferences("source_9007199254740993", 0).getString("setting", null))
+                                assertEquals("owned", remote.getSharedPreferences("source_9007199254740993", 0).getString("callback", null))
+                                val cache = uy.kohesive.injekt.Injekt.get<android.app.Application>().cacheDir
+                                assertEquals(File(File(context.cacheDir, "native-mihon-source"), namespace).canonicalFile, cache.canonicalFile)
+                                assertFalse(context.getSharedPreferences("source_9007199254740993", 0).contains("setting"))
+                            } }
+                        }
+                        assertTrue(local.stamp().configurationRevision > before)
+                        assertTrue(runCatching { escaped!!.callChangeListener("retired") }.isFailure)
+                    }
+                }
+            }
+        } finally {
+            withContext(ui) { android.os.Looper.myLooper()?.quit() }; ui.close()
+        }
+        assertTrue(runCatching { escaped!!.callChangeListener("another-profile") }.isFailure)
     }
 
     @Test fun nativePagesKeepOriginalObjectsPostRequestsOrderAndPrivateReaderLifetime() = runBlocking<Unit> {

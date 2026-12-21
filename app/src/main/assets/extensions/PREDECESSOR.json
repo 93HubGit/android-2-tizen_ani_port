@@ -1426,7 +1426,7 @@
       "upstreamBlob": "ee1ca88f2071a7a3dc13c766f825260c92d8c7fc",
       "originalSha256": "34359d25389ace7a1344f98537abc587fc2ab0cee4a409d63afc6f57085e4165",
       "target": "app/src/main/java/com/anilili/data/extensions/NativeMihonBindings.kt",
-      "adaptedSha256": "d3f0d89c8276089ccdae691c465551dc74bfe55e493111eb41820b293782c73a",
+      "adaptedSha256": "c657657f2eea22f81bb45ad37e39208533a45a8058235cbf5d1f8575b026fe58",
       "adaptation": "Reuse the reviewed SDK registration types and Apache notice with a per-call original encrypted context, scoped Application adapter, private network/clear callback and Json/ProtoBuf. Replace global singleton/profile/browser/cache state with existing NativePrivateAccess and coroutine-owned dependency routing. This adapter grants neither package trust nor runtime admission. Scope SDK cache directories to the original profile/package, reject canonical path escapes and retire cached Application access with its original binding; no global app-cache fallback."
     }
   ],
@@ -1460,7 +1460,7 @@
       "upstreamBlob": "85950652862e3e9d6a7bc1a9e2d7b2fa8fb943db",
       "originalSha256": "d41cb06bc5d123acf00b643098f85009981e72089e2db105a71bbff62e6f3bfd",
       "target": "app/src/main/java/com/anilili/data/extensions/MihonPluginLoader.kt",
-      "adaptedSha256": "653a18b81a17c7a1939e04cf8304beb880f8d4cdf486c27f3480535b11f1464c",
+      "adaptedSha256": "02bfbc066f94f5dcfa39db384d64c391a6b537b3f0cfa5b2f4b62cf44120862f",
       "adaptation": "Reuse pinned Apache Source/SourceFactory class construction and exact declared entry classes. Delegate immutable files, recovery and guarded scope cleanup to current Anilife owners; original-profile coroutine bindings, source identity checks and lifetime are required. No startup scanning, global source registry or consent bypass. JVM classloader tests are not ART proof."
     },
     {
@@ -1470,7 +1470,7 @@
       "upstreamBlob": "999a143c18082a9e06f39964faf86843b26df76b",
       "originalSha256": "97425103386310e6ca5f59902387bb8a5a8d121d90874fb6283bc5e7f55d8be0",
       "target": "app/src/main/java/com/anilili/data/extensions/MihonPluginLoader.kt",
-      "adaptedSha256": "653a18b81a17c7a1939e04cf8304beb880f8d4cdf486c27f3480535b11f1464c",
+      "adaptedSha256": "02bfbc066f94f5dcfa39db384d64c391a6b537b3f0cfa5b2f4b62cf44120862f",
       "adaptation": "Reuse the existing Anilife immutable code pin, Android optimized-cache recovery receipt, classloader ownership, original authority checks and scoped cleanup flow. Mihon needs no CloudStream process-global registry snapshot; serialize managed loads for the existing recovery owner and route SDK dependencies through the original coroutine binding. Repository GPL3 covers Anilife integration; upstream Apache notice retained."
     }
   ],

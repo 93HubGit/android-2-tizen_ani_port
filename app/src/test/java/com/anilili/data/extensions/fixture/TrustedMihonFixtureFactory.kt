@@ -3,6 +3,7 @@ package com.anilili.data.extensions.fixture
 import android.app.Application
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.*
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.serialization.json.*
@@ -26,6 +27,7 @@ class TrustedMihonFixtureFactory : SourceFactory {
             "foreign" -> listOf(requireNotNull(MihonFixtureCapture.foreign))
             "large" -> List(129) { MangaSource(it + 1L) }
             "images" -> listOf(ImageSource(), MangaSource(9_007_199_254_740_994L))
+            "settings" -> listOf(SettingsSource(), MangaSource(9_007_199_254_740_994L))
             else -> listOf(MangaSource(), MangaSource(9_007_199_254_740_994L))
         }
     }
@@ -75,7 +77,23 @@ class TrustedMihonFixtureFactory : SourceFactory {
                 }).build()
         }.build() }
     }
-    class MangaSource(private val sourceId: Long = 9_007_199_254_740_993L) : Source {
+    class SettingsSource : MangaSource(), ConfigurableSource {
+        override fun setupPreferenceScreen(screen: androidx.preference.PreferenceScreen) {
+            val prefs = getSourcePreferences()
+            screen.addPreference(androidx.preference.EditTextPreference(screen.context).apply {
+                key = "setting"; title = "Fixture setting"
+                onPreferenceChangeListener = androidx.preference.Preference.OnPreferenceChangeListener { _, value ->
+                    check(Injekt.get<Application>().getSharedPreferences("source_${this@SettingsSource.id}", 0).getString("existing", null) == "original")
+                    prefs.edit().putString("callback", "owned").commit()
+                    value != "reject"
+                }
+                summaryProvider = androidx.preference.Preference.SummaryProvider<androidx.preference.EditTextPreference> {
+                    Injekt.get<Application>().getSharedPreferences("source_${this@SettingsSource.id}", 0).getString("existing", null)
+                }
+            })
+        }
+    }
+    open class MangaSource(private val sourceId: Long = 9_007_199_254_740_993L) : Source {
         private var calls = 0
         override val id get() = MihonFixtureCapture.idOverride ?: sourceId
         override val name get() = Injekt.get<Application>().getSharedPreferences("mihon_fixture", 0).getString("label", "Fixture")!!
