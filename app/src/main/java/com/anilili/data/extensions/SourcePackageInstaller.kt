@@ -29,7 +29,8 @@ internal class SourcePackageInstaller(
     val foregroundBusy = _foregroundBusy.asStateFlow()
 
     suspend fun install(baseUrl: String, identity: String, expectedEntrySha256: String, background: Boolean = false,
-        expectedInstallationLifecycle: Long? = null): InstalledExtensionSource = managedWork(background) { job ->
+        expectedInstallationLifecycle: Long? = null, publicationGuard: () -> Unit = {}): InstalledExtensionSource = managedWork(background) { job ->
+        publicationGuard()
         val review = registry.reviewSource(baseUrl, identity)
         require(review.source.entrySha256 == expectedEntrySha256) { "Source offer changed before installation" }
         claim(review.ownerKey, job, background)
@@ -37,7 +38,7 @@ internal class SourcePackageInstaller(
             currentCoroutineContext().ensureActive()
             val staged = registry.stagePackage(baseUrl, identity, expectedEntrySha256, appVersionCode, androidApi, abi)
             check(expectedInstallationLifecycle == null || staged.expectedInstallationLifecycle == expectedInstallationLifecycle) { "Installation changed before update" }
-            registry.commitPackage(staged, appVersionCode, androidApi, abi)
+            registry.commitPackage(staged, appVersionCode, androidApi, abi, publicationGuard)
         }
     }
 

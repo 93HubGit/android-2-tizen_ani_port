@@ -24,7 +24,8 @@ internal class FixtureExtensionPublisher(
     private var sequence = 0L
     val artifacts = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
-    fun publish(version: Int, paddingBytes: Int = 0, revoked: List<String> = emptyList(), includeSource: Boolean = true, codeOverride: String? = null): ByteArray {
+    fun publish(version: Int, paddingBytes: Int = 0, revoked: List<String> = emptyList(), includeSource: Boolean = true,
+        codeOverride: String? = null, additionalSourceIds: List<String> = emptyList()): ByteArray {
         val code = ((codeOverride ?: "function getInfo(){return {version:'$version.0.0'}};") + "/*" + "x".repeat(paddingBytes) + "*/").toByteArray()
         val licence = "Public synthetic test licence bytes".toByteArray()
         val provenance = "{\"testOnly\":true}".toByteArray()
@@ -49,7 +50,9 @@ internal class FixtureExtensionPublisher(
             put("repository", buildJsonObject { put("id", trust.repositoryId); put("name", "Fixture sources") })
             put("sequence", next); put("issuedAt", now + next); put("expiresAt", now + 86_400)
             put("previous", previousPayload?.let { hash -> buildJsonObject { put("sequence", sequence); put("payloadSha256", hash) } } ?: JsonNull)
-            put("packages", JsonArray(if (includeSource) listOf(entry) else emptyList()))
+            put("packages", JsonArray(if (includeSource) listOf(entry) + additionalSourceIds.map { id ->
+                JsonObject(entry + ("sourceId" to JsonPrimitive(id)))
+            } else emptyList()))
             put("revokedPackageHashes", JsonArray(revoked.map(::JsonPrimitive)))
         })
         val digest = MessageDigest.getInstance("SHA-256").digest("anilife.extension-feed.v1\u0000".toByteArray() + payload)

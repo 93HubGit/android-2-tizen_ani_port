@@ -127,7 +127,7 @@
       "upstreamBlob": "fa12b0ac08c55ccdfd5dd9012994d2eaf983ebc0",
       "originalSha256": "d1f468469730d1ee54b74dfaace663e2224c6845dc143e493ea04003240a1508",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceUpdateWorker.kt",
-      "adaptedSha256": "9ec660f0e807b35adeac26dbd18227b658cb8592ad0fda3fe5a757e94124c98b"
+      "adaptedSha256": "384424c19d6562a5b441231f038a41fd8e3b06982f358437f1c9497450b5756f"
     }
   ],
   "tilePorts": [
