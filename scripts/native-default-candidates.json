@@ -1,0 +1,18 @@
+{
+  "format": "anilife.native-default-candidates.v1",
+  "purpose": "Inspection inputs only. This file is not an app runtime allowlist or execution approval.",
+  "catalog": {
+    "url": "https://raw.githubusercontent.com/keiyoushi/extensions/2b6a7a0adef6bf83990bd75912c1eb7cf135467d/index.json",
+    "sha256": "796589d23ab65309811583b4d116a28cf6d369948576dc93f6170f45ed4c5244"
+  },
+  "source": {
+    "repository": "https://github.com/keiyoushi/extensions-source",
+    "commit": "820900c9c92be940a732b883646c1b0fa183b29c",
+    "license": "Apache-2.0"
+  },
+  "packages": [
+    { "packageName": "eu.kanade.tachiyomi.extension.all.mangadex", "versionCode": 106007, "versionName": "1.6.7" },
+    { "packageName": "eu.kanade.tachiyomi.extension.all.webtoons", "versionCode": 106007, "versionName": "1.6.7" },
+    { "packageName": "eu.kanade.tachiyomi.extension.en.mangapill", "versionCode": 106001, "versionName": "1.6.1" }
+  ]
+}
