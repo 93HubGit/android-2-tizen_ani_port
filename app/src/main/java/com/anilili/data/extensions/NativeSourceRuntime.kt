@@ -67,9 +67,31 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
             }
 
         override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation =
-            if (method == SourceMethod.STREAMS) invokeOwned(method, arguments, timeoutMillis) { loaded ->
+            if (method == SourceMethod.PAGES && installed.source.engine == "mihon") images(arguments, timeoutMillis)
+            else if (method == SourceMethod.STREAMS) invokeOwned(method, arguments, timeoutMillis) { loaded ->
                 SourceInvocation.NativeVideo(loaded.video(installed.source, arguments))
             } else SourceInvocation.Json(call(method, arguments, timeoutMillis))
+
+        private suspend fun images(arguments: JsonArray, timeoutMillis: Int): SourceInvocation {
+            var pending: MihonImageChapter? = null
+            try {
+                return invokeMihon(SourceMethod.PAGES, arguments, timeoutMillis) { execution ->
+                    val request = MihonCatalogLocator.chapterRequest(installed.source, arguments[0].extensionString(8192))
+                    execution.loaded.withSource(installed.source) { api ->
+                        val pages = MihonImageChapter.pages(api, installed.source, request)
+                        val retained = mihonSessions.acquire(installed)
+                        try {
+                            MihonImageChapter(installed, retained, execution.id, request.id, pages) {
+                                val actual = requireNotNull(load(installed.profileId, installed.installation.ownerKey))
+                                check(actual.authoritySha256 == installed.authoritySha256)
+                            }.also { pending = it }
+                        } catch (failure: Throwable) { withContext(NonCancellable) { retained.close() }; throw failure }
+                    }
+                }.let { SourceInvocation.NativeImages(it) }
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) { pending?.closeAndJoin() }; throw failure
+            }
+        }
 
         override fun observeVideo(arguments: JsonArray, timeoutMillis: Int): Flow<SourceInvocation> = channelFlow {
             invokeOwned(SourceMethod.STREAMS, arguments, timeoutMillis) { loaded ->

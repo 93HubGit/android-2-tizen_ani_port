@@ -139,7 +139,8 @@ internal class MihonSourceSessions(private val preferences: NativeSourcePreferen
                 check(opened.stamp().configurationRevision == installed.configurationRevision)
                 val code = requireNotNull(installed.parent.currentCode)
                 val archive = inspector.installed(files, requireNotNull(code.mihonArchive))
-                NativeSourceNetwork(opened).use { network ->
+                // Comics image bodies share the existing staging ceiling; other native clients keep8MiB.
+                NativeSourceNetwork(opened, maxBodyBytes = MAX_SOURCE_IMAGE_BYTES.toLong()).use { network ->
                     loader.withSources(archive, code.packageKey, opened, network, requireCurrent = {
                         check(!retired.get()); opened.requireCurrent(); verify(installed)
                     }) { loaded ->

@@ -37,10 +37,13 @@ internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Bo
     suspend fun verifyPage(index: Int) {
         if (chapterSource != null) chapterSource.validate()
         else if (archive != null) archive.validate()
-        else AppGraph.sourceSessions.requireCurrent(requireNotNull(pages[index].authority))
+        else {
+            AppGraph.sourceSessions.requireCurrent(requireNotNull(pages[index].authority))
+            pages[index].native?.chapter?.validate()
+        }
     }
-    internal fun closeResources() { chapterSource?.close(); archive?.close() }
-    internal suspend fun closeResourcesAndJoin() { chapterSource?.closeAndJoin(); archive?.closeAndJoin() }
+    internal fun closeResources() { closeSourcePageResources(pages); chapterSource?.close(); archive?.close() }
+    internal suspend fun closeResourcesAndJoin() { closeSourcePageResourcesAndJoin(pages); chapterSource?.closeAndJoin(); archive?.closeAndJoin() }
     fun close() { if (strip != null) strip?.close() else closeResources() }
     suspend fun closeAndJoin() { if (strip != null) strip?.closeAndJoin() else closeResourcesAndJoin() }
 }
@@ -549,6 +552,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         resume: Boolean, privateSession: Boolean): SourceImageReaderState {
         val origin = AppGraph.readingProgress.captureProgressOrigin(account)
         val pages = catalogue.pages(owner, route, unit)
+        try {
         val ids = withContext(Dispatchers.Default) { sourcePageIds(pages) }
         val (page, fraction) = if (resume && pages.isNotEmpty()) AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids) else 0 to 0.0
         val index = ordered.indexOf(unit)
@@ -561,6 +565,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             adjacentReadingChapter(ordered, index, -1)?.let(ordered::get), adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
             "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account, ordered,
             history = history, privateSession = privateSession, origin = origin)
+        } catch (failure: Throwable) { withContext(NonCancellable) { closeSourcePageResourcesAndJoin(pages) }; throw failure }
     }
 
     fun imagePosition(unit: SourceMediaUnit, page: Int, fraction: Double) {

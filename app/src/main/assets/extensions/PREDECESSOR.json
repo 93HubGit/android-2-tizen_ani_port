@@ -70,7 +70,7 @@
       "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
       "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "16d00e408fe115fd7f0566ff2ad5ff13d6bbd10be533e6ebc154483c2bd3a930"
+      "adaptedSha256": "f018e7a8222aadbb4169e4ab0861911d666e87f57df144e3a75f05020e8e5b8a"
     }
   ],
   "settingsPorts": [
@@ -109,7 +109,7 @@
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "472c19f033dccb45292f3714bf3820fae5ecf730aaadc380b24fb4d064530e43"
+      "adaptedSha256": "503dbd065bb61d78483c7ca09d16b2dfdece39dd5b3e0b9a2939718f2d5112e7"
     }
   ],
   "compatibilityPorts": [
@@ -118,7 +118,7 @@
       "upstreamBlob": "7cd4c66c03248046ace2a4be446956d6dde0ccc1",
       "originalSha256": "d11245f9e3148bdace1cab38576791fde691ba50761e632c30d4c35fcdc26919",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "16d00e408fe115fd7f0566ff2ad5ff13d6bbd10be533e6ebc154483c2bd3a930"
+      "adaptedSha256": "f018e7a8222aadbb4169e4ab0861911d666e87f57df144e3a75f05020e8e5b8a"
     }
   ],
   "updatePorts": [
@@ -736,7 +736,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "f21578c584b193ee9e07ffbbe946bf3bf14171245905d888ca25b861a10a8bed"
+      "adaptedSha256": "49d119cf846649f2922f9ec2d3e39e4cd88e695691fbc4b0f2125c1bcb12201a"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -782,7 +782,7 @@
       "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
       "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceImageRepository.kt",
-      "adaptedSha256": "9407875c4358d8620e9c445725b7155785907e3fdeb1733b6c276a40830579e2"
+      "adaptedSha256": "0f7dc5f6f94e46633f8d363741f923a726a48858dc4c62195b186e7f93d61fea"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",

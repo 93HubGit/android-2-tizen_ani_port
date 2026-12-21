@@ -78,22 +78,26 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
         try {
             return withContext(Dispatchers.IO) {
                 val authority = image.authority ?: throw IOException("Source image needs a current authority")
-                verify(authority)
+                suspend fun validate() { verify(authority); image.native?.chapter?.validate() }
+                validate()
                 val key = sourcePageCacheKey(image, authority)
                 val cache = runCatching { pageCache }.getOrNull()
-                val hit = cache?.let { cached(it, key, authority) }
+                val hit = cache?.let { cached(it, key, ::validate) }
                 if (hit != null) { handedOff = hit; return@withContext hit }
-                val fresh = stage(validate = { verify(authority) }) { output ->
-                    val owner = nativeContext(authority)
-                    try { (if (owner == null) broker() else nativeBroker(owner)).use { it.copyImage(image, output) } }
-                    finally { owner?.close() }
+                val fresh = stage(validate = ::validate) { output ->
+                    val native = image.native
+                    if (native != null) native.chapter.copy(native.index, output) else {
+                        val owner = nativeContext(authority)
+                        try { (if (owner == null) broker() else nativeBroker(owner)).use { it.copyImage(image, output) } }
+                        finally { owner?.close() }
+                    }
                 }
                 var snapshot: DiskCache.Snapshot? = null
                 var transferred = false
                 try {
-                    snapshot = try { cache?.write(key, fresh.file) { verify(authority) } }
+                    snapshot = try { cache?.write(key, fresh.file, ::validate) }
                         catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-                    verify(authority); currentCoroutineContext().ensureActive()
+                    validate(); currentCoroutineContext().ensureActive()
                     val pinned = snapshot
                     val result = if (pinned == null) fresh else SourceImageFile(pinned.data.toFile(), fresh.width, fresh.height,
                         deleteOnClose = false, contentSha256 = fresh.contentSha256) {
@@ -101,19 +105,19 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                     }
                     handedOff = result; transferred = true; result
                 } finally { if (!transferred) { runCatching { snapshot?.close() }; fresh.close() } }
-            }.also { currentCoroutineContext().ensureActive() }
+            }.also { image.native?.chapter?.validate(); currentCoroutineContext().ensureActive() }
         } catch (cancelled: CancellationException) { handedOff?.close(); throw cancelled }
         catch (_: OutOfMemoryError) { handedOff?.close(); throw IOException("Source image could not be loaded") }
         catch (_: Exception) { handedOff?.close(); throw IOException("Source image could not be loaded") }
     }
 
-    private suspend fun cached(cache: SourcePageCache, key: String, authority: SourceResourceAuthority): SourceImageFile? {
+    private suspend fun cached(cache: SourcePageCache, key: String, validate: suspend () -> Unit): SourceImageFile? {
         permits.acquire()
         var snapshot: DiskCache.Snapshot? = null
         var charged = 0L
         var transferred = false
         try {
-            verify(authority)
+            validate()
             snapshot = cache.read(key) ?: return null
             val target = snapshot.data.toFile()
             val dimensions = try { probe(target) }
@@ -124,7 +128,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                 check(bytes in 1..MAX_SOURCE_IMAGE_BYTES.toLong() && stagingBytes + bytes <= MAX_SOURCE_STAGING_BYTES)
                 stagingBytes += bytes; charged = bytes
             }
-            verify(authority); currentCoroutineContext().ensureActive()
+            validate(); currentCoroutineContext().ensureActive()
             val pinned = requireNotNull(snapshot)
             val result = SourceImageFile(target, dimensions.first, dimensions.second, deleteOnClose = false,
                 contentSha256 = cache.revision(pinned)) {
@@ -204,4 +208,5 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
 internal fun sourcePageCacheKey(image: SourcePageImage, authority: SourceResourceAuthority): String = extensionSha256(buildJsonArray {
     add(authority.profileId); add(authority.installation.ownerKey); add(authority.installation.entrySha256); add(authority.installation.lifecycle)
     add(authority.authoritySha256); add(authority.configurationSha256); add(sourcePageIds(listOf(image)).single())
+    image.native?.let { add(it.chapter.generation) }
 }.toString().toByteArray(Charsets.UTF_8))

@@ -24,6 +24,7 @@ import com.anilili.data.extensions.ExtensionRepositoryRegistry
 import com.anilili.data.extensions.SourceSessionController
 import com.anilili.data.extensions.SourceCatalogRepository
 import com.anilili.data.extensions.SourceImageRepository
+import com.anilili.data.extensions.closeSourcePageResourcesAndJoin
 import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.extensions.NativeSourcePreferences
 import com.anilili.data.extensions.NativeExtensionFiles
@@ -255,6 +256,7 @@ object AppGraph {
         } else null
         val pages = chapter?.illustrations?.mapNotNull { it.image }
             ?: sourceCatalog.pages(record.sourceOwnerKey, job.route, unit, background = true)
+        try {
         if (chapter == null) check(pages.isNotEmpty())
         val illustrations = chapter?.let(::novelIllustrations).orEmpty()
         val ids = if (chapter != null) illustrations.mapNotNull { it.pageId } else sourcePageIds(pages)
@@ -293,6 +295,7 @@ object AppGraph {
         requireSpace(ready.sumOf { it.bytes } + (text?.bytes ?: 0L) + 1024L * (pages.size + if (text == null) 0 else 1) + 65557)
         if (chapter != null) sourceSessions.requireCurrent(requireNotNull(chapter.authority))
         return readingChapterFiles.publish(account, record, ready, text)
+        } finally { withContext(NonCancellable) { closeSourcePageResourcesAndJoin(pages) } }
     }
     private val sourceInstallerHolder = lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),

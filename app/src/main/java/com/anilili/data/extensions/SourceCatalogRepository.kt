@@ -3,6 +3,7 @@ package com.anilili.data.extensions
 import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.ensureActive
 
 /** Typed native consumers reuse the exact verified invocation, without another package/CAS load. */
 internal class SourceCatalogRepository(private val sessions: SourceSessionController) {
@@ -54,8 +55,16 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
 
     suspend fun pages(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): List<SourcePageImage> {
         require(unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
-        return read(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background) { origin, value ->
-            origin.requireOwned(unit.media); decodeSourcePages(value).map { SourcePageImage(it.url, it.headers, origin.resourceAuthority) }
+        check(unit.configurationSha256 != null) { "Private source locator needs a current configuration binding" }
+        val result = sessions.callWithReceipt(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) },
+            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256, background = background)
+        try {
+            SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
+            val pages = result.nativeImages?.images() ?: decodeSourcePages(result.value).map { SourcePageImage(it.url, it.headers, result.resources) }
+            sessions.requireCurrent(result); kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            return pages
+        } catch (failure: Throwable) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { result.nativeImages?.closeAndJoin() }; throw failure
         }
     }
 

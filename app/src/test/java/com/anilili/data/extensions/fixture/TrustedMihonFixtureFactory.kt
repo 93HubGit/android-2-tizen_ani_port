@@ -4,7 +4,14 @@ import android.app.Application
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.model.*
+import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.serialization.json.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.ForwardingSource
+import okio.buffer
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -18,8 +25,55 @@ class TrustedMihonFixtureFactory : SourceFactory {
             "duplicate" -> listOf(MangaSource(), MangaSource())
             "foreign" -> listOf(requireNotNull(MihonFixtureCapture.foreign))
             "large" -> List(129) { MangaSource(it + 1L) }
+            "images" -> listOf(ImageSource(), MangaSource(9_007_199_254_740_994L))
             else -> listOf(MangaSource(), MangaSource(9_007_199_254_740_994L))
         }
+    }
+    class ImageSource : HttpSource() {
+        private val delegate = MangaSource()
+        private var manga: String? = null
+        override val id get() = delegate.id
+        override val name get() = delegate.name
+        override val lang = "en"
+        override val supportsLatest = false
+        override val baseUrl = "https://images.example"
+        override suspend fun getPopularManga(page: Int) = delegate.getPopularManga(page)
+        override suspend fun getLatestUpdates(page: Int) = delegate.getLatestUpdates(page)
+        override suspend fun getSearchManga(page: Int, query: String, filters: FilterList) = delegate.getSearchManga(page, query, filters)
+        override suspend fun getMangaUpdate(value: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
+            manga = value.url
+            return delegate.getMangaUpdate(value, chapters, fetchDetails, fetchChapters)
+        }
+        class ImagePage(index: Int, url: String, image: String?, val nonce: String) : Page(index, url, image)
+        override suspend fun getPageList(chapter: SChapter): List<Page> {
+            check(manga != null && chapter.memo["manga"] == JsonPrimitive(manga))
+            return listOf(ImagePage(99, "$baseUrl/page/a", null, "alpha"), ImagePage(3, "$baseUrl/page/b", "$baseUrl/image/b", "beta"))
+        }
+        override suspend fun getImageUrl(page: Page): String {
+            MihonFixtureCapture.imageUrlsResolved.incrementAndGet()
+            MihonFixtureCapture.imageEntered?.complete(Unit); MihonFixtureCapture.imageGate?.await()
+            return "$baseUrl/image/a"
+        }
+        override fun imageRequest(page: Page): Request {
+            val original = page as ImagePage
+            return Request.Builder().url(requireNotNull(original.imageUrl))
+                .header("X-Fixture-Page", original.nonce).post(original.nonce.toRequestBody()).build()
+        }
+        override val client by lazy { super.client.newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            MihonFixtureCapture.imageRequests.add("${request.method}:${request.url.encodedPath}:${request.header("X-Fixture-Page")}")
+            val body = MihonFixtureCapture.imageBytes.toResponseBody("image/png".toMediaType())
+            val input = object : ForwardingSource(body.source()) {
+                private var closed = false
+                override fun close() { if (!closed) { closed = true; MihonFixtureCapture.imageBodiesClosed.incrementAndGet() }; super.close() }
+            }.buffer()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+                .body(object : ResponseBody() {
+                    override fun contentType() = body.contentType()
+                    override fun contentLength() = body.contentLength()
+                    override fun source() = input
+                }).build()
+        }.build() }
     }
     class MangaSource(private val sourceId: Long = 9_007_199_254_740_993L) : Source {
         private var calls = 0

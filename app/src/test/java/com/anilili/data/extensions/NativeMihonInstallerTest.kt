@@ -57,6 +57,9 @@ class NativeMihonInstallerTest {
 
     @Before fun open() = runBlocking<Unit> {
         MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null
+        MihonFixtureCapture.imageEntered = null; MihonFixtureCapture.imageGate = null
+        MihonFixtureCapture.imageBytes = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
+        MihonFixtureCapture.imageRequests.clear(); MihonFixtureCapture.imageBodiesClosed.set(0); MihonFixtureCapture.imageUrlsResolved.set(0)
         context.deleteDatabase("mihon-installer.db")
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         database = MediaDatabase(context, "mihon-installer.db"); registry = ExtensionRepositoryRegistry(database)
@@ -85,6 +88,7 @@ class NativeMihonInstallerTest {
         preferences.pause(); database.close(); context.deleteDatabase("mihon-installer.db")
         com.anilili.data.extensions.fixture.MihonFixtureCapture.application = null
         MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null
+        MihonFixtureCapture.imageEntered = null; MihonFixtureCapture.imageGate = null; MihonFixtureCapture.imageBytes = byteArrayOf()
         val root = File(context.noBackupFilesDir, "native-extensions")
         root.listFiles()?.forEach { assertTrue(it.delete()) }; if (root.exists()) assertTrue(root.delete())
         calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
@@ -120,6 +124,112 @@ class NativeMihonInstallerTest {
         val actual = packages.load(expected.profileId, expected.installation.ownerKey)
         check(actual.authoritySha256 == expected.authoritySha256)
         check(preferences.configuration(expected.profileId, expected.source.packageKey) == expected.configurationRevision)
+    }
+    private fun imageController(changes: MutableStateFlow<Int> = MutableStateFlow(0), enabled: () -> Boolean = { true }) =
+        SourceSessionController(registry, true, 7, 22, "armeabi-v7a", profileId = { profile }, isEnabled = { enabled() },
+            settings = { error("Native images used JS settings") }, preferenceChanges = changes,
+            playing = MutableStateFlow(false), bootstrap = { error("Native images used JS bootstrap") },
+            host = { error("Native images used JS transport") }, nativeRuntime = NativeSourceRuntime(packages, preferences, files,
+                CloudStreamPluginLoader(files, context), mihonLoader, mihonInspector))
+
+    private suspend fun imageUnit(controller: SourceSessionController): SourceMediaUnit {
+        val owner = imageOwner()
+        val catalogue = SourceCatalogRepository(controller)
+        val item = catalogue.search(owner, "images", "title", 1).items.single()
+        return requireNotNull(catalogue.detail(owner, "images", item).units).single()
+    }
+    private suspend fun imageOwner() = packages.installedSources(profile).single {
+        (it.source.selector as NativeMihonSelector).declaredId == "9007199254740993"
+    }.installation.ownerKey
+    private suspend fun installImageSource(): NativeParentState {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("mihon_fixture", 0).edit().putString("mode", "images").commit() }
+        return installer.approve(installer.review(offer))
+    }
+
+    @Test fun nativePagesKeepOriginalObjectsPostRequestsOrderAndPrivateReaderLifetime() = runBlocking<Unit> {
+        installImageSource(); val controller = imageController()
+        var pages = emptyList<SourcePageImage>()
+        try {
+            val unit = imageUnit(controller)
+            pages = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
+            assertEquals(2, pages.size); assertTrue(pages.all { it.native != null })
+            val application = requireNotNull(MihonFixtureCapture.application)
+            val images = SourceImageRepository(context, true, controller::requireCurrent,
+                nativeContext = { error("Typed pages used raw native transport") }, broker = { error("Typed pages used HTTP fallback") })
+            images.load(pages[0]).use { assertEquals(1, it.width); assertEquals(1, it.height) }
+            images.load(pages[1]).use { assertEquals(1, it.width) }
+            assertEquals(listOf("POST:/image/a:alpha", "POST:/image/b:beta"), MihonFixtureCapture.imageRequests.toList())
+            assertEquals(1, MihonFixtureCapture.imageUrlsResolved.get()); assertEquals(2, MihonFixtureCapture.imageBodiesClosed.get())
+            images.load(pages[0]).use { assertEquals(1, it.height) }
+            assertEquals(2, MihonFixtureCapture.imageRequests.size)
+            val ids = com.anilili.data.reading.sourcePageIds(pages)
+            com.anilili.ui.sources.SourceImageReaderState(unit, false, pages, ids).closeAndJoin()
+            assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+            assertTrue(runCatching { images.load(pages[0]).close() }.isFailure)
+            val reopened = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
+            try {
+                assertEquals(ids, com.anilili.data.reading.sourcePageIds(reopened))
+                assertNotEquals(sourcePageCacheKey(pages[0], requireNotNull(pages[0].authority)), sourcePageCacheKey(reopened[0], requireNotNull(reopened[0].authority)))
+            } finally { closeSourcePageResourcesAndJoin(reopened) }
+            images.clearCache()
+        } finally { closeSourcePageResourcesAndJoin(pages); controller.close() }
+    }
+
+    @Test fun cancellingNativeImageResolutionRetiresTheSdkAndDrainsPageResources() = runBlocking<Unit> {
+        installImageSource(); val controller = imageController(); var pages = emptyList<SourcePageImage>()
+        val entered = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>()
+        MihonFixtureCapture.imageEntered = entered; MihonFixtureCapture.imageGate = gate
+        try {
+            val unit = imageUnit(controller)
+            pages = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
+            val images = SourceImageRepository(context, true, controller::requireCurrent)
+            val request = async { images.load(pages[0]).close() }
+            withTimeout(10_000) { entered.await() }; request.cancelAndJoin()
+            assertTrue(runCatching { pages[0].native!!.chapter.validate() }.isFailure)
+            withTimeout(10_000) { closeSourcePageResourcesAndJoin(pages) }
+            assertTrue(MihonFixtureCapture.imageRequests.isEmpty())
+        } finally { gate.complete(Unit); closeSourcePageResourcesAndJoin(pages); controller.close() }
+    }
+
+    @Test fun disablingOrSwitchingProfileRevokesRetainedNativePagesAndCannotUseCachedBytes() = runBlocking<Unit> {
+        installImageSource(); var enabled = true; val changes = MutableStateFlow(0)
+        val controller = imageController(changes) { enabled }; var pages = emptyList<SourcePageImage>()
+        try {
+            val unit = imageUnit(controller)
+            pages = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
+            val images = SourceImageRepository(context, true, controller::requireCurrent)
+            images.load(pages[0]).close()
+            val application = requireNotNull(MihonFixtureCapture.application)
+            enabled = false; changes.value++
+            withTimeout(10_000) { while (runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isSuccess) delay(10) }
+            assertTrue(runCatching { images.load(pages[0]).close() }.isFailure)
+            enabled = true; changes.value++
+            val fresh = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
+            try {
+                val previousApplication = requireNotNull(MihonFixtureCapture.application)
+                com.anilili.ui.sources.SourceImageReaderState(unit, false, fresh).close()
+                controller.pauseForProfileSwitch { preferences.pause() }; profile = "other"
+                assertTrue(runCatching { previousApplication.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+                assertTrue(runCatching { images.load(fresh[0]).close() }.isFailure)
+            } finally { closeSourcePageResourcesAndJoin(fresh) }
+            images.clearCache()
+        } finally { closeSourcePageResourcesAndJoin(pages); controller.close() }
+    }
+
+    @Test fun oversizedNativeImagesCloseTheirResponseAndUninstallRevokesTheReader() = runBlocking<Unit> {
+        val parent = installImageSource(); val controller = imageController(); var pages = emptyList<SourcePageImage>()
+        try {
+            val unit = imageUnit(controller)
+            pages = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
+            MihonFixtureCapture.imageBytes = ByteArray(MAX_SOURCE_IMAGE_BYTES + 1)
+            val images = SourceImageRepository(context, true, controller::requireCurrent)
+            assertTrue(runCatching { images.load(pages[1]).close() }.isFailure)
+            assertEquals(1, MihonFixtureCapture.imageBodiesClosed.get())
+            packages.uninstall(parent)
+            assertTrue(runCatching { pages[0].native!!.chapter.validate() }.isFailure)
+            assertTrue(runCatching { images.load(pages[0]).close() }.isFailure)
+            images.clearCache()
+        } finally { closeSourcePageResourcesAndJoin(pages); controller.close() }
     }
     private suspend fun popular(lease: MihonSourceSessions.Lease, installed: NativeInstalledPackage): SManga =
         lease.execute({}, { execution -> execution.loaded.withSource(installed.source) { it.getPopularManga(1).mangas.single() } })

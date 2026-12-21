@@ -11,4 +11,10 @@ object MihonFixtureCapture {
     @Volatile var idOverride: Long? = null
     @Volatile var searchEntered: CompletableDeferred<Unit>? = null
     @Volatile var searchGate: CompletableDeferred<Unit>? = null
+    @Volatile var imageEntered: CompletableDeferred<Unit>? = null
+    @Volatile var imageGate: CompletableDeferred<Unit>? = null
+    @Volatile var imageBytes: ByteArray = byteArrayOf()
+    val imageRequests = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    val imageBodiesClosed = java.util.concurrent.atomic.AtomicInteger()
+    val imageUrlsResolved = java.util.concurrent.atomic.AtomicInteger()
 }
