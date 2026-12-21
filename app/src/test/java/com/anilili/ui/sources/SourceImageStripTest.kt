@@ -33,6 +33,35 @@ class SourceImageStripTest {
         assertTrue(runCatching { snapshot.startAt(current, 9, Double.NaN) }.isFailure)
     }
 
+    @Test fun transientViewportCursorRestoresStablePageIdentityWithoutChangingPreviewOrOpeningPosition() {
+        val original = reader(1, count = 12)
+        val preview = SourceImageReaderState(original.unit, true, pageIds = original.pageIds, account = original.account)
+        val cursor = SourceImageCursor(preview, 9, 0.73)
+        assertTrue(cursor.belongsTo(preview)); assertFalse(cursor.belongsTo(original))
+        assertEquals(2 to 0.73, cursor.resolve(preview.pageIds.reversed()))
+        assertEquals(0, preview.page); assertEquals(0.0, preview.fraction, 0.0); assertTrue(preview.preview)
+        assertEquals(MediaKind.MANGA, preview.unit.media.kind)
+        assertTrue(runCatching { cursor.resolve(listOf("missing")) }.isFailure)
+        assertTrue(runCatching { cursor.resolve(listOf(cursor.pageId, cursor.pageId)) }.isFailure)
+        assertTrue(runCatching { SourceImageCursor(preview, 12, 0.0) }.isFailure)
+        assertTrue(runCatching { SourceImageCursor(preview, 9, Double.NaN) }.isFailure)
+    }
+
+    @Test fun adjacentViewportCursorBelongsOnlyToItsLiveWindow() = runBlocking<Unit> {
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val root = reader(0)
+        val strip = SourceImageStrip(root, workers, load = { reader(1) }, flush = {}, verify = {})
+        root.strip = strip
+        try {
+            strip.prepare(strip.snapshot.value.pages.last())
+            val next = withTimeout(5000) { strip.snapshot.first { it.chapters.size == 2 } }.chapters.last()
+            val cursor = SourceImageCursor(next, 1, 0.42)
+            assertTrue(cursor.belongsTo(root)); assertFalse(cursor.belongsTo(reader(0)))
+            strip.closeAndJoin()
+            assertFalse(cursor.belongsTo(root))
+        } finally { strip.closeAndJoin(); workers.cancel() }
+    }
+
     @Test fun appendIsLateSingleFlightAndKeepsOriginalChapterIdsAndRootIdentity() = runBlocking<Unit> {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = reader(0); val started = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>(); var calls = 0
@@ -56,6 +85,7 @@ class SourceImageStripTest {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = reader(0)
         val strip = SourceImageStrip(root, workers, load = { reader(units.indexOf(it)) }, flush = {}, verify = {})
+        root.strip = strip
         try {
             strip.prepare(strip.snapshot.value.pages.last())
             withTimeout(5000) { strip.snapshot.first { it.chapters.size == 2 }; strip.preparing.first { !it } }
@@ -63,11 +93,34 @@ class SourceImageStripTest {
             val before = withTimeout(5000) { strip.snapshot.first { it.chapters.size == 3 }.also { strip.preparing.first { !it } } }
             strip.prepare(before.pages.last()); assertFalse(strip.preparing.value)
             val visible = before.pages[3]
-            strip.visible(visible); strip.prepare(before.pages.last())
+            strip.visible(visible, 0.42); strip.prepare(before.pages.last())
             val after = withTimeout(5000) { strip.snapshot.first { it.chapters.last().unit === units[3] } }
             assertFalse(strip.contains(root)); assertTrue(after.chapters.any { it === visible.reader })
             assertEquals(before.pages.drop(3).map { it.key }, after.pages.take(6).map { it.key })
             assertEquals(listOf(units[1], units[2], units[3]), after.chapters.map { it.unit })
+            // A recreated layout must use the retained viewport, even after its original root was evicted.
+            val retained = strip.viewport
+            val (index, fraction) = after.startAt(retained.reader, retained.page, retained.fraction)
+            assertSame(visible.reader, after.pages[index].reader)
+            assertEquals(visible.page, after.pages[index].page); assertEquals(0.42, fraction, 0.0)
+            assertEquals(0 to 0.0, sourceImageOpeningPosition(root))
+            strip.rememberViewport(root, 0, 0.0)
+            assertSame(retained, strip.viewport)
+        } finally { strip.closeAndJoin(); workers.cancel() }
+    }
+
+    @Test fun pagedNavigationUpdatesTheControllerAnchorBeforeEnteringAContinuousLayout() = runBlocking<Unit> {
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val root = reader(1, count = 12)
+        val strip = SourceImageStrip(root, workers, load = { error("No prefetch") }, flush = {}, verify = {})
+        root.strip = strip
+        try {
+            assertEquals(0 to 0.0, sourceImageOpeningPosition(root))
+            strip.rememberViewport(root, 9, 0.73)
+            val retained = strip.viewport
+            assertEquals(9 to 0.73, strip.snapshot.value.startAt(retained.reader, retained.page, retained.fraction))
+            assertEquals(9 to 0.73, sourceImageOpeningPosition(root))
+            assertEquals(0, root.page); assertEquals(0.0, root.fraction, 0.0)
         } finally { strip.closeAndJoin(); workers.cancel() }
     }
 

@@ -12,6 +12,7 @@ import com.anilili.data.storage.*
 import com.anilili.playback.PublishedFile
 import com.anilili.ui.sources.SourceImageReaderState
 import com.anilili.ui.sources.SourceImageStrip
+import com.anilili.ui.sources.SourceImageCursor
 import com.anilili.ui.sources.SourceNovelReaderState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -192,11 +193,16 @@ internal class ReadingDownloadsViewModel(
 
     fun cancelExport() { if (state.value.exportProgress != null) operation?.cancel() }
 
-    fun open(record: ReadingDownload) {
+    fun open(record: ReadingDownload) = open(record, null)
+
+    private fun open(record: ReadingDownload, cursor: SourceImageCursor?) {
         val account = owner ?: return
         if (state.value.busy || record.status != ReadingDownloadStatus.DONE) return
+        val prior = state.value.reader
+        if (cursor != null && (prior == null || !cursor.belongsTo(prior) || cursor.reader.account != account ||
+            cursor.reader.unit.unitId != record.unitId || cursor.reader.unit.media.target != record.ref.target)) return
         val mark = stamp()
-        val privateSession = com.anilili.data.privacy.IncognitoMode.on
+        val privateSession = cursor?.reader?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on
         _state.update { it.copy(busy = true, message = null) }
         operation = viewModelScope.launch {
             var opened: ReadingChapterSource? = null
@@ -205,6 +211,7 @@ internal class ReadingDownloadsViewModel(
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { _state.update { it.copy(saveFailed = true, message = "Save the current position before opening another chapter, or choose Leave without saving.") }; return@launch }
                 requireOwner(account, mark)
+                if (cursor != null) check(state.value.reader === prior && cursor.belongsTo(requireNotNull(prior)))
                 _state.value.reader?.closeAndJoin()
                 _state.value.novel?.images?.closeAndJoin()
                 _state.update { it.copy(reader = null, novel = null) }
@@ -242,9 +249,10 @@ internal class ReadingDownloadsViewModel(
                         history = SourceHistoryWrite.offline(account, current, privateSession), privateSession = privateSession, origin = origin), saveFailed = false) }
                 } else {
                     val ids = session.manifest.pages.map { it.pageId }
-                    val (page, fraction) = progress.imageResume(account.profileId, current.ref, current.unitId, ids)
+                    val (page, fraction) = cursor?.resolve(ids) ?: progress.imageResume(account.profileId, current.ref, current.unitId, ids)
                     requireOwner(account, mark); session.validate()
                     check(progress.isProgressCurrent(account.profileId, current.ref, origin))
+                    cursor?.reader?.origin?.let { check(progress.isProgressCurrent(account.profileId, current.ref, it)) }
                     chapterRecords = siblings; currentRecord = current
                     val reader = SourceImageReaderState(selected, false, pageIds = ids, page = page, fraction = fraction,
                         previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1),
@@ -290,8 +298,8 @@ internal class ReadingDownloadsViewModel(
         } catch (error: Throwable) { withContext(NonCancellable) { source.closeAndJoin() }; throw error }
     }
 
-    fun chapter(unit: SourceMediaUnit, preview: Boolean) {
-        if (!preview) chapterRecords.singleOrNull { it.unitId == unit.unitId && it.ref.target == unit.media.target }?.let(::open)
+    fun chapter(unit: SourceMediaUnit, preview: Boolean, cursor: SourceImageCursor? = null) {
+        if (!preview) chapterRecords.singleOrNull { it.unitId == unit.unitId && it.ref.target == unit.media.target }?.let { open(it, cursor) }
     }
 
     fun position(unit: SourceMediaUnit, page: Int, fraction: Double) {

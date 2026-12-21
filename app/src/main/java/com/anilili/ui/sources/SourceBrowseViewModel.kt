@@ -524,18 +524,21 @@ internal class SourceBrowseViewModel(private val owner: String,
             privateSession = reader.privateSession || com.anilili.data.privacy.IncognitoMode.on, history = reader.history, origin = reader.origin))
     }
 
-    fun readImages(unit: SourceMediaUnit, preview: Boolean = false) {
+    fun readImages(unit: SourceMediaUnit, preview: Boolean = false, cursor: SourceImageCursor? = null) {
         if (unit.media.kind !in setOf(MediaKind.MANGA, MediaKind.COMIC) || unit.unavailable != null ||
             unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
+        val prior = _state.value.imageReader
+        if (cursor != null && (prior == null || !cursor.belongsTo(prior) || cursor.reader.unit !== unit || cursor.reader.preview != preview)) return
         val chapters = _state.value.units.orEmpty()
-        val privateSession = com.anilili.data.privacy.IncognitoMode.on
+        val privateSession = cursor?.reader?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on
         launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            val account = sourceAccount(unit.profileId)
+            if (cursor != null) check(_state.value.imageReader === prior && cursor.belongsTo(requireNotNull(prior)) && cursor.reader.account == account)
             _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
             _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
-            val account = sourceAccount(unit.profileId)
             val ordered = withContext(Dispatchers.Default) { ascendingReadingChapters(chapters) }
-            val reader = imageChapter(unit, preview, ordered, account, true, privateSession)
+            val reader = imageChapter(unit, preview, ordered, account, true, privateSession, cursor)
             if (current(epoch, snapshot)) {
                 if (reader.pageCount > 0) reader.strip = SourceImageStrip(reader, viewModelScope,
                     load = { next -> imageChapter(next, preview, ordered, account, false, privateSession) }, flush = ::flushImagePosition,
@@ -549,18 +552,20 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
 
     private suspend fun imageChapter(unit: SourceMediaUnit, preview: Boolean, ordered: List<SourceMediaUnit>, account: AccountScope,
-        resume: Boolean, privateSession: Boolean): SourceImageReaderState {
+        resume: Boolean, privateSession: Boolean, cursor: SourceImageCursor? = null): SourceImageReaderState {
         val origin = AppGraph.readingProgress.captureProgressOrigin(account)
         val pages = catalogue.pages(owner, route, unit)
         try {
         val ids = withContext(Dispatchers.Default) { sourcePageIds(pages) }
-        val (page, fraction) = if (resume && pages.isNotEmpty()) AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids) else 0 to 0.0
+        val (page, fraction) = cursor?.resolve(ids)
+            ?: if (resume && pages.isNotEmpty()) AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids) else 0 to 0.0
         val index = ordered.indexOf(unit)
         check(index >= 0)
         AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
         pages.firstOrNull()?.authority?.let { AppGraph.sourceSessions.requireCurrent(it) }
         val history = if (preview) null else prepareHistory(unit, account, privateSession)
         check(AppGraph.readingProgress.isProgressCurrent(unit.profileId, unit.media, origin))
+        cursor?.reader?.origin?.let { check(AppGraph.readingProgress.isProgressCurrent(unit.profileId, unit.media, it)) }
         return SourceImageReaderState(unit, preview, pages, ids, page, fraction,
             adjacentReadingChapter(ordered, index, -1)?.let(ordered::get), adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
             "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account, ordered,

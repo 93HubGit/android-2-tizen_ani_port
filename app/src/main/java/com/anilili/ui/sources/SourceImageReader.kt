@@ -29,17 +29,25 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
+internal fun sourceImageOpeningPosition(reader: SourceImageReaderState): Pair<Int, Double> {
+    val cursor = reader.strip?.viewport
+    return if (cursor != null && cursor.reader === reader) cursor.page to cursor.fraction else reader.page to reader.fraction
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<SourceMediaUnit>, busy: Boolean, message: String?,
     onPosition: (SourceMediaUnit, Int, Double) -> Unit, flush: suspend () -> Unit,
-    onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit, onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
-    val active = reader.strip?.active?.collectAsState()?.value ?: reader
-    var page by remember(reader) { mutableIntStateOf(reader.page) }
-    var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
+    onRead: (SourceMediaUnit, Boolean, SourceImageCursor?) -> Unit, onClose: () -> Unit, onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
+    val stripActive = reader.strip?.active?.collectAsState()?.value ?: reader
+    // Scroll frames update this holder without recomposing the whole parent for adjacent pages.
+    val viewport = remember(reader) { arrayOfNulls<SourceImageCursor>(1) }
+    val opening = remember(reader) { sourceImageOpeningPosition(reader) }
+    var page by remember(reader) { mutableIntStateOf(opening.first) }
+    var fraction by remember(reader) { mutableDoubleStateOf(opening.second) }
     var retry by remember(reader) { mutableIntStateOf(0) }
     val views = remember(reader) { mutableMapOf<Int, SourcePageView>() }
-    var translationFocusPage by remember(reader) { mutableIntStateOf(reader.page) }
+    var translationFocusPage by remember(reader) { mutableIntStateOf(opening.first) }
     var error by remember(reader) { mutableStateOf(false) }
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
@@ -97,8 +105,14 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     }
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val mode = settings?.let { readerImageMode(it, firstShape?.width ?: 0, firstShape?.height ?: 0) } ?: "ltr"
-    LaunchedEffect(mode, active) {
-        if (active !== reader && mode !in setOf("vertical", "webtoon") && !busy) onRead(active.unit, reader.preview)
+    val continuous = mode in setOf("vertical", "webtoon")
+    val cursor = reader.strip?.viewport ?: viewport[0]
+    val active = if (continuous) stripActive else cursor?.reader ?: reader
+    val handoff = cursor?.takeIf { !continuous && it.reader !== reader }
+    val changingChapter = handoff != null
+    LaunchedEffect(mode, handoff, busy, settingsOpen, message, preferences != null) {
+        if (handoff != null && preferences != null && !busy && !settingsOpen && message == null)
+            onRead(handoff.reader.unit, handoff.reader.preview, handoff)
     }
     LaunchedEffect(mode) { if (mode in setOf("vertical", "webtoon")) { presentedPage = -1; images.clear() } }
     val spreads = remember(reader, preferences?.flag("doublePageLandscape"), landscape, mode) {
@@ -163,6 +177,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         scope.launch {
             try {
                 flush()
+                reader.strip?.rememberViewport(reader, nextPage, 0.0)
                 page = nextPage; fraction = 0.0; error = false
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = true; retry++ }
@@ -174,15 +189,15 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         if (currentBusy || turning || settingsOpen || chaptersOpen || translationPage != null) return
         when (action) {
             ReaderTapAction.toggleMenu -> controlsVisible = !controlsVisible
-            ReaderTapAction.prevChapter -> active.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
-            ReaderTapAction.nextChapter -> active.next?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            ReaderTapAction.prevChapter -> active.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview, null) }
+            ReaderTapAction.nextChapter -> active.next?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview, null) }
             else -> Unit
         }
     }
     MidnightPage(onDismiss = onClose) {
         com.anilili.ui.components.IncognitoNotice()
         if (preferences != null) ReaderComfort(preferences)
-        if (preferences != null && mode !in setOf("vertical", "webtoon") && !busy && translationPage == null && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
+        if (preferences != null && !continuous && !changingChapter && !busy && translationPage == null && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
         if (controlsVisible) {
             Text(active.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text((if (reader.preview) "Preview · " else "") + active.chapterLabel, style = MaterialTheme.typography.labelLarge)
@@ -203,7 +218,10 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             Spacer(Modifier.weight(1f))
         } else if (!busy && reader.pageCount == 0) {
             Text("This chapter has no readable pages.")
-            MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
+            MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview, null) })
+            Spacer(Modifier.weight(1f))
+        } else if (changingChapter) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
             Spacer(Modifier.weight(1f))
         } else if (reader.pageCount > 0 && mode in setOf("vertical", "webtoon")) {
             SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || translationPage != null || message != null,
@@ -215,8 +233,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                     if (current.map { Triple(it.owner, it.pageId, it.displayScale) } != translationViewports.map { Triple(it.owner, it.pageId, it.displayScale) })
                         translationViewports = current
                 },
-                onTranslationPage = { stripTranslationPage[0] = it }) { chapter, realPage, position ->
-                if (chapter === reader) { page = realPage; fraction = position }
+                onTranslationPage = { stripTranslationPage[0] = it },
+                onCursor = { chapter, realPage, position ->
+                    if (reader.strip == null) viewport[0] = SourceImageCursor(chapter, realPage, position)
+                    if (chapter === reader) { page = realPage; fraction = position }
+                }) { chapter, realPage, position ->
                 currentPosition(chapter.unit, realPage, position)
             }
         } else if (reader.pageCount > 0) {
@@ -236,6 +257,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                             positions[selectedPage] = next
                             if (!currentBusy && !turning) readerSpreadPosition(visiblePages, positions)?.let { (realPage, position) ->
                                 page = realPage; fraction = position; currentPosition(reader.unit, realPage, position)
+                                reader.strip?.rememberViewport(reader, realPage, position)
                             }
                         },
                         turn = ::turn, failed = { error = true; positions.remove(selectedPage); ready.remove(selectedPage) }, initialPreferences = preferences,
@@ -292,8 +314,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             }
         } else Spacer(Modifier.weight(1f))
         if (controlsVisible) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MidnightQuietAction("Previous chapter", { active.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && active.previous?.unavailable == null && active.previous != null)
-            MidnightQuietAction("Next chapter", { active.next?.let { onRead(it, reader.preview) } }, enabled = !busy && active.next?.unavailable == null && active.next != null)
+            MidnightQuietAction("Previous chapter", { active.previous?.let { onRead(it, reader.preview, null) } }, enabled = !busy && active.previous?.unavailable == null && active.previous != null)
+            MidnightQuietAction("Next chapter", { active.next?.let { onRead(it, reader.preview, null) } }, enabled = !busy && active.next?.unavailable == null && active.next != null)
             MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())
             MidnightQuietAction("Back to chapters", onClose)
             MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
@@ -332,7 +354,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             Image(painterResource(R.drawable.google_translate_attribution), "Powered by Google Translate", Modifier.width(264.dp).height(24.dp))
     }
     if (settingsOpen && settings != null) ReaderSettingsDialog(active.unit, settings, onClose = { settingsOpen = false })
-    if (chaptersOpen) ReaderChapterPicker(chapters, active.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
+    if (chaptersOpen) ReaderChapterPicker(chapters, active.unit, { chaptersOpen = false; onRead(it, reader.preview, null) }, { chaptersOpen = false })
     translationPage?.let { target -> ReaderTranslationDialog(target, translationService,
         preferences = preferences ?: ReaderPreferences(),
         saved = translated?.takeIf { it.page.pageId == target.pageId && it.page.crop == target.crop }, onApply = {
