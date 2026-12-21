@@ -58,4 +58,30 @@ class NativeDefaultCatalogTest {
         assertEquals("Source API 1.7 is not supported.", mihonOfferIncompatibility(changed(library = "1.7"), 35, catalog))
         assertNotNull(mihonOfferIncompatibility(changed(library = "1.99999999999999999999999999"), 35, catalog))
     }
+
+    @Test fun videoDefaultPinsExactCodeAndCompleteRegistrationsWithoutApprovingAnotherRevision() {
+        val catalog = NativeDefaultCatalog.parse(bytes())
+        val entry = catalog.videoEntries.single()
+        assertEquals("ARTE", entry.code.nativeId)
+        assertEquals("9384f720f7ddf51f6c9dc3d2bc625f3e898988bcb0c1ff76af22061510f695aa", entry.code.artifact.sha256)
+        assertEquals(22295L, entry.code.artifact.bytes)
+        assertEquals("fr.arte.ArtePlugin", entry.code.entryClass)
+        assertEquals(46, entry.code.nativeVersion)
+        assertFalse(entry.compatible(21)); assertTrue(entry.compatible(22)); assertTrue(entry.compatible(35))
+        catalog.requireEntry(entry); entry.requireSources(entry.sources)
+        assertTrue(runCatching { NativeDefaultCatalog.parse(bytes()).requireEntry(entry) }.isFailure)
+        assertTrue(runCatching { entry.requireSources(emptyList()) }.isFailure)
+        val expected = entry.sources.single()
+        val changed = NativeSourceDescription(expected.packageKey, null, expected.selector, expected.nativeVersion,
+            expected.contentKinds, listOf("en"), expected.capabilities, expected.visibility)
+        assertTrue(runCatching { entry.requireSources(listOf(changed)) }.isFailure)
+        assertTrue(runCatching { entry.requireCode(NativePackageCode(entry.code.repositoryUrl, entry.code.nativeId, true,
+            entry.code.artifact, entry.code.entryClass, 47, false)) }.isFailure)
+        val root = extensionJson(bytes(), 256 * 1024)
+        val row = root.getValue("videoPackages").jsonArray.single().jsonObject
+        val invalid = listOf(JsonArray(listOf(row, row)), JsonArray(listOf(JsonObject(row + ("minSdk" to JsonPrimitive(21))))))
+        invalid.forEach { video ->
+            assertTrue(runCatching { NativeDefaultCatalog.parse(extensionCanonical(JsonObject(root + ("videoPackages" to video)))) }.isFailure)
+        }
+    }
 }

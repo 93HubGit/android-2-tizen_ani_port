@@ -48,6 +48,15 @@ and full licence are bundled as `inter-OFL.txt`.
 
 ## Distribution and extension packages
 
+The reviewed **ARTE v46** extension is published by **aslafy-z**, Copyright (c)
+2026, under the MIT License. Its exact full licence is included as
+`aslafy-z-cloudstream-plugins-MIT.txt`. The release default pins the separately
+downloaded package bytes and its published source revision
+`6996c125b2d5ec94e3d61809b0222660044d3f60` from
+[aslafy-z/cloudstream-plugins](https://github.com/aslafy-z/cloudstream-plugins).
+The package is not bundled into Anilife's APK. This selection does not approve
+other packages or versions from that repository, or grant rights to media.
+
 The APK includes this notice under `assets/legal/THIRD_PARTY_NOTICES.txt` and the
 referenced licence texts under `assets/licenses/`. A source distribution retains
 the runtime receipts, complete received source and original per-file notices.

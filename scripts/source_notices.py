@@ -10,6 +10,7 @@ COPIES = {
     "licenses/anilife-GPL-3.0.txt": "LICENSE",
     "licenses/cloudstream-GPL-3.0.txt": "cloudstream-runtime/upstream/LICENSE",
     "licenses/mihon-Apache-2.0.txt": "mihon-runtime/upstream/LICENSE-Apache-2.0.txt",
+    "licenses/aslafy-z-cloudstream-plugins-MIT.txt": "docs/licenses/aslafy-z-cloudstream-plugins-MIT.txt",
 }
 HEADERS = {
     "licenses/cloudstream-AOSP-NOTICE.txt": "cloudstream-runtime/upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/HlsPlaylistParser.kt",

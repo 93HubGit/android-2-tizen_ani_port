@@ -28,7 +28,7 @@ class SourceNoticesTest(unittest.TestCase):
     def test_copies_whole_licences_and_exact_original_headers_without_source_code(self):
         self.sync()
         notices = verify_notices(self.project)
-        self.assertEqual(6, len(notices))
+        self.assertEqual(len(COPIES) + len(HEADERS), len(notices))
         for target in HEADERS:
             self.assertIn(b"Copyright original contributor\r\n", notices[target])
             self.assertNotIn(b"package fixture", notices[target])

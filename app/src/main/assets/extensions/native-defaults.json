@@ -497,5 +497,51 @@
         ]
       }
     }
+  ],
+  "videoPackages": [
+    {
+      "code": {
+        "engine": "cloudstream",
+        "repository": "https://github.com/aslafy-z/cloudstream-plugins/releases/download/catalog-stable/repo.json",
+        "nativeId": "ARTE",
+        "explicitIdentity": true,
+        "bytes": 22295,
+        "sha256": "9384f720f7ddf51f6c9dc3d2bc625f3e898988bcb0c1ff76af22061510f695aa",
+        "entryClass": "fr.arte.ArtePlugin",
+        "nativeVersion": 46,
+        "resources": false
+      },
+      "repositoryName": "aslafy-z CloudStream plugins",
+      "listUrl": "https://github.com/aslafy-z/cloudstream-plugins/releases/download/catalog-stable/plugins.json",
+      "name": "ARTE",
+      "downloadUrl": "https://github.com/aslafy-z/cloudstream-plugins/releases/download/ARTE-v2026.10.22.46/ARTE.cs3",
+      "language": "fr",
+      "tvTypes": ["Movie", "TvSeries"],
+      "minSdk": 22,
+      "sources": [
+        {
+          "package": "bd981f4b6eb619e72d7b7107dfc873eb98b729b326fc0abef40233edd6585b6c",
+          "discriminator": null,
+          "class": "fr.arte.ArteProvider",
+          "name": "ARTE",
+          "mainUrlSha256": "1d5dc2325173b4ddb6be3cd5ef61d543716d4a5f5b16f52f9aba957c6bc51242",
+          "nativeVersion": 46,
+          "kinds": ["MOVIE", "TV"],
+          "languages": ["fr"],
+          "capabilities": ["detail", "episodes", "search", "streams"],
+          "visibility": "general"
+        }
+      ],
+      "provenance": {
+        "repository": "https://github.com/aslafy-z/cloudstream-plugins",
+        "publishedSourceCommit": "6996c125b2d5ec94e3d61809b0222660044d3f60",
+        "license": "MIT",
+        "licenseSha256": "0fdb6d268c0b0556372ce779bdf8dda972a8d1013635426cac2669f474a2fa83",
+        "releaseAssetId": 666670159,
+        "referenceFixtureCommit": "a8b662d5cb320ee41c59d4a86e5a356d2598dd96",
+        "referenceFixtureRun": 50726305638,
+        "qualification": "Exact archive and DEX declarations inspected; referenced host methods/fields pass both form fixtures. Published source identity is not a reproducible-build proof. Real ART, region, playback and signed RC acceptance remain tester-owned. No other repository packages or versions are approved."
+      }
+    }
   ]
 }
