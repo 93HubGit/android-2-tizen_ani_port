@@ -1,0 +1,24 @@
+{
+  "format": "anilife.dependency-source-candidates.v1",
+  "qualification": "Source-only collection at declared dependency revisions; not executable package approval or a complete distribution audit.",
+  "sources": [
+    {
+      "name": "NewPipeExtractor-v0.26.3-source.tar.gz",
+      "repository": "TeamNewPipe/NewPipeExtractor",
+      "revision": "caae86c943857cc6e1a762e3488d6a14e9cf7800",
+      "coordinates": ["com.github.teamnewpipe:NewPipeExtractor:v0.26.3"],
+      "license": "GPL-3.0-or-later",
+      "requiredFiles": ["LICENSE", "build.gradle.kts", "settings.gradle.kts", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
+      "licenseFiles": ["LICENSE"]
+    },
+    {
+      "name": "rhino-1.8.1-source.tar.gz",
+      "repository": "mozilla/rhino",
+      "revision": "f2d1ffef9dafbd625ca1ea79b8893ecbaee07e61",
+      "coordinates": ["org.mozilla:rhino:1.8.1", "org.mozilla:rhino-engine:1.8.1"],
+      "license": "MPL-2.0",
+      "requiredFiles": ["LICENSE.txt", "NOTICE.txt", "settings.gradle", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
+      "licenseFiles": ["LICENSE.txt", "NOTICE.txt", "NOTICE-tools.txt"]
+    }
+  ]
+}
