@@ -6,6 +6,7 @@ import android.content.Context
 import cc.anilife.mihon.runtime.MihonSourceBindings
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import okhttp3.OkHttpClient
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -27,6 +28,7 @@ class NetworkHelper @JvmOverloads constructor(
             try { requireCurrent(); response } catch (failure: Throwable) { response.close(); throw failure }
         })
         addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
+        addInterceptor(CloudflareInterceptor(requireCurrent))
     }.build()
 
     init { require(userAgent.isNotBlank() && userAgent.length <= 1024 && userAgent.none { it < ' ' || it == '\u007f' }) }

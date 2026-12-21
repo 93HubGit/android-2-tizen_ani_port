@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -38,6 +39,41 @@ class NativeMihonHttpTest {
     private val packageKey = "a".repeat(64)
     private val url = "https://source.example/".toHttpUrl()
     private lateinit var preferences: NativeSourcePreferences
+
+    @Test fun currentProducerInterceptorsKeepPrivateTransportAndCloseOnlyExplicitChallenges() = runBlocking<Unit> {
+        val closed = java.util.concurrent.atomic.AtomicInteger()
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+            withNativeMihonBindings(owner, network, "Anilife fixture") {
+                val client = Injekt.get<NetworkHelper>().client
+                val names = client.interceptors.map { it.javaClass.simpleName }
+                assertTrue(names.containsAll(listOf("UncaughtExceptionInterceptor", "UserAgentInterceptor", "CloudflareInterceptor")))
+                assertEquals("UncaughtExceptionInterceptor", names.first())
+                assertSame(network.client.cookieJar, client.cookieJar); assertSame(network.client.dns, client.dns)
+                assertSame(network.client.dispatcher, client.dispatcher)
+                fun terminal(mitigation: String?) = client.newBuilder().addInterceptor { chain ->
+                    assertEquals("Anilife fixture", chain.request().header("User-Agent")); assertNull(chain.request().header("Authorization"))
+                    val body = "private-challenge-fixture".toResponseBody()
+                    val input = object : okio.ForwardingSource(body.source()) {
+                        private var ended = false
+                        override fun close() { if (!ended) { ended = true; closed.incrementAndGet() }; super.close() }
+                    }.buffer()
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(403).message("fixture")
+                        .header("Server", "cloudflare").apply { if (mitigation != null) header("cf-mitigated", mitigation) }
+                        .body(object : ResponseBody() {
+                            override fun contentType() = body.contentType()
+                            override fun contentLength() = body.contentLength()
+                            override fun source() = input
+                        }).build()
+                }.build()
+                terminal(null).newCall(Request.Builder().url(url).build()).execute().use { assertEquals(403, it.code) }
+                terminal("guardrails").newCall(Request.Builder().url(url).build()).execute().use { assertEquals(403, it.code) }
+                val failure = runCatching { terminal("challenge").newCall(Request.Builder().url(url.newBuilder().addQueryParameter("token", "private-fixture").build()).build()).execute().close() }.exceptionOrNull()
+                assertTrue(failure is eu.kanade.tachiyomi.network.interceptor.CloudflareChallengeException)
+                assertEquals(3, closed.get())
+                assertFalse(failure.toString().contains("private-fixture")); assertFalse(failure.toString().contains("private-challenge-fixture"))
+            }
+        } }
+    }
 
     @Before fun open() {
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()

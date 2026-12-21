@@ -307,7 +307,7 @@
       "upstreamBlob": "6a17e7ad7af1b0dcf199f5df33a9879797bec12e",
       "originalSha256": "067a81f49233a5a34e3189d838ff58a4a006c39c147e40d682e404db2e3ae964",
       "target": "mihon-runtime/host/NetworkHelper.kt",
-      "adaptedSha256": "ac1a9a6e6db19efeb384ab08343ae20e9f4131b7dac3f9be9727159f07bcd7ad",
+      "adaptedSha256": "f0e02e1c8355db788c512539092ca8054f46926eb97d671aa978938065bd9abf",
       "adaptation": "Adapt the public SDK network API to the existing original-profile transport, coroutine owner and retained private dispatcher/cookies/headers/timeouts. No global Application, HTTP cache, solver or unbound fallback. Retained clients recheck their original call on every request; no private diagnostic logging."
     }
   ]

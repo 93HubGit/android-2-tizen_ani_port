@@ -15,6 +15,14 @@ wiring must be accepted before the app advertises executable Mihon support. A re
 declaration alone does not establish compatibility or trust. No shared HTTP cache,
 headless challenge solver or unbound application network is introduced.
 
+The private client includes the named interceptors checked by current source
+libraries. Its Cloudflare interceptor retains the original owner and cookies,
+closes explicit challenge responses, and returns a constant browser-verification
+reason. Detection uses Cloudflare's documented
+[`cf-mitigated: challenge` header](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/).
+Verification remains an interactive browser operation where the source supports
+one. Repository declarations still do not establish binary or live-source compatibility.
+
 The implementation is received from the frozen predecessor snapshot at
 `af188c7e581e71fdb0599ac6962f1a7269f36101`. Each imported Git blob, original byte hash,
 destination and adaptation is recorded in `UPSTREAM.json` and the application's
