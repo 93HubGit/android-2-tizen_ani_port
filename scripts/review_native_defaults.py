@@ -18,6 +18,12 @@ HASH = re.compile(r"[a-f0-9]{64}")
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
+class CandidateLibraryMismatch(ValueError):
+    def __init__(self, value: str):
+        super().__init__("Candidate needs an unsupported Comics library API")
+        self.declared = value[:64]
+
+
 def checked_url(value: str, *, redirect: bool = False) -> str:
     url = urllib.parse.urlsplit(value)
     hosts = {"github.com", "raw.githubusercontent.com"}
@@ -103,7 +109,7 @@ def manifest_summary(xml: str, expected: dict) -> dict:
     override = metadata.get("tachiyomix.extensionLib")
     library = override if override not in (None, "", "0", "0.0") else ".".join(expected["versionName"].split(".")[:2])
     if library != "1.6":
-        raise ValueError("Candidate needs an unsupported Comics library API")
+        raise CandidateLibraryMismatch(library)
     sdk = root.find("uses-sdk")
     minimum = int(sdk.get(ANDROID + "minSdkVersion", "1")) if sdk is not None else 1
     maximum = sdk.get(ANDROID + "maxSdkVersion") if sdk is not None else None
@@ -210,6 +216,8 @@ def main() -> None:
                 "reason": str(error) if isinstance(error, ValueError) else type(error).__name__}
             if isinstance(error, PublisherMismatch):
                 result["observedPublisherFingerprints"] = error.observed
+            if isinstance(error, CandidateLibraryMismatch):
+                result["manifestLibraryDeclaration"] = error.declared
             results.append(result)
             print(json.dumps(result))
     report = {"format": "anilife.native-default-inspection.v1", "executionApproved": False,
