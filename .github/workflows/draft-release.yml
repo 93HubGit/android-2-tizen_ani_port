@@ -170,11 +170,16 @@ jobs:
       - name: Verify all packaged runtimes and source notices
         run: python3 scripts/check_quickjs_apk.py dist/*.apk
 
+      - name: Package exact repository source
+        run: python3 scripts/source_archive.py --revision "$GITHUB_SHA" --output dist/Anilife-source.tar.gz > dist/SOURCE-PROVENANCE.json
+
       - name: Attest build provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/*.apk
+          subject-path: |
+            dist/*.apk
+            dist/Anilife-source.tar.gz
 
       - name: Attest SBOM
         id: sbom

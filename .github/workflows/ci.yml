@@ -94,6 +94,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_release_version.py'
           python3 scripts/source_notices.py
           python3 -m unittest discover -s scripts -p 'test_source_notices.py'
+          python3 -m unittest discover -s scripts -p 'test_source_archive.py'
 
       - name: Check imports and binary compatibility
         run: |
@@ -232,6 +233,14 @@ jobs:
         run: |
           ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
           python3 scripts/native_sbom.py app/build/reports/cyclonedx-direct/bom.json
+
+      - name: Retain verified source dependency inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-dependencies-${{ matrix.form }}-${{ github.sha }}
+          path: app/build/reports/cyclonedx-direct/bom.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload reports on failure
         if: failure()
