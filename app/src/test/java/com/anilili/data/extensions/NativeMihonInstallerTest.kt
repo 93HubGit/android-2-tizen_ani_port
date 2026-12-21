@@ -204,6 +204,33 @@ class NativeMihonInstallerTest {
         assertEquals(userInstalled.currentCode!!.snapshotSha256, packages.parent(packageKey)!!.currentCode!!.snapshotSha256)
     }
 
+    @Test fun anInvalidDefaultCannotBlockAnotherPackageAndMissingRepositoryBootstrapsWithoutARefresh() = runBlocking<Unit> {
+        val original = defaults().entries.single()
+        val badOffer = JsonObject(MihonRepositoryCodec.offer(original.offer) + ("package" to JsonPrimitive("fixture.missing")))
+        val badArchive = JsonObject(MihonArchiveCodec.encode(original.archive) + ("package" to JsonPrimitive("fixture.missing")))
+        val catalog = NativeDefaultCatalog.parse(extensionCanonical(buildJsonObject {
+            put("format", "anilife.native-defaults.v1"); put("provenance", JsonObject(emptyMap()))
+            put("packages", JsonArray(listOf(buildJsonObject { put("offer", badOffer); put("archive", badArchive) },
+                buildJsonObject { put("offer", MihonRepositoryCodec.offer(original.offer)); put("archive", MihonArchiveCodec.encode(original.archive)) })))
+        }))
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 1), setupDefaults(catalog))
+        assertEquals(2, downloads); assertEquals(1, loads)
+        assertNull(packages.parent(mihonPackageKey(repo, "fixture.missing")))
+        assertEquals(2, packages.installedSources(profile).size)
+        val alternateRepo = "https://another-repository.example/index.json"
+        val alternate = NativeDefaultCatalog.parse(extensionCanonical(buildJsonObject {
+            put("format", "anilife.native-defaults.v1"); put("provenance", JsonObject(emptyMap()))
+            put("packages", JsonArray(listOf(buildJsonObject {
+                put("offer", JsonObject(MihonRepositoryCodec.offer(original.offer) + ("repository" to JsonPrimitive(alternateRepo))))
+                put("archive", MihonArchiveCodec.encode(original.archive))
+            })))
+        }))
+        assertNull(registry.mihonRepository(alternateRepo))
+        assertEquals(SourceDefaultSetupResult(1, 0, 0, 0), setupDefaults(alternate))
+        assertTrue(registry.mihonRepository(alternateRepo)!!.active)
+        assertEquals(4, packages.installedSources(profile).size)
+    }
+
     @Test fun byteReviewDoesNotExecuteAndDeclineRemovesTheStagedArchive() = runBlocking<Unit> {
         val review = installer.review(offer)
         assertEquals(0, loads); assertEquals(1, downloads); assertNull(packages.parent(packageKey))

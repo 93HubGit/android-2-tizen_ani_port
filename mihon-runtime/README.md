@@ -47,3 +47,15 @@ Both hosted application unit suites cover source calls and cancellation with
 synthetic sources. They do not establish Android DEX execution, live source
 availability, image transformations or device performance. Testers qualify those
 on the eventual signed candidate.
+
+The app's `extensions/native-defaults.json` is a shipped release selection of
+exact reviewed MangaDex and Webtoons APKs, including signing certificates,
+artifact hashes, Android requirements and original source declarations. The
+existing background installer initializes eligible profiles without replacing
+live repository catalogs, newer user-installed code, removed packages or saved
+choices. The APKs are downloaded through the normal bounded staging owner;
+they are not bundled in this SDK. Optional content modes keep their own settings.
+Repository additions and newer versions outside this immutable selection still
+require normal review. Hosted static inspection compares the selection with
+actual signed APKs; tester acceptance on the exact signed candidate is required
+before release. Source declarations are not a count of working websites.
