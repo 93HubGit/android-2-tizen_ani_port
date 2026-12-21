@@ -57,6 +57,8 @@ internal class SourceImageStrip(root: SourceImageReaderState, private val scope:
     val snapshot = _snapshot.asStateFlow()
     private val _active = MutableStateFlow(root)
     val active = _active.asStateFlow()
+    private val _viewport = MutableStateFlow(SourceImageCursor(root, root.page, root.fraction))
+    val viewport: SourceImageCursor get() = _viewport.value
     private val _preparing = MutableStateFlow(false)
     val preparing = _preparing.asStateFlow()
     private val _failed = MutableStateFlow(false)
@@ -67,7 +69,18 @@ internal class SourceImageStrip(root: SourceImageReaderState, private val scope:
     private val boundary = Mutex()
 
     fun contains(reader: SourceImageReaderState) = !closed.get() && snapshot.value.chapters.any { it === reader }
-    fun visible(page: SourceStripPage) { if (contains(page.reader)) visibleKey = page.key }
+    fun rememberViewport(reader: SourceImageReaderState, page: Int, fraction: Double) {
+        if (!contains(reader)) return
+        val old = viewport
+        if (old.reader !== reader || old.page != page || old.fraction != fraction)
+            _viewport.value = SourceImageCursor(reader, page, fraction)
+    }
+    fun visible(page: SourceStripPage, fraction: Double = 0.0) {
+        if (contains(page.reader)) {
+            rememberViewport(page.reader, page.page, fraction)
+            visibleKey = page.key
+        }
+    }
 
     fun prepare(page: SourceStripPage, retry: Boolean = false) {
         val before = snapshot.value

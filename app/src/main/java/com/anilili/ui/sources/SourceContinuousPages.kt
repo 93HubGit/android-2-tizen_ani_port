@@ -71,7 +71,11 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
     val strip = reader.strip
     val snapshot = strip?.snapshot?.collectAsState()?.value ?: remember(reader) { SourceStripSnapshot(listOf(reader)) }
     // Capture the live paged cursor once on entry; scrolling then owns its own anchor.
-    val start = remember(reader) { snapshot.startAt(reader, initialPage, initialFraction) }
+    val start = remember(reader) {
+        val retained = strip?.viewport
+        if (retained != null) snapshot.startAt(retained.reader, retained.page, retained.fraction)
+        else snapshot.startAt(reader, initialPage, initialFraction)
+    }
     val preparing = strip?.preparing?.collectAsState()?.value == true
     val preparationFailed = strip?.failed?.collectAsState()?.value == true
     val pageIds = remember(snapshot) { snapshot.pages.map { it.key } }
@@ -259,7 +263,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                     val displayed = snapshot.pages[position.counter]
                     currentKey = cursor.key; currentFraction = position.fraction; counterKey = displayed.key
                     onTranslationCounter(displayed.reader, displayed.page)
-                    strip?.visible(cursor)
+                    strip?.visible(cursor, position.fraction)
                     try {
                         crossing = strip != null && strip.active.value !== source.reader
                         if (strip == null || strip.follow(source, displayed)) {

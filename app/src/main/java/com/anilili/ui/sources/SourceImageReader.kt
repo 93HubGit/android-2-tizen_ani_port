@@ -100,7 +100,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val mode = settings?.let { readerImageMode(it, firstShape?.width ?: 0, firstShape?.height ?: 0) } ?: "ltr"
     val continuous = mode in setOf("vertical", "webtoon")
-    val cursor = viewport[0]
+    val cursor = reader.strip?.viewport ?: viewport[0]
     val active = if (continuous) stripActive else cursor?.reader ?: reader
     val handoff = cursor?.takeIf { !continuous && it.reader !== reader }
     val changingChapter = handoff != null
@@ -171,6 +171,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         scope.launch {
             try {
                 flush()
+                reader.strip?.rememberViewport(reader, nextPage, 0.0)
                 page = nextPage; fraction = 0.0; error = false
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = true; retry++ }
@@ -228,7 +229,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                 },
                 onTranslationPage = { stripTranslationPage[0] = it },
                 onCursor = { chapter, realPage, position ->
-                    viewport[0] = SourceImageCursor(chapter, realPage, position)
+                    if (reader.strip == null) viewport[0] = SourceImageCursor(chapter, realPage, position)
                     if (chapter === reader) { page = realPage; fraction = position }
                 }) { chapter, realPage, position ->
                 currentPosition(chapter.unit, realPage, position)
@@ -250,6 +251,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                             positions[selectedPage] = next
                             if (!currentBusy && !turning) readerSpreadPosition(visiblePages, positions)?.let { (realPage, position) ->
                                 page = realPage; fraction = position; currentPosition(reader.unit, realPage, position)
+                                reader.strip?.rememberViewport(reader, realPage, position)
                             }
                         },
                         turn = ::turn, failed = { error = true; positions.remove(selectedPage); ready.remove(selectedPage) }, initialPreferences = preferences,

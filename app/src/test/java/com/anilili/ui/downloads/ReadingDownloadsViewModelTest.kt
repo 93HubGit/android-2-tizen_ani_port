@@ -44,7 +44,7 @@ class ReadingDownloadsViewModelTest {
         val next = strip.snapshot.value.chapters.last()
         assertEquals(second.unitId, next.unit.unitId)
         vm.position(next.unit, 0, 1.0); vm.retrySave()
-        waitFor { runBlocking { progress.get(account.profileId, second.ref, second.unitId)?.pageFraction == 1.0 } }
+        waitFor { !vm.state.value.busy && runBlocking { progress.get(account.profileId, second.ref, second.unitId)?.pageFraction == 1.0 } }
         val cursor = SourceImageCursor(next, 0, 0.37)
         vm.chapter(next.unit, false, cursor)
         waitFor { !vm.state.value.busy && vm.state.value.reader?.unit?.unitId == second.unitId }

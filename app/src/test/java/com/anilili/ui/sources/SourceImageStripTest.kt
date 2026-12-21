@@ -92,11 +92,30 @@ class SourceImageStripTest {
             val before = withTimeout(5000) { strip.snapshot.first { it.chapters.size == 3 }.also { strip.preparing.first { !it } } }
             strip.prepare(before.pages.last()); assertFalse(strip.preparing.value)
             val visible = before.pages[3]
-            strip.visible(visible); strip.prepare(before.pages.last())
+            strip.visible(visible, 0.42); strip.prepare(before.pages.last())
             val after = withTimeout(5000) { strip.snapshot.first { it.chapters.last().unit === units[3] } }
             assertFalse(strip.contains(root)); assertTrue(after.chapters.any { it === visible.reader })
             assertEquals(before.pages.drop(3).map { it.key }, after.pages.take(6).map { it.key })
             assertEquals(listOf(units[1], units[2], units[3]), after.chapters.map { it.unit })
+            // A recreated layout must use the retained viewport, even after its original root was evicted.
+            val retained = strip.viewport
+            val (index, fraction) = after.startAt(retained.reader, retained.page, retained.fraction)
+            assertSame(visible.reader, after.pages[index].reader)
+            assertEquals(visible.page, after.pages[index].page); assertEquals(0.42, fraction, 0.0)
+            strip.rememberViewport(root, 0, 0.0)
+            assertSame(retained, strip.viewport)
+        } finally { strip.closeAndJoin(); workers.cancel() }
+    }
+
+    @Test fun pagedNavigationUpdatesTheControllerAnchorBeforeEnteringAContinuousLayout() = runBlocking<Unit> {
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val root = reader(1, count = 12)
+        val strip = SourceImageStrip(root, workers, load = { error("No prefetch") }, flush = {}, verify = {})
+        try {
+            strip.rememberViewport(root, 9, 0.73)
+            val retained = strip.viewport
+            assertEquals(9 to 0.73, strip.snapshot.value.startAt(retained.reader, retained.page, retained.fraction))
+            assertEquals(0, root.page); assertEquals(0.0, root.fraction, 0.0)
         } finally { strip.closeAndJoin(); workers.cancel() }
     }
 
