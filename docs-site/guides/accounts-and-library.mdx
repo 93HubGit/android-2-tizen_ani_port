@@ -19,7 +19,7 @@ Anilife works without an Anilife account. A local library and watch progress sta
     Open **Settings**, then choose **Accounts & sync**.
   </Step>
   <Step title="Choose a service">
-    Select **AniList** or **MyAnimeList** and complete its sign-in flow. Signing in to the other service switches the active list service.
+    Select **AniList** or **MyAnimeList** and complete its sign-in flow.
   </Step>
   <Step title="Choose what synchronises">
     Enable **Sync episode progress** to update watched episodes during playback. Enable **Sync watchlist with Planning** to import Planning and add new saves without replacing progress.
@@ -28,6 +28,16 @@ Anilife works without an Anilife account. A local library and watch progress sta
 
 MyAnimeList users can also choose which tags appear as lists. The available row appears after MyAnimeList is connected.
 
+## Independent completion updates in 2.0.0
+
+<Note>
+  The 2.0.0 sections describe the upcoming release, not an already available signed candidate or stable build.
+</Note>
+
+In 2.0.0, you can keep AniList and MyAnimeList connected to the same local profile. Enable **Sync episode progress**, then choose **Send completions to AniList** and **Send completions to MyAnimeList** independently.
+
+When both are enabled, eligible completed episodes can update both services. A disconnected service or a title that still needs mapping does not turn the other connection off. Exact episode timestamps stay in Anilife; completion sync does not mirror one tracker account into the other. Disconnecting one service keeps local progress, downloads and the other connection.
+
 ## Layout and list choices in 2.0.0
 
 The 2.0.0 upgrade starts each local profile in **Legacy** layout. You can switch back to **Cinema** in **Settings → Appearance**; your later choice is remembered.
@@ -35,6 +45,8 @@ The 2.0.0 upgrade starts each local profile in **Legacy** layout. You can switch
 My List remembers which status and custom-list chips you turn off, including after restarting or signing in. Turning every status chip off keeps them all off. A new custom list starts visible, and renaming a hidden list keeps it hidden. These choices belong to the local profile and are included in its settings backup.
 
 To remove the fixed **+85s** jump (or your chosen length), open **Settings → Player** and turn off **Skip button**. Timed intro/outro skips and Next Episode keep their own behavior. Settings search also accepts **fixed jump** or **hide skip**.
+
+The [content-mode guide](/guides/content-modes) explains the default-off Comics and Movies & TV settings and how saved content remains available when you change modes.
 
 ## Link a television
 

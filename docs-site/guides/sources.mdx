@@ -1,0 +1,42 @@
+---
+title: "Manage sources and extension packages in 2.0.0"
+sidebarTitle: "Sources"
+description: "Set up trusted Anilife sources, review extension repositories and package requirements, preserve disabled choices, and recover pending setup in 2.0.0."
+keywords: ["Anilife sources", "extensions", "repositories", "Comics sources", "Android TV"]
+---
+
+Sources lets you choose where Anilife gets a catalogue, video or chapter pages. A source can have its own Android requirements, language, sign-in needs and availability.
+
+<Note>
+  This guide describes the upcoming 2.0.0 release. Native package inspection and app tests do not guarantee that every upstream website works. Use the [official releases](https://github.com/anilifecommunity/android-and-tv/releases) to identify available builds.
+</Note>
+
+## Find and manage a source
+
+Open **Sources** from the main navigation. Choose **Streaming**, **Manga** or **Novel**, then search or filter the cached inventory. Streaming covers anime and non-anime video sources. Manga covers manga, manhwa, manhua, webtoons and other comics.
+
+Repository controls let you add a supported repository URL, inspect its package inventory, refresh it or remove it. Adding a repository does not install or approve all its packages. Review the exact package and publisher before installing; native packages run with Anilife's app permissions.
+
+Installed sources expose their available settings and controls. Some sources need your own sign-in or configuration. The app and an individual extension can have different Android requirements; incompatible reviewed packages explain their requirement before installation. Unsupported source APIs remain unavailable.
+
+## Automatic trusted setup
+
+The repository controls include **Set up trusted sources automatically**. It starts on and sets up compatible official sources plus specifically reviewed packages selected for the release. It does not trust every package in a repository you add.
+
+Setup waits for an unmetered connection, sufficient battery and idle time. The status distinguishes pending work, active setup and retries; you can use **Queue trusted source setup** when it has stopped. An idle or completed check does not promise every source is available. Existing compatible sources remain usable while another package waits or fails.
+
+Your prior disable, removal and setup opt-out choices stay in effect. Setup does not enable the optional Comics or Movies & TV modes. Enable those separately in [Settings → Content](/guides/content-modes).
+
+The reviewed MangaDex and Webtoons default packages require Android 8.0 (API 26) or newer. This does not raise Anilife's own Android 5.1 minimum or make every other source compatible with older Android versions.
+
+## Duplicate offers and saved content
+
+Matching names or websites are not enough to combine sources. Reviewed equivalent offers can show one chosen entry with its origins. Different engines, forks and language variants stay distinct.
+
+Changing source inventory does not merge catalogue titles or move progress between sources. Saved titles keep their original source and exact chapter or episode. Removing a repository does not erase your library, downloads or progress, and removing one source does not make another provider the same title automatically.
+
+## When setup or a source fails
+
+Keep the verified installation and retry the failed setup or repository refresh. Check the source's Android/API requirement and settings. A website outage, missing captions or unavailable chapter should be reported with the source/package version and the affected title or episode; another source working does not prove the original issue is fixed.
+
+For device-specific failures, use the [compatibility guide](/guides/device-compatibility) and [troubleshooting steps](/help/troubleshooting).
