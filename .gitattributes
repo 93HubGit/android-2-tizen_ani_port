@@ -22,8 +22,8 @@ app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt -text
 THIRD_PARTY_NOTICES.md text eol=lf
 docs/licenses/aslafy-z-cloudstream-plugins-MIT.txt -text
 app/src/main/assets/licenses/aslafy-z-cloudstream-plugins-MIT.txt -text
-cloudstream-runtime/licenses/*.txt -text whitespace=-blank-at-eol
-app/src/main/assets/licenses/rhino-*.txt -text whitespace=-blank-at-eol
+cloudstream-runtime/licenses/*.txt -text whitespace=-blank-at-eol,-blank-at-eof
+app/src/main/assets/licenses/rhino-*.txt -text whitespace=-blank-at-eol,-blank-at-eof
 app/src/main/assets/licenses/nanojson-NOTICE.txt -text
 app/src/test/resources/extension-contract/official-* -text
 app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt text eol=lf
