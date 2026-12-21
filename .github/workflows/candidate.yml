@@ -142,6 +142,9 @@ jobs:
             grep -E 'Signer #1 certificate DN|Signer #1 certificate SHA-256 digest|Signer #1 public key algorithm|Signer #1 public key size' \
             > dist/SIGNING-CERTIFICATE.txt
 
+      - name: Verify all packaged runtimes and source notices
+        run: python3 scripts/check_quickjs_apk.py dist/*.apk
+
       - name: Attest build provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

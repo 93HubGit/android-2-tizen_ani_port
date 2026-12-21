@@ -9,6 +9,7 @@ from unittest.mock import patch
 from check_quickjs_apk import JNI_METHODS, NOTICE, check_apk
 from test_check_elf_alignment import elf64
 from native_sbom import verify_compression
+from source_notices import verify_notices
 
 
 class QuickJsApkTest(unittest.TestCase):
@@ -19,7 +20,7 @@ class QuickJsApkTest(unittest.TestCase):
         self.text = "\n".join(".method public final native " + signature + "\n.end method" for signature in JNI_METHODS)
         self.text += "\n.method public final extractHtml([BZ)[B\n.end method"
 
-    def archive(self, alignment=16384, machine=183, missing_abi=False, notice=True, zstd=True, zstd_alignment=16384, zstd_machine=183):
+    def archive(self, alignment=16384, machine=183, missing_abi=False, notice=True, zstd=True, zstd_alignment=16384, zstd_machine=183, source_notices=True):
         library = bytearray(elf64(alignment))
         struct.pack_into("<H", library, 18, machine)
         with zipfile.ZipFile(self.apk, "w") as archive:
@@ -31,6 +32,9 @@ class QuickJsApkTest(unittest.TestCase):
             if notice:
                 archive.writestr("assets/licenses/quickjs-MIT.txt", NOTICE.read_bytes())
             project = Path(__file__).resolve().parents[1]
+            if source_notices:
+                for path, data in verify_notices(project).items():
+                    archive.writestr("assets/" + path, data)
             for item in verify_compression(project)["notices"]:
                 archive.writestr("assets/licenses/" + item["file"], (project / "app/src/main/assets/licenses" / item["file"]).read_bytes())
             if missing_abi:
@@ -79,6 +83,11 @@ class QuickJsApkTest(unittest.TestCase):
                 self.archive(**options)
                 with self.assertRaisesRegex(ValueError, message):
                     check_apk(self.apk, "java", Path("analyzer.jar"))
+
+    def test_received_runtime_notices_must_ship_with_actual_apk_bytes(self):
+        self.archive(source_notices=False)
+        with self.assertRaisesRegex(ValueError, "received-source licence notice"):
+            check_apk(self.apk, "java", Path("analyzer.jar"))
 
 
 if __name__ == "__main__":

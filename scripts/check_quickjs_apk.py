@@ -13,6 +13,7 @@ from pathlib import Path
 
 from check_elf_alignment import elf_load_alignments
 from native_sbom import verify_compression
+from source_notices import verify_notices
 
 JNI_METHODS = ("create(I)J", "begin(J[BI)V", "step(J)[B", "respond(JI[BZ)V", "interrupt(J)V", "memoryUsage(J)J", "dispose(J)V")
 ELF_ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
@@ -26,6 +27,10 @@ def check_apk(path: Path, java: str, analyzer: Path) -> int:
         if notice not in names or archive.read(notice) != NOTICE.read_bytes():
             raise ValueError(f"{path.name}: original QuickJS licence notice is missing or changed")
         project = Path(__file__).resolve().parents[1]
+        for relative, data in verify_notices(project).items():
+            target = "assets/" + relative
+            if target not in names or archive.read(target) != data:
+                raise ValueError(f"{path.name}: received-source licence notice is missing or changed")
         compression = verify_compression(project)
         for item in compression["notices"]:
             target = "assets/licenses/" + item["file"]

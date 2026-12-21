@@ -154,8 +154,8 @@
       "upstreamBlob": "ef0b8caac314bbb4d1a5880ef7f1547a768ac67d",
       "originalSha256": "ba09fd417972b6df605b24f9f37dc49a7568c3134fb0f8f50dff030efe31ee0c",
       "target": "mihon-runtime/upstream/LICENSE-Apache-2.0.txt",
-      "adaptedSha256": "ba09fd417972b6df605b24f9f37dc49a7568c3134fb0f8f50dff030efe31ee0c",
-      "adaptation": "Verbatim pinned Comics source API/model or Rx bridge. No native activation, Flutter/UI, account store or application-global injection imported."
+      "adaptedSha256": "e3c0a33b6ba2e81d7cac1f07c9c1d2ced940cd7b606586a84f6ae8b6e4cf6c49",
+      "adaptation": "Preserve the complete Apache-2.0 licence text byte-for-byte. Replace only the non-applicable predecessor-specific integration note with an accurate Anilife module note and current provenance references. No original third-party copyright owner, source notice, upstream blob or original hash is changed."
     },
     {
       "node": "R1-b1ab0eb9e5dd2405",

@@ -15,6 +15,11 @@ app/src/main/assets/extensions/predecessor-bootstrap.js -text
 app/src/main/assets/licenses/compression-* -text
 app/src/main/assets/licenses/brotli-MIT.txt -text
 app/src/main/assets/licenses/zstd-BSD-3-Clause.txt -text
+app/src/main/assets/licenses/anilife-GPL-3.0.txt -text
+app/src/main/assets/licenses/cloudstream-* -text
+app/src/main/assets/licenses/mihon-Apache-2.0.txt -text
+app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt -text
+THIRD_PARTY_NOTICES.md text eol=lf
 app/src/test/resources/extension-contract/official-* -text
 app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt text eol=lf

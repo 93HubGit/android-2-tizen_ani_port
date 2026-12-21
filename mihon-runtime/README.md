@@ -40,7 +40,9 @@ The implementation is received from the frozen predecessor snapshot at
 destination and adaptation is recorded in `UPSTREAM.json` and the application's
 extension provenance receipt. The source API comes from Mihon/Tachiyomi/Aniyomi;
 the RxJava bridge credits TachiyomiEH/SY. These components use Apache License 2.0;
-the unchanged licence text is in `upstream/LICENSE-Apache-2.0.txt`. The combined
+the unchanged Apache licence text is in `upstream/LICENSE-Apache-2.0.txt`. Its
+repository-specific integration note describes Anilife; `UPSTREAM.json` records
+that explanatory-note adaptation without changing the original source hashes. The combined
 Anilife application remains under its root GPL-3.0 licence.
 
 Both hosted application unit suites cover source calls and cancellation with
