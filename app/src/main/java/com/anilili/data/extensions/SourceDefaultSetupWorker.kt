@@ -10,6 +10,7 @@ import com.anilili.playback.PlaybackStatus
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
 
 /** Separate from updates: an empty installation must still receive the authenticated official catalog. */
 class SourceDefaultSetupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -52,6 +53,10 @@ class SourceDefaultSetupWorker(context: Context, params: WorkerParameters) : Cor
 internal object SourceDefaultSetupScheduler {
     private const val ONCE = "source-default-setup"
     private const val PERIODIC = "source-default-setup-refresh"
+    fun status(context: Context): Flow<SourceDefaultSetupStatus> {
+        val manager = WorkManager.getInstance(context.applicationContext)
+        return combine(manager.getWorkInfosForUniqueWorkFlow(ONCE), manager.getWorkInfosForUniqueWorkFlow(PERIODIC), ::sourceDefaultSetupStatus)
+    }
     fun schedule(context: Context) {
         val manager = WorkManager.getInstance(context.applicationContext)
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build()

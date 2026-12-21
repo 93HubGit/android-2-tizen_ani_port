@@ -22,6 +22,7 @@ import com.anilili.ui.dialogs.*
 import com.anilili.ui.adaptive.focusHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel()) {
@@ -188,6 +189,17 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
             SettingsStore.setExtensionDefaultSetup(it)
             if (it) SourceDefaultSetupScheduler.schedule(context)
         }, description = "Installs compatible official sources on Wi-Fi without opening them. Disabled or removed sources stay that way. Comics and Movies & TV keep their own settings.")
+        if (defaultSetup) {
+            val setupStatus by produceState(SourceDefaultSetupStatus.PENDING, context) {
+                try { SourceDefaultSetupScheduler.status(context).collect { value = it } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { value = SourceDefaultSetupStatus.UNAVAILABLE }
+            }
+            Text(setupStatus.message, style = MaterialTheme.typography.bodySmall)
+            if (setupStatus in setOf(SourceDefaultSetupStatus.NOT_STARTED, SourceDefaultSetupStatus.STOPPED, SourceDefaultSetupStatus.UNAVAILABLE)) {
+                MidnightQuietAction("Queue official source setup", { SourceDefaultSetupScheduler.schedule(context) })
+            }
+        }
         MidnightSettingSwitchRow("Update installed sources automatically", autoUpdates, SettingsStore::setExtensionAutoUpdates,
             description = "Checks every 12 hours on an unmetered network. Keeps your selected publishers and disabled choices; yields to playback and source use.")
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
