@@ -23,6 +23,7 @@ import com.anilili.ui.adaptive.focusHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
 
 @Composable
 internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel()) {
