@@ -49,6 +49,9 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     var repositories by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var addingNative by rememberSaveable { mutableStateOf(false) }
+    var addingComicsRepository by rememberSaveable { mutableStateOf(false) }
+    var comicsPackages by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingComicsRepository by remember { mutableStateOf<NativeMihonRepositoryState?>(null) }
     var nativePackages by rememberSaveable { mutableStateOf<String?>(null) }
     var installedNative by rememberSaveable { mutableStateOf(false) }
     var removingNative by remember { mutableStateOf<NativeRepositoryState?>(null) }
@@ -204,14 +207,34 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                 }
                 MidnightQuietAction("Package lists", { repositories = false; nativePackages = repository.manifest.url })
             }
+            state.comicsRepositories.forEach { repository ->
+                Text(repository.name ?: "Comics repository", style = MaterialTheme.typography.titleMedium)
+                Text(repository.url, style = MaterialTheme.typography.bodySmall)
+                Text(if (repository.refreshFailed) "Last refresh failed; cached Comics metadata retained." else "Comics package inventory", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MidnightQuietAction("Refresh", { vm.refreshComicsRepository(repository) }, enabled = repository.url !in busy)
+                    MidnightQuietAction("Remove", { removingComicsRepository = repository }, enabled = repository.url !in busy)
+                }
+                MidnightQuietAction("Packages", { repositories = false; comicsPackages = repository.url })
+            }
         }
         MidnightQuietAction("Add repository", { repositories = false; adding = true })
         MidnightQuietAction("Add native repository", { repositories = false; addingNative = true })
+        MidnightQuietAction("Add Comics repository", { repositories = false; addingComicsRepository = true })
         MidnightQuietAction("Installed native packages", { repositories = false; installedNative = true })
         MidnightFilledAction("Done", { repositories = false })
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
     if (addingNative) AddNativeRepositoryDialog(vm, { addingNative = false })
+    if (addingComicsRepository) AddComicsRepositoryDialog(vm, { addingComicsRepository = false })
+    comicsPackages?.let { address ->
+        val repository = state.comicsRepositories.firstOrNull { it.url == address }
+        if (repository != null) ComicsRepositoryPackagesDialog(repository, state.inventoryRevision, busy, vm, { comicsPackages = null })
+        else LaunchedEffect(address, state.loading) { if (!state.loading) comicsPackages = null }
+    }
+    removingComicsRepository?.let { repository -> MidnightConfirmDialog(onDismiss = { removingComicsRepository = null }, kicker = "Comics repository",
+        title = "Remove this repository?", body = "Installed sources, library entries, progress and source settings are preserved.",
+        confirmText = "Remove", onConfirm = { removingComicsRepository = null; vm.removeComicsRepository(repository) }) }
     nativePackages?.let { address ->
         val repository = state.nativeRepositories.firstOrNull { it.manifest.url == address }
         if (repository != null) NativeRepositoryPackagesDialog(repository, state.inventoryRevision, busy, vm, { nativePackages = null })

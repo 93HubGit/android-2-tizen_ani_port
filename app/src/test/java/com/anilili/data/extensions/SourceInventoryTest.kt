@@ -54,6 +54,25 @@ class SourceInventoryTest {
             .filter { it.native != null }.map { it.key })
     }
 
+    @Test fun installedComicsFactoriesKeepExactSourceLanguageAndPublisherChoicesInSources() {
+        fun comics(repository: String, language: String): NativeInstalledPackage {
+            val key = mihonPackageKey(repository, "fixture.comics")
+            val source = NativeSourceDescription(key, null,
+                NativeMihonSelector("fixture.Factory", "fixture.Source", "Sample source", "9007199254740993", language),
+                7, setOf(MediaKind.MANGA, MediaKind.COMIC), listOf(language), setOf("search", "detail", "chapters", "pages"), "unknown-conservative", "1.6.7")
+            val installed = InstalledExtensionSource(source.ownerKey, repository, source.identity, source.name, "1.6.7", 7,
+                "b".repeat(64), 1, true, null)
+            return NativeInstalledPackage(installed, source, NativeParentState(key, repository, "fixture.comics", true, 1, null, null), "viewer", 0, "c".repeat(64))
+        }
+        val primary = comics(first, "en"); val fork = comics(second, "en"); val translated = comics(first, "ko")
+        val rows = sourceInventory(emptyList(), emptyList(), emptyMap(), false, listOf(primary, fork, translated)).filter { it.native != null }
+        assertEquals(3, rows.size); assertEquals(3, rows.map { it.key }.distinct().size)
+        assertTrue(rows.all { it.matches(SourceCategory.MANGA, "Sample", true, "") && it.supportsContent(ContentSelection(ContentMode.COMICS)) })
+        assertEquals(listOf(translated.installation.ownerKey), rows.filter { it.matches(SourceCategory.MANGA, "", true, "ko") }.map { it.key })
+        assertTrue(rows.all { !it.matches(SourceCategory.STREAMING, "", true, "") && !it.supportsContent(ContentSelection()) })
+        assertEquals(primary.installation, rows.single { it.key == primary.installation.ownerKey }.installation)
+    }
+
     @Test fun modeInventoryUsesDeclaredKindsAndDoesNotGuessTitleClassificationFromLanguage() {
         val packages = listOf(source("anime", MediaKind.ANIME), source("film", MediaKind.MOVIE), source("series", MediaKind.TV),
             source("korean", MediaKind.MANGA, "ko"), source("english", MediaKind.MANGA, "en"), source("comic", MediaKind.COMIC), source("novel"))
