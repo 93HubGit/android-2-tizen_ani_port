@@ -1,5 +1,7 @@
 package com.anilili.data.extensions
 
+import android.annotation.SuppressLint
+
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
@@ -164,6 +166,10 @@ class NativeSettingsActivity : FragmentActivity() {
     }
 
     private fun requestClose() { dismissed.complete(Unit); runner?.cancel() }
+    // Activity's public dispatch hook must surround view/Preference key callbacks with this visit.
+    // AndroidX core annotates its implementation as library-only; calling the inherited Activity
+    // contract here is intentional and does not access a private method or bypass the owner guard.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = mihonCallbacks?.call { super.dispatchKeyEvent(event) } ?: super.dispatchKeyEvent(event)
     override fun dispatchTouchEvent(event: MotionEvent): Boolean = mihonCallbacks?.call { super.dispatchTouchEvent(event) } ?: super.dispatchTouchEvent(event)
     override fun finish() { if (ownsProcess && !finished) requestClose() else super.finish() }
