@@ -162,6 +162,32 @@ def verified_certificates(output: str, expected: str) -> list[str]:
     return certificates
 
 
+def library_tree_values(tree: str) -> list[str]:
+    """Only the numeric value associated with this metadata name, never adjacent manifest values."""
+    blocks = []; block = []; indent = None
+    for line in tree.splitlines():
+        depth = len(line) - len(line.lstrip())
+        if indent is not None and line.lstrip().startswith("E:") and depth <= indent:
+            blocks.append(block); block = []; indent = None
+        if line.lstrip().startswith("E: meta-data"):
+            if block:
+                blocks.append(block)
+            block = []; indent = depth
+        if indent is not None:
+            block.append(line)
+    blocks.append(block)
+    values = []
+    for lines in blocks:
+        if not any('"tachiyomix.extensionLib"' in line and "A: android:name" in line for line in lines):
+            continue
+        for line in lines:
+            if "A: android:value" in line and "=" in line:
+                value = line.split("=", 1)[1].strip()
+                if re.fullmatch(r"(?:\(type 0x[0-9a-fA-F]+\))?[0-9a-fA-Fx.+\- ]{1,80}", value):
+                    values.append(value)
+    return values
+
+
 class PublisherMismatch(ValueError):
     def __init__(self, output: str):
         super().__init__("Verified APK certificate differs from the pinned catalog publisher")
@@ -218,6 +244,12 @@ def main() -> None:
                 result["observedPublisherFingerprints"] = error.observed
             if isinstance(error, CandidateLibraryMismatch):
                 result["manifestLibraryDeclaration"] = error.declared
+                try:
+                    artifact = output / (hashlib.sha256(download(row["resources"]["apkUrl"], MAX_APK)).hexdigest() + ".apk")
+                    tree = tool_output([str(Path(signer).parent / "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", str(artifact)])
+                    result["libraryTypedValues"] = library_tree_values(tree)
+                except Exception as diagnostic:
+                    result["libraryTypeInspection"] = type(diagnostic).__name__
             results.append(result)
             print(json.dumps(result))
     report = {"format": "anilife.native-default-inspection.v1", "executionApproved": False,

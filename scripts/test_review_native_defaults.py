@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
-from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch
+from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch, library_tree_values
 
 
 class NativeDefaultInspectionTest(unittest.TestCase):
@@ -98,6 +98,17 @@ class NativeDefaultInspectionTest(unittest.TestCase):
                 create(names)
                 with self.assertRaises(ValueError):
                     archive_summary(path)
+
+    def test_numeric_library_diagnostics_exclude_other_metadata_and_string_values(self):
+        tree = '''E: application
+  E: meta-data
+    A: android:name="tachiyomix.extensionLib"
+    A: android:value=(type 0x04)0x3fcccccd
+  E: meta-data
+    A: android:name="other"
+    A: android:value="must-not-be-copied"
+'''
+        self.assertEqual(["(type 0x04)0x3fcccccd"], library_tree_values(tree))
 
 
 if __name__ == "__main__":
