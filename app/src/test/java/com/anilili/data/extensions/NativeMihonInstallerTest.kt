@@ -173,7 +173,7 @@ class NativeMihonInstallerTest {
                     NativeSourceNetwork(NativeSettingsCookieAccess(remote, remote)).use { network ->
                         val archive = mihonInspector.installed(files, requireNotNull(launch.code.mihonArchive))
                         mihonLoader.withSettingsSources(archive, packageKey, remote, namespace, network,
-                            { packages.withSettings(installed) { remote.requireCurrent() } }) { loaded ->
+                            { remote.requireCurrent() }) { loaded ->
                             loaded.withSource(installed.source) { api -> withContext(ui) {
                                 val themed = androidx.appcompat.view.ContextThemeWrapper(remote, com.anilili.R.style.Theme_Anilife_SourcePreferences)
                                 val manager = androidx.preference.PreferenceManager(themed)
