@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
-from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch, library_tree_values, manifest_with_typed_library
+from review_native_defaults import checked_candidates, checked_url, archive_summary, manifest_summary, verified_certificates, PublisherMismatch, library_tree_values, manifest_with_typed_library, checked_release_defaults
 
 
 class NativeDefaultInspectionTest(unittest.TestCase):
@@ -124,6 +124,39 @@ class NativeDefaultInspectionTest(unittest.TestCase):
                         tree.replace("=1.6", '=\"1.6\" (Raw: \"1.6\")')]:
             with self.subTest(tree=invalid), self.assertRaises(ValueError):
                 manifest_with_typed_library(xml, self.expected, invalid)
+
+    def test_release_selection_cannot_silently_change_bytes_signer_origin_language_or_reviewed_version(self):
+        project = Path(__file__).resolve().parents[1]
+        manifest = json.loads((project / "app/src/main/assets/extensions/native-defaults.json").read_text(encoding="utf-8"))
+        results, rows = [], []
+        pin = {"catalog": manifest["provenance"]["catalog"], "source": manifest["provenance"]["source"]}
+        # Build public declaration fixtures, then calculate their distinct fixture metadata hashes.
+        for entry in manifest["packages"]:
+            archive, offer = entry["archive"], entry["offer"]
+            row = dict(packageName=offer["package"], name=offer["name"], versionCode=str(offer["versionCode"]),
+                versionName=offer["versionName"], extensionLib=offer["library"],
+                resources={"apkUrl": offer["downloadUrl"], "iconUrl": offer["iconUrl"]},
+                contentWarning="CONTENT_WARNING_SAFE" if offer["visibility"] == "general" else "CONTENT_WARNING_MIXED",
+                sources=[dict(id=source["id"], name=source["name"], language=source["language"], homeUrl=None) for source in offer["sources"]])
+            rows.append(row)
+            offer["metadataSha256"] = hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+            for source in offer["sources"]:
+                source["homeUrlSha256"] = None
+            result = dict(archive)
+            result.update(packageName=archive["package"], nsfw=int(archive["adult"]), status="inspected")
+            results.append(result)
+        self.assertEqual(2, len(checked_release_defaults(manifest, results, pin, rows)))
+        for path, value in [(('archive', 'sha256'), 'a' * 64), (('archive', 'signers'), ['b' * 64]),
+                            (('offer', 'repository'), 'https://different.example/index.json'), (('offer', 'versionCode'), 999)]:
+            changed = copy.deepcopy(manifest)
+            changed['packages'][0][path[0]][path[1]] = value
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                checked_release_defaults(changed, results, pin, rows)
+        changed = copy.deepcopy(manifest); changed['packages'][0]['offer']['sources'][0]['language'] = 'invented'
+        with self.assertRaises(ValueError):
+            checked_release_defaults(changed, results, pin, rows)
+        with self.assertRaises(ValueError):
+            checked_release_defaults(manifest, [], pin, rows)
 
 
 if __name__ == "__main__":

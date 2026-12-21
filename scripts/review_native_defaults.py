@@ -250,6 +250,43 @@ def inspect_candidate(row: dict, output: Path, signer: str, analyzer: str, expec
         "signers": [value.lower() for value in certificates], "sources": row["sources"], "contentWarning": row["contentWarning"]}
 
 
+def checked_release_defaults(manifest: dict, results: list[dict], pin: dict, rows: list[dict]) -> list[str]:
+    """A shipped selection must match actual inspected bytes AND the pinned original declarations."""
+    if (manifest.get("format") != "anilife.native-defaults.v1"
+        or manifest.get("provenance", {}).get("catalog") != pin["catalog"]
+        or manifest.get("provenance", {}).get("source") != pin["source"]):
+        raise ValueError("Release default provenance differs from the inspected inputs")
+    entries = manifest.get("packages", [])
+    if not 1 <= len(entries) <= 32:
+        raise ValueError("Release default selection limit")
+    selected = []
+    inspected = {row["packageName"]: row for row in results if row.get("status") == "inspected"}
+    offers = {row["packageName"]: row for row in rows}
+    for entry in entries:
+        archive, offer = entry["archive"], entry["offer"]
+        package = archive["package"]
+        if package in selected or package not in inspected or package not in offers:
+            raise ValueError("Release default is duplicated or lacks successful APK inspection")
+        result, row = inspected[package], offers[package]
+        expected_archive = {key: result[key] for key in (
+            "bytes", "sha256", "versionCode", "versionName", "library", "classes", "minSdk", "maxSdk", "signers")}
+        expected_archive.update(package=package, adult=None if result["nsfw"] is None else bool(result["nsfw"]))
+        warning = row["contentWarning"]
+        visibility = "general" if warning == "CONTENT_WARNING_SAFE" else (
+            "adult" if warning == "CONTENT_WARNING_NSFW" else "unknown-conservative")
+        expected_offer = dict(engine="mihon", repository="https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json",
+            package=package, name=row["name"], versionCode=int(row["versionCode"]), versionName=row["versionName"],
+            library=row["extensionLib"], downloadUrl=row["resources"]["apkUrl"], iconUrl=row["resources"].get("iconUrl"),
+            visibility=visibility, metadataSha256=hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False,
+                separators=(",", ":")).encode()).hexdigest(), sources=[dict(id=str(source["id"]), name=source["name"],
+                language=source["language"], homeUrlSha256=hashlib.sha256(source["homeUrl"].encode()).hexdigest()
+                if source.get("homeUrl") else None) for source in row["sources"]])
+        if archive != expected_archive or offer != expected_offer:
+            raise ValueError("Release default differs from inspected APK or pinned source declarations")
+        selected.append(package)
+    return selected
+
+
 def main() -> None:
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("APK signature/SDK inspection runs in hosted CI only")
@@ -293,8 +330,13 @@ def main() -> None:
     report = {"format": "anilife.native-default-inspection.v1", "executionApproved": False,
         "limits": "Static APK signatures/manifest/archive inspection only; not source-to-binary reproduction, DEX/ART/provider/device compatibility or runtime approval.",
         "catalog": pin["catalog"], "source": pin["source"], "publisherCertificateSha256": expected_signer, "packages": results}
+    try:
+        manifest = json.loads((project / "app/src/main/assets/extensions/native-defaults.json").read_text(encoding="utf-8"))
+        report["releaseDefaults"] = {"status": "matched", "packages": checked_release_defaults(manifest, results, pin, rows)}
+    except (ValueError, KeyError) as error:
+        report["releaseDefaults"] = {"status": "failed", "reason": str(error)}
     (output / "inspection.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if any(row["status"] != "inspected" for row in results):
+    if any(row["status"] != "inspected" for row in results) or report["releaseDefaults"]["status"] != "matched":
         raise SystemExit("Some candidate inspections failed; no execution authority was granted")
 
 
