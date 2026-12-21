@@ -85,7 +85,6 @@ cloudstream-tmdb = { module = "com.uwetrottmann.tmdb2:tmdb-java", version.ref = 
 cloudstream-cryptography = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cloudstreamCryptography" }
 cloudstream-cryptography-provider = { module = "dev.whyoleg.cryptography:cryptography-provider-optimal", version.ref = "cloudstreamCryptography" }
 cloudstream-newpipe = { module = "com.github.teamnewpipe:NewPipeExtractor", version.ref = "cloudstreamNewpipe" }
-cloudstream-fuzzywuzzy = { module = "me.xdrop:fuzzywuzzy", version = "1.4.0" }
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 qrcodegen = { group = "io.nayuki", name = "qrcodegen", version.ref = "qrcodegen" }
