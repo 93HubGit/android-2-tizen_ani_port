@@ -235,6 +235,7 @@ jobs:
           python3 scripts/native_sbom.py app/build/reports/cyclonedx-direct/bom.json
 
       - name: Retain verified source dependency inventory
+        if: matrix.form == 'mobile'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: source-dependencies-${{ matrix.form }}-${{ github.sha }}
