@@ -85,6 +85,7 @@ class SourceImageStripTest {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = reader(0)
         val strip = SourceImageStrip(root, workers, load = { reader(units.indexOf(it)) }, flush = {}, verify = {})
+        root.strip = strip
         try {
             strip.prepare(strip.snapshot.value.pages.last())
             withTimeout(5000) { strip.snapshot.first { it.chapters.size == 2 }; strip.preparing.first { !it } }
@@ -102,6 +103,7 @@ class SourceImageStripTest {
             val (index, fraction) = after.startAt(retained.reader, retained.page, retained.fraction)
             assertSame(visible.reader, after.pages[index].reader)
             assertEquals(visible.page, after.pages[index].page); assertEquals(0.42, fraction, 0.0)
+            assertEquals(0 to 0.0, sourceImageOpeningPosition(root))
             strip.rememberViewport(root, 0, 0.0)
             assertSame(retained, strip.viewport)
         } finally { strip.closeAndJoin(); workers.cancel() }
@@ -111,10 +113,13 @@ class SourceImageStripTest {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = reader(1, count = 12)
         val strip = SourceImageStrip(root, workers, load = { error("No prefetch") }, flush = {}, verify = {})
+        root.strip = strip
         try {
+            assertEquals(0 to 0.0, sourceImageOpeningPosition(root))
             strip.rememberViewport(root, 9, 0.73)
             val retained = strip.viewport
             assertEquals(9 to 0.73, strip.snapshot.value.startAt(retained.reader, retained.page, retained.fraction))
+            assertEquals(9 to 0.73, sourceImageOpeningPosition(root))
             assertEquals(0, root.page); assertEquals(0.0, root.fraction, 0.0)
         } finally { strip.closeAndJoin(); workers.cancel() }
     }

@@ -22,14 +22,27 @@ stays marked **Unreleased** until its GitHub release is published.
 ### Changed
 
 - Legacy is the default layout. Optional content modes retain independent profile preferences.
+- My List remembers hidden status and custom-list tabs, including an empty selection. Saved-title
+  actions show pending or failed writes, and copy controls briefly confirm successful copying.
 - Source setup runs in bounded background windows and shows pending/retry status. Known
   incompatible packages explain their Android requirements; disabled or removed sources remain so.
+- TV home rows and artwork load on demand, with smaller prefetch and image budgets on constrained
+  devices. The fixed forward-jump button can be hidden in playback settings.
 
 ### Fixed
 
 - Retained same-file caption metadata when a later playable server response omits its subtitle list.
 - Kept native Comics page identities stable when temporary image-host state changes, preserving
   distinct page anchors and leaving the source's actual image requests intact.
+- Kept complete franchise membership and the selected title's identity when browsing seasons,
+  stages, films and specials.
+- Applied explicit playback-quality defaults to supported renditions on each new episode or film,
+  preserving manual choices, adaptive modes and decoder-recovery limits.
+- Restored One Pace watch-catalogue parsing and published Pixeldrain episode resolution.
+- Overlapped bounded episode publication to phone or SD storage with the next download while
+  retaining storage, cleanup and heavy-remux limits.
+- Preserved the visible chapter, page and offset when switching image-reader layouts, including
+  adjacent chapters and previews, without replacing chapter-completion progress.
 
 Source and device availability varies by installed package. Final release notes and qualification
 remain pending the signed candidate and tester checks.

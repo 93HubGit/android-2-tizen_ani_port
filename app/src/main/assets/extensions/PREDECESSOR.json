@@ -357,7 +357,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "0ea87297833671075dd0e402595bbe224f6d5f0325d9a5a518d32cef1373d4ec"
+      "adaptedSha256": "49e50a258c64e45fd1822c5763fb64e60ae4345b4c22c0220a669fe907fcd90b"
     }
   ],
   "cropPorts": [

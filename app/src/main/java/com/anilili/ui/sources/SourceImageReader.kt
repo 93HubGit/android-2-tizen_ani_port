@@ -29,6 +29,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
+internal fun sourceImageOpeningPosition(reader: SourceImageReaderState): Pair<Int, Double> {
+    val cursor = reader.strip?.viewport
+    return if (cursor != null && cursor.reader === reader) cursor.page to cursor.fraction else reader.page to reader.fraction
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<SourceMediaUnit>, busy: Boolean, message: String?,
@@ -37,11 +42,12 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val stripActive = reader.strip?.active?.collectAsState()?.value ?: reader
     // Scroll frames update this holder without recomposing the whole parent for adjacent pages.
     val viewport = remember(reader) { arrayOfNulls<SourceImageCursor>(1) }
-    var page by remember(reader) { mutableIntStateOf(reader.page) }
-    var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
+    val opening = remember(reader) { sourceImageOpeningPosition(reader) }
+    var page by remember(reader) { mutableIntStateOf(opening.first) }
+    var fraction by remember(reader) { mutableDoubleStateOf(opening.second) }
     var retry by remember(reader) { mutableIntStateOf(0) }
     val views = remember(reader) { mutableMapOf<Int, SourcePageView>() }
-    var translationFocusPage by remember(reader) { mutableIntStateOf(reader.page) }
+    var translationFocusPage by remember(reader) { mutableIntStateOf(opening.first) }
     var error by remember(reader) { mutableStateOf(false) }
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
