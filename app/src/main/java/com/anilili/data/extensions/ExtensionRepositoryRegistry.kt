@@ -388,10 +388,15 @@ internal class ExtensionRepositoryRegistry(
     /** Display grouping only; install/execute paths independently resolve and validate current authority. */
     suspend fun reviewedSourceAliases(): Map<String, String> = database.registryTransaction {
         query("extension_source_aliases", null, null, null, null, null, null).use { rows ->
+            require(rows.count <= 4096) { "Source alias limit" }
             buildMap {
                 while (rows.moveToNext()) {
                     require(size < 4096) { "Source alias limit" }
                     val key = rows.getString(rows.getColumnIndexOrThrow("offer_key"))
+                    val raw = rows.getString(rows.getColumnIndexOrThrow("review_json")).toByteArray(Charsets.UTF_8)
+                    if (extensionJson(raw, 32768)["format"] == JsonPrimitive(NativeSourceAliasFormat.NAME)) {
+                        NativeSourceAliasFormat.read(rows); continue
+                    }
                     put(key, readSourceAlias(rows, key))
                 }
             }

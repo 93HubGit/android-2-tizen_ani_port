@@ -55,6 +55,7 @@ internal class SourcesViewModel(
                         val installed = registry.installedSources()
                         val aliases = registry.reviewedSourceAliases()
                         val native = AppGraph.nativePackages.installedSources(profile)
+                        val nativeAliases = AppGraph.nativePackages.reviewedSourceAliases(profile)
                         verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
                         var failed = false
                         for (repository in repositories) {
@@ -70,7 +71,7 @@ internal class SourcesViewModel(
                         check((Profiles.activeId.value ?: "default") == profile)
                         val now = System.currentTimeMillis() / 1000
                         val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
-                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native)
+                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native, nativeAliases)
                         _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories, comicsRepositories = comicsRepositories,
                             inventoryRevision = registry.changes.value, loading = false,
                             message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
@@ -223,6 +224,11 @@ internal class SourcesViewModel(
         registry.approveSourceAlias(keep, duplicate, BuildConfig.VERSION_CODE.toLong(), android.os.Build.VERSION.SDK_INT,
             android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(), alternate.installation?.lifecycle)
     }
+
+    fun approveNativeAlias(primary: NativeInstalledPackage, alternate: NativeInstalledPackage) = action(primary.installation.ownerKey,
+        "Source grouping changed. Refresh and review the exact origins again.") { AppGraph.nativePackages.approveSourceAlias(primary, alternate) }
+    fun removeNativeAlias(primary: NativeInstalledPackage, alternate: NativeInstalledPackage) = action(primary.installation.ownerKey,
+        "Source grouping changed. Refresh its origins before trying again.") { AppGraph.nativePackages.removeSourceAlias(primary, alternate) }
 
     fun uninstall(source: InstalledExtensionSource) = action(source.ownerKey, "The installation changed before removal. Refresh and try again.") {
         registry.uninstallSource(source.ownerKey, source.lifecycle)

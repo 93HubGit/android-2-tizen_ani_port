@@ -35,6 +35,10 @@ internal class NativeInstalledPackage(val installation: InstalledExtensionSource
 internal class NativePackageStore(private val database: MediaDatabase, private val metadata: NativeRepositoryMetadataStore,
     private val preferences: NativeSourcePreferences, private val clock: () -> Long) {
     private val reviews = ConcurrentHashMap<String, NativeCodeReview>()
+    private val sourceAliases by lazy { NativeSourceAliases(database, preferences, clock) { db, profile, owner -> with(db) { installedRow(profile, owner) } } }
+    suspend fun reviewedSourceAliases(profile: String) = sourceAliases.reviewed(profile)
+    suspend fun approveSourceAlias(primary: NativeInstalledPackage, alternate: NativeInstalledPackage) = sourceAliases.approve(primary, alternate)
+    suspend fun removeSourceAlias(primary: NativeInstalledPackage, alternate: NativeInstalledPackage) = sourceAliases.remove(primary, alternate)
     val browserProfiles = NativeBrowserProfiles(database)
     fun discard(review: NativeCodeReview) { reviews.remove(review.nonce, review) }
 

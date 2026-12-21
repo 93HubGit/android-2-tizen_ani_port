@@ -15,13 +15,15 @@ internal data class SourceInventoryItem(
     val installation: InstalledExtensionSource? = null,
     val offers: List<SourceOffer> = emptyList(),
     val native: NativeInstalledPackage? = null,
+    val nativeAlternatives: List<NativeInstalledPackage> = emptyList(),
 ) {
     val kinds: Set<MediaKind> = native?.source?.contentKinds ?: if (builtIn != null) setOf(MediaKind.ANIME) else offers.flatMap { it.source.contentKinds }.toSet()
     val languages: List<String> = (offers.flatMap { it.source.humanLanguages } + native?.source?.humanLanguages.orEmpty()).distinct()
     private val searchable = (listOf(name, builtIn.orEmpty(), installation?.identity.orEmpty())
         + offers.flatMap { listOf(it.repository.displayName, it.repository.trust.baseUrl, it.source.identity) +
             it.source.humanLanguages + it.source.capabilities } + listOfNotNull(native?.parent?.repositoryUrl)
-        + native?.source?.humanLanguages.orEmpty() + native?.source?.capabilities.orEmpty()).joinToString("\n")
+        + native?.source?.humanLanguages.orEmpty() + native?.source?.capabilities.orEmpty()
+        + nativeAlternatives.map { it.parent.repositoryUrl }).joinToString("\n")
 
     fun supportsContent(selection: ContentSelection) = kinds.isEmpty() || kinds.any { it in selection.kinds }
 
@@ -39,7 +41,8 @@ internal data class SourceInventoryItem(
 
 /** Only reviewed aliases group offers. Names, hostnames and equal code hashes never grant equivalence. */
 internal fun sourceInventory(cached: List<CachedExtensionRepository>, installed: List<InstalledExtensionSource>,
-    aliases: Map<String, String>, hideAdult: Boolean, native: List<NativeInstalledPackage> = emptyList()): List<SourceInventoryItem> {
+    aliases: Map<String, String>, hideAdult: Boolean, native: List<NativeInstalledPackage> = emptyList(),
+    nativeAliases: Map<String, String> = emptyMap()): List<SourceInventoryItem> {
     fun owner(base: String, identity: String): String {
         var key = extensionSourceOfferKey(base, identity)
         val visited = mutableSetOf<String>()
@@ -63,8 +66,15 @@ internal fun sourceInventory(cached: List<CachedExtensionRepository>, installed:
             else installation?.name ?: choices.first().source.name
         SourceInventoryItem(key, name, installation = installation, offers = choices)
     }
-    val nativeItems = native.filter { !hideAdult || it.source.visibility != "adult" }.map {
-        SourceInventoryItem(it.installation.ownerKey, it.source.name, installation = it.installation, native = it)
+    val nativeSources = native.filter { it.installation.active && (!hideAdult || it.source.visibility != "adult") }.associateBy { it.installation.ownerKey }
+    val nativeItems = nativeSources.values.groupBy { member ->
+        val primary = nativeAliases[member.installation.ownerKey]?.let(nativeSources::get)
+        if (primary != null && primary.installation.ownerKey !in nativeAliases && nativeDuplicateSignature(primary) != null
+            && nativeDuplicateSignature(primary) == nativeDuplicateSignature(member)) primary.installation.ownerKey else member.installation.ownerKey
+    }.map { (key, members) ->
+        val primary = requireNotNull(nativeSources[key])
+        SourceInventoryItem(key, primary.source.name, installation = primary.installation, native = primary,
+            nativeAlternatives = members.filter { it.installation.ownerKey != key })
     }
     return builtIns + (extensions + nativeItems).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 }
@@ -76,6 +86,9 @@ internal fun possibleSourceDuplicates(items: List<SourceInventoryItem>): Map<Str
         val key = Triple(offer.source.engine, offer.source.sourceId, offer.source.code.sha256)
         groups.getOrPut(key) { linkedMapOf() }[item.key] = item
     }
+    for (item in items) item.native?.let { native -> nativeDuplicateSignature(native)?.let { signature ->
+        groups.getOrPut(Triple(native.source.engine, "native", signature)) { linkedMapOf() }[item.key] = item
+    } }
     val result = mutableMapOf<String, MutableMap<String, SourceInventoryItem>>()
     for (group in groups.values.filter { it.size > 1 }) for ((key, _) in group) {
         val alternatives = result.getOrPut(key) { linkedMapOf() }
