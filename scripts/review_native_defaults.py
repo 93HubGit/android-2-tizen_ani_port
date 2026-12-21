@@ -161,7 +161,9 @@ class PublisherMismatch(ValueError):
         super().__init__("Verified APK certificate differs from the pinned catalog publisher")
         self.observed = {"certificateDigests": sorted(set(re.findall(
             r"certificate SHA-256 digest:\s*([a-fA-F0-9]{64})", output))),
-            "publicKeyDigests": sorted(set(re.findall(r"public key SHA-256 digest:\s*([a-fA-F0-9]{64})", output)))}
+            "publicKeyDigests": sorted(set(re.findall(r"public key SHA-256 digest:\s*([a-fA-F0-9]{64})", output))),
+            "certificateLines": [line[:256] for line in output.splitlines()
+                if re.search(r"certificate SHA-256 digest:\s*[a-fA-F0-9]{64}\s*$", line)]}
 
 
 def inspect_candidate(row: dict, output: Path, signer: str, analyzer: str, expected_signer: str) -> dict:
