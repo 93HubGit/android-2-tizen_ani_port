@@ -61,6 +61,7 @@ class NativeMihonInstallerTest {
         MihonFixtureCapture.imageEntered = null; MihonFixtureCapture.imageGate = null
         MihonFixtureCapture.imageBytes = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
         MihonFixtureCapture.imageRequests.clear(); MihonFixtureCapture.imageBodiesClosed.set(0); MihonFixtureCapture.imageUrlsResolved.set(0)
+        MihonFixtureCapture.imageRevision = 0; MihonFixtureCapture.reversePages = false
         context.deleteDatabase("mihon-installer.db")
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         database = MediaDatabase(context, "mihon-installer.db"); registry = ExtensionRepositoryRegistry(database)
@@ -90,6 +91,7 @@ class NativeMihonInstallerTest {
         com.anilili.data.extensions.fixture.MihonFixtureCapture.application = null
         MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null
         MihonFixtureCapture.imageEntered = null; MihonFixtureCapture.imageGate = null; MihonFixtureCapture.imageBytes = byteArrayOf()
+        MihonFixtureCapture.imageRevision = 0; MihonFixtureCapture.reversePages = false
         val root = File(context.noBackupFilesDir, "native-extensions")
         root.listFiles()?.forEach { assertTrue(it.delete()) }; if (root.exists()) assertTrue(root.delete())
         calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
@@ -223,9 +225,10 @@ class NativeMihonInstallerTest {
             com.anilili.ui.sources.SourceImageReaderState(unit, false, pages, ids).closeAndJoin()
             assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isFailure)
             assertTrue(runCatching { images.load(pages[0]).close() }.isFailure)
+            MihonFixtureCapture.imageRevision = 1; MihonFixtureCapture.reversePages = true
             val reopened = SourceCatalogRepository(controller).pages(imageOwner(), "images", unit)
             try {
-                assertEquals(ids, com.anilili.data.reading.sourcePageIds(reopened))
+                assertEquals(ids.reversed(), com.anilili.data.reading.sourcePageIds(reopened))
                 assertNotEquals(sourcePageCacheKey(pages[0], requireNotNull(pages[0].authority)), sourcePageCacheKey(reopened[0], requireNotNull(reopened[0].authority)))
             } finally { closeSourcePageResourcesAndJoin(reopened) }
             images.clearCache()

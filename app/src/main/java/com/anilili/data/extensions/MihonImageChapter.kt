@@ -26,7 +26,14 @@ internal class MihonImageChapter internal constructor(private val installed: Nat
         require(pages.all { it.url.length <= 8192 && (it.imageUrl?.length ?: 0) <= 8192 })
     }
     private val ids = pages.mapIndexed { index, page -> extensionSha256(extensionCanonical(buildJsonArray {
-        add("mihon-page-v1"); add(installed.source.sourceId); add(chapterId); add(index); add(page.url); add(JsonPrimitive(page.imageUrl))
+        add("mihon-page-v1"); add(installed.source.sourceId); add(chapterId)
+        // Resolution/auth URLs can change without changing the page. Prefer the source's
+        // original page locator; position is only the fallback for truly unaddressed pages.
+        when {
+            page.url.isNotBlank() -> { add("page"); add(page.url) }
+            !page.imageUrl.isNullOrBlank() -> { add("image"); add(page.imageUrl) }
+            else -> { add("position"); add(index) }
+        }
     })) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cleanup = scope.launch(start = CoroutineStart.UNDISPATCHED) {

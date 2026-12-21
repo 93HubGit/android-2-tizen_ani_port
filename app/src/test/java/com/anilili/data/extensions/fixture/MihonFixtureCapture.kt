@@ -17,4 +17,6 @@ object MihonFixtureCapture {
     val imageRequests = java.util.concurrent.ConcurrentLinkedQueue<String>()
     val imageBodiesClosed = java.util.concurrent.atomic.AtomicInteger()
     val imageUrlsResolved = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile var imageRevision: Int = 0
+    @Volatile var reversePages: Boolean = false
 }

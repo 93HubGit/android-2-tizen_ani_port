@@ -49,7 +49,10 @@ class TrustedMihonFixtureFactory : SourceFactory {
         class ImagePage(index: Int, url: String, image: String?, val nonce: String) : Page(index, url, image)
         override suspend fun getPageList(chapter: SChapter): List<Page> {
             check(manga != null && chapter.memo["manga"] == JsonPrimitive(manga))
-            return listOf(ImagePage(99, "$baseUrl/page/a", null, "alpha"), ImagePage(3, "$baseUrl/page/b", "$baseUrl/image/b", "beta"))
+            val revision = MihonFixtureCapture.imageRevision
+            val pages = listOf(ImagePage(99, "$baseUrl/page/a", if (revision == 0) null else "$baseUrl/image/a?revision=$revision", "alpha"),
+                ImagePage(3, "$baseUrl/page/b", "$baseUrl/image/b?revision=$revision", "beta"))
+            return if (MihonFixtureCapture.reversePages) pages.reversed() else pages
         }
         override suspend fun getImageUrl(page: Page): String {
             MihonFixtureCapture.imageUrlsResolved.incrementAndGet()
