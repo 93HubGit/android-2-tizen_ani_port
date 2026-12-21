@@ -22,7 +22,8 @@ output.mkdir(exist_ok=True)
 result = collect(row, output)
 with tarfile.open(output / row["name"], "r:gz") as archive:
     version = archive.extractfile("desugar_jdk_libs-" + row["revision"] + "/VERSION_JDK11.txt").read(4097)
-    if len(version) > 4096 or version.strip() != b"2.0.3":
+    version_lines = [line.strip() for line in version.decode("utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if len(version) > 4096 or version_lines != ["2.0.3"]:
         raise ValueError("Pinned source is not the declared JDK11 backport version")
 artifacts = []
 for artifact in ("desugar_jdk_libs", "desugar_jdk_libs_configuration"):
@@ -46,6 +47,7 @@ for artifact in ("desugar_jdk_libs", "desugar_jdk_libs_configuration"):
         artifacts.append(item)
 inventory = {"format": "anilife.dependency-source-inspection.v1",
     "qualification": "Only the declared existing Android backport source. Not release approval, full dependency coverage, executable package or reproducible-binary proof.",
-    "declaredJdk11Version": version.decode().strip(), "sources": [result], "publishedInputs": artifacts}
+    "declaredJdk11Version": version_lines[0], "versionFileSha256": hashlib.sha256(version).hexdigest(),
+    "sources": [result], "publishedInputs": artifacts}
 (output / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(inventory, indent=2))
