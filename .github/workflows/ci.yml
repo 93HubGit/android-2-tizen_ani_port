@@ -47,7 +47,7 @@ jobs:
       - name: Test source archive inspection boundaries
         run: python3 -m unittest discover -s scripts -p 'test_collect_dependency_sources.py'
       - name: Collect exact upstream source archives without extraction
-        run: python3 scripts/collect_dependency_sources.py
+        run: python3 scripts/review_desugar_source.py
       - name: Retain source archives and review inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
