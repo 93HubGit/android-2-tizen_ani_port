@@ -23,6 +23,18 @@ reason. Detection uses Cloudflare's documented
 Verification remains an interactive browser operation where the source supports
 one. Repository declarations still do not establish binary or live-source compatibility.
 
+The legacy `AppInfo` API reports Anilife's actual installed version through the
+original guarded source application. It retains the published object/instance
+method ABI; detached or retired visits cannot borrow a global application.
+The declaration contract is pinned in the
+[producer's public stub](https://github.com/keiyoushi/extensions-source/blob/820900c9c92be940a732b883646c1b0fa183b29c/stub/src/main/java/eu/kanade/tachiyomi/AppInfo.kt).
+
+Brotli and Zstd dependencies match the host's OkHttp version. Native codec
+architectures/alignment, original notices and native-source CycloneDX accounting
+are verified by the APK/release tooling; `COMPRESSION.json` records provenance.
+Host fixtures exercise gzip/Brotli decoding and decoded-byte limits. Android
+native codec execution and live sources still require tester qualification.
+
 The implementation is received from the frozen predecessor snapshot at
 `af188c7e581e71fdb0599ac6962f1a7269f36101`. Each imported Git blob, original byte hash,
 destination and adaptation is recorded in `UPSTREAM.json` and the application's

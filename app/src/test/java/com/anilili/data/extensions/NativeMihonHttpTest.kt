@@ -41,6 +41,25 @@ class NativeMihonHttpTest {
     private val url = "https://source.example/".toHttpUrl()
     private lateinit var preferences: NativeSourcePreferences
 
+    @Test fun legacyHostVersionMetadataKeepsThePublishedInstanceAbiAndOriginalSourceScope() = runBlocking<Unit> {
+        val metadata = context.packageManager.getPackageInfo(context.packageName, 0).apply {
+            versionName = "Anilife host fixture"; versionCode = 765432
+        }
+        org.robolectric.Shadows.shadowOf(context.packageManager).installPackage(metadata)
+        assertTrue(runCatching { eu.kanade.tachiyomi.AppInfo.getVersionName() }.isFailure)
+        preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner).use { network ->
+            withNativeMihonBindings(owner, network) {
+                val api = eu.kanade.tachiyomi.AppInfo::class.java
+                val instance = api.getField("INSTANCE").get(null)
+                val version = api.getMethod("getVersionName")
+                assertFalse(java.lang.reflect.Modifier.isStatic(version.modifiers))
+                assertEquals("Anilife host fixture", version.invoke(instance))
+                assertEquals(765432, api.getMethod("getVersionCode").invoke(instance))
+            }
+        } }
+        assertTrue(runCatching { eu.kanade.tachiyomi.AppInfo.getVersionName() }.isFailure)
+    }
+
     @Test fun producerCompressionUsesTheOriginalTransportAndLimitsDecodedBodies() = runBlocking<Unit> {
         preferences.open(profile, packageKey).use { owner -> NativeSourceNetwork(owner, maxBodyBytes = 64).use { network ->
             withNativeMihonBindings(owner, network, "Anilife fixture") {
