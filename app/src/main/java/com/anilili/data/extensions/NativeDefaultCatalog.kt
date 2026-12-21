@@ -53,6 +53,20 @@ internal class NativeDefaultApproval(val catalog: NativeDefaultCatalog, val entr
     fun check(code: NativePackageCode) { requireCurrent(); catalog.requireEntry(entry); entry.requireCode(code) }
 }
 
+/** Display hint only. Unknown offers still require actual APK review; names confer no compatibility. */
+internal fun mihonOfferIncompatibility(offer: MihonExtensionOffer, sdk: Int, defaults: NativeDefaultCatalog?): String? {
+    val supported = try { MihonLibraryVersion.parse(offer.declaredLibrary).supported } catch (_: IllegalArgumentException) { false }
+    if (!supported) return "Source API ${offer.declaredLibrary} is not supported."
+    val pinned = defaults?.entries?.singleOrNull { it.offer.offerKey == offer.offerKey
+        && it.offer.downloadUrl == offer.downloadUrl && it.offer.versionCode == offer.versionCode
+        && it.offer.versionName == offer.versionName && it.offer.declaredLibrary == offer.declaredLibrary } ?: return null
+    return when {
+        sdk < pinned.archive.minSdk -> "Requires Android API ${pinned.archive.minSdk} or newer."
+        pinned.archive.maxSdk != null && sdk > pinned.archive.maxSdk -> "Supports Android API ${pinned.archive.maxSdk} or earlier."
+        else -> null
+    }
+}
+
 private fun java.io.InputStream.readBytesBounded(limit: Int): ByteArray {
     val output = java.io.ByteArrayOutputStream()
     val buffer = ByteArray(8192)

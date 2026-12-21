@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.anilili.data.extensions.*
 import com.anilili.ui.dialogs.*
@@ -52,6 +53,12 @@ private class ComicsPackagePage(val items: List<MihonExtensionOffer>, val failed
 @Composable
 internal fun ComicsRepositoryPackagesDialog(repository: NativeMihonRepositoryState, revision: Long, busy: Set<String>,
     vm: SourcesViewModel, onDismiss: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val defaults by produceState<NativeDefaultCatalog?>(null, context) {
+        value = try { NativeDefaultCatalog.load(context) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null } // APK inspection remains mandatory even without a display hint.
+    }
     var offset by rememberSaveable(repository.url, repository.catalogRevision) { mutableIntStateOf(0) }
     val page by produceState<ComicsPackagePage?>(null, repository.url, offset, revision) {
         value = null
@@ -66,11 +73,14 @@ internal fun ComicsRepositoryPackagesDialog(repository: NativeMihonRepositorySta
             if (page?.failed == true) item { MidnightInlineNotice("Package cache could not be read. Refresh the repository to recover.", tone = MidnightNoticeTone.ERROR) }
             if (page?.items?.isEmpty() == true && page?.failed == false) item { Text("No packages on this page.") }
             items(page?.items.orEmpty(), key = { it.offerKey }) { offer ->
+                val incompatible = mihonOfferIncompatibility(offer, android.os.Build.VERSION.SDK_INT, defaults)
                 Text(offer.name, style = MaterialTheme.typography.titleMedium)
                 Text("Version ${offer.versionName} · ${offer.sources.size} sources", style = MaterialTheme.typography.bodySmall)
                 Text(offer.sources.map { it.language }.distinct().sorted().joinToString(), style = MaterialTheme.typography.bodySmall)
                 Text(offer.packageName, style = MaterialTheme.typography.bodySmall)
-                MidnightQuietAction("Review package", { vm.reviewComicsPackage(repository, offer) }, enabled = offer.packageKey !in busy && repository.url !in busy)
+                if (incompatible != null) MidnightInlineNotice(incompatible)
+                MidnightQuietAction("Review package", { vm.reviewComicsPackage(repository, offer) },
+                    enabled = incompatible == null && offer.packageKey !in busy && repository.url !in busy)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -45,4 +45,17 @@ class NativeDefaultCatalogTest {
         invalid.forEach { assertTrue(runCatching { NativeDefaultCatalog.parse(extensionCanonical(JsonObject(it))) }.isFailure) }
         assertTrue(runCatching { NativeDefaultCatalog.parse("{\"format\":1,\"format\":2}".toByteArray()) }.isFailure)
     }
+    @Test fun knownIncompatibleDefaultsAreVisibleButUnreviewedPackagesDoNotInheritTheirAndroidRequirements() {
+        val catalog = NativeDefaultCatalog.parse(bytes())
+        val offer = catalog.entries.first().offer
+        assertEquals("Requires Android API 26 or newer.", mihonOfferIncompatibility(offer, 22, catalog))
+        assertNull(mihonOfferIncompatibility(offer, 26, catalog))
+        assertNull(mihonOfferIncompatibility(offer, 22, null))
+        fun changed(metadata: String = offer.metadataSha256, library: String = offer.declaredLibrary) = MihonExtensionOffer(
+            offer.repositoryUrl, offer.packageName, offer.name, offer.versionCode, offer.versionName, library,
+            offer.downloadUrl, offer.iconUrl, offer.visibility, metadata, offer.sources)
+        assertNull(mihonOfferIncompatibility(changed(metadata = "a".repeat(64)), 22, catalog))
+        assertEquals("Source API 1.7 is not supported.", mihonOfferIncompatibility(changed(library = "1.7"), 35, catalog))
+        assertNotNull(mihonOfferIncompatibility(changed(library = "1.99999999999999999999999999"), 35, catalog))
+    }
 }
