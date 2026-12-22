@@ -8,3 +8,17 @@ test('reject executable schemes, plaintext and credentials',()=>{for(const u of 
 test('reject transport requiring privileged header or DRM capabilities',()=>{for(const extra of [{headers:{Cookie:'secret'}},{drm:{type:'widevine'}},{subtitles:[{url:'https://example.org/s.vtt'}]}]){const f=fixture();Object.assign(f.titles[0].episodes[0].sources[0],extra);assert.throws(()=>new CatalogueSession(f),/Typed transport/);}});
 test('remote JSON adapter fetches without credentials and rejects failures',async()=>{const s=await loadCatalogue('https://example.org/catalogue.json',async(u,opts)=>{assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');return new Response(JSON.stringify(fixture()));});assert.equal((await s.call('search',['',1])).items.length,1);await assert.rejects(loadCatalogue('https://example.org/catalogue.json',async()=>new Response('error',{status:403})),/403/);});
 test('AVPlay adapter invokes native prepare/play, pause, seek and close',async()=>{const calls=[];const native={open:u=>calls.push(['open',u]),setListener:()=>{},setDisplayRect:()=>{},setDisplayMethod:()=>{},prepareAsync:ok=>ok(),play:()=>calls.push('play'),pause:()=>calls.push('pause'),getState:()=> 'PLAYING',getCurrentTime:()=>10000,getDuration:()=>60000,seekTo:v=>calls.push(v),stop:()=>calls.push('stop'),close:()=>calls.push('close')};const video={pause(){},removeAttribute(){},load(){}};const p=new Player({native,video,object:{},status:()=>{},rect:()=>[0,0,1920,1080]});await p.open({url:'https://example.org/video.m3u8'});p.toggle();p.seek(10);p.close();assert.deepEqual(calls,[['open','https://example.org/video.m3u8'],'play','pause',20000,'stop','close']);});
+
+test('HTML5 seeking preserves play intent, clamps range and resumes after seek pause',async()=>{
+const v={duration:60,currentTime:20,paused:true,ended:false,seeking:false,playCalls:0,pause(){this.paused=true;},play(){this.paused=false;this.ended=false;this.playCalls++;return Promise.resolve();},removeAttribute(){},load(){}};
+const p=new Player({video:v,object:{},status:()=>{},rect:()=>[]});await p.open({url:'test.mp4'});
+p.seek(10);assert.equal(v.currentTime,30);assert.equal(v.paused,false);p.seek(-10);assert.equal(v.currentTime,20);
+v.paused=true;p.seek(10);assert.equal(v.paused,false);
+p.toggle();assert.equal(v.paused,true);p.seek(-10);assert.equal(v.paused,true);
+v.currentTime=60;v.ended=true;p.seek(-10);assert.equal(v.currentTime,50);assert.equal(v.paused,false);
+p.seek(99);assert.equal(v.currentTime,60);
+});
+test('HTML5 asynchronous seek resumes only if still playing',async()=>{
+let listener;const v={duration:60,currentTime:20,paused:true,ended:false,seeking:true,addEventListener(n,fn){if(n==='seeked')listener=fn;},pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();},removeAttribute(){},load(){}};
+const p=new Player({video:v,object:{},status:()=>{},rect:()=>[]});await p.open({url:'test.mp4'});p.seek(10);v.paused=true;listener();assert.equal(v.paused,false);p.seek(-10);p.toggle();listener();assert.equal(v.paused,true);
+});
