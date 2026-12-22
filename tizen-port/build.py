@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import pathlib, tempfile, zipfile, shutil, subprocess, struct, zlib, xml.etree.ElementTree as ET
 root = pathlib.Path(__file__).resolve().parent
-out = root / "dist" / "Anilife-Tizen-0.2.0-unsigned.wgt"
+out = root / "dist" / "Anilife-Tizen-0.2.1-unsigned.wgt"
 out.parent.mkdir(exist_ok=True)
 def chunk(tag, data):
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data)&0xffffffff)
@@ -23,5 +23,5 @@ with tempfile.TemporaryDirectory() as td:
         for p in sorted(stage.iterdir()): z.write(p,p.name)
     with zipfile.ZipFile(out) as z:
         assert z.testzip() is None
-        assert {"config.xml","index.html","provider.js","player.js","app.js","test.mp4","icon.png","LICENSE","PORT-NOTICE.md","NOTICE","test.vtt","tessel-cues.js","subtitles.js"}<=set(z.namelist())
+        assert {"config.xml","index.html","provider.js","player.js","app.js","test.mp4","icon.png","LICENSE","PORT-NOTICE.md","NOTICE","test.vtt","tessel-cues.js","subtitles.js","remote.js"}<=set(z.namelist())
 print(out)
