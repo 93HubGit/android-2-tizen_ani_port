@@ -1,0 +1,47 @@
+name: Tizen native test host preflight
+on:
+  push:
+    branches: [tizen-port]
+    paths: ['.github/workflows/tizen-native-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify virtualisation and vendor connectivity
+        shell: bash
+        run: |
+          set -eu
+          {
+            echo '## Tizen 9 native test host'
+            uname -m
+            df -h .
+            if [[ -c /dev/kvm ]]; then
+              ls -l /dev/kvm
+              if sudo test -r /dev/kvm && sudo test -w /dev/kvm; then
+                echo 'KVM device accessible to root'
+              fi
+            else
+              echo 'KVM unavailable'
+            fi
+            echo 'CPU virtualisation flags:'
+            grep -m1 -oE '(vmx|svm)' /proc/cpuinfo || true
+            for url in \
+              https://download.tizen.org/sdk/Installer/ \
+              https://developer.samsung.com/remotetestlab/docs/sdb-guide \
+              https://developer.samsung.com/smarttv/file/2ed800b6-4a82-4ec3-8e1c-c4d456c4854d \
+              https://developer.samsung.com/smarttv/develop/tools/tv-extension/archive.html
+            do
+              printf '%s ' "$url"
+              curl --head --location --silent --show-error --connect-timeout 10 --max-time 25 --output /dev/null --write-out 'HTTP %{http_code}\n' "$url" || true
+            done
+            echo 'Preflight only: no SDK license accepted, no package installed, no lab credentials used.'
+          } | tee host-preflight.txt
+          cat host-preflight.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-host-preflight
+          path: host-preflight.txt
