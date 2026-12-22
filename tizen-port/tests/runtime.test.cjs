@@ -22,3 +22,33 @@ test('HTML5 asynchronous seek resumes only if still playing',async()=>{
 let listener;const v={duration:60,currentTime:20,paused:true,ended:false,seeking:true,addEventListener(n,fn){if(n==='seeked')listener=fn;},pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();},removeAttribute(){},load(){}};
 const p=new Player({video:v,object:{},status:()=>{},rect:()=>[]});await p.open({url:'test.mp4'});p.seek(10);v.paused=true;listener();assert.equal(v.paused,false);p.seek(-10);p.toggle();listener();assert.equal(v.paused,true);
 });
+test('playing at five seconds pauses before requesting fifteen, then resumes only after seeked',async()=>{
+  const listeners=new Map(), calls=[];
+  let position=5;
+  const v={duration:60,paused:true,ended:false,seeking:false,
+    get currentTime(){return position;},set currentTime(t){calls.push(['seek',t,this.paused]);position=t;this.seeking=true;},
+    addEventListener(n,fn){if(!listeners.has(n))listeners.set(n,new Set());listeners.get(n).add(fn);},
+    removeEventListener(n,fn){listeners.get(n)?.delete(fn);},
+    emit(n){for(const fn of [...(listeners.get(n)||[])])fn();},
+    pause(){this.paused=true;calls.push('pause');this.emit('pause');},
+    play(){this.paused=false;calls.push('play');return Promise.resolve();},
+    removeAttribute(){},load(){}
+  };
+  const p=new Player({video:v,object:{},status:()=>{},rect:()=>[]});
+  await p.open({url:'test.mp4'});calls.length=0;
+  p.seek(10);assert.deepEqual(calls,['pause']);assert.equal(position,5);
+  p.seek(10);await new Promise(r=>setTimeout(r,130));
+  assert.deepEqual(calls,['pause',['seek',15,true]]);assert.equal(v.paused,true);
+  v.seeking=false;v.emit('seeked');assert.deepEqual(calls,['pause',['seek',15,true],'play']);assert.equal(position,15);
+  p.close();
+});
+test('paused HTML5 seek remains paused and closing cancels pending resume',async()=>{
+  const listeners=new Map();let time=5,plays=0;
+  const v={duration:60,paused:true,ended:false,seeking:false,get currentTime(){return time;},set currentTime(x){time=x;this.seeking=true;},
+    pause(){this.paused=true;},play(){plays++;this.paused=false;return Promise.resolve();},removeAttribute(){},load(){},
+    addEventListener(n,fn){listeners.set(n,fn);},removeEventListener(n,fn){if(listeners.get(n)===fn)listeners.delete(n);}
+  };
+  const p=new Player({video:v,object:{},status:()=>{},rect:()=>[]});
+  await p.open({url:'test.mp4'});p.toggle();p.seek(10);assert.equal(time,15);let complete=listeners.get('seeked');v.seeking=false;complete();assert.equal(v.paused,true);assert.equal(plays,1);
+  p.seek(10);complete=listeners.get('seeked');p.close();complete();assert.equal(plays,1);
+});

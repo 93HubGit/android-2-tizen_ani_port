@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import pathlib, tempfile, zipfile, shutil, subprocess, struct, zlib, xml.etree.ElementTree as ET
 root = pathlib.Path(__file__).resolve().parent
-out = root / "dist" / "Anilife-Tizen-0.2.1-unsigned.wgt"
+out = root / "dist" / "Anilife-Tizen-0.2.2-unsigned.wgt"
 out.parent.mkdir(exist_ok=True)
 def chunk(tag, data):
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data)&0xffffffff)

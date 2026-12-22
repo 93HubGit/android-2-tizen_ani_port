@@ -35,3 +35,6 @@ To test, open the bundled diagnostic clip and choose English diagnostic under Su
 
 ## 0.2.1 remote-control fix
 Playback track selectors are now cycling buttons: OK changes the track, left/right moves focus. No native HTML dropdown on the playback screen. A shared action dispatcher suppresses duplicate click/OK/media-key events within 300 ms and ignores held-key repeats. Position readout helps test actual seek distance. Hardware confirmation remains necessary.
+
+## 0.2.2 HTML5 seek synchronisation
+Capture playback position before pausing, permit decoder pause to settle, assign exactly one absolute seek target, and wait for seek completion before resuming. Paused playback stays paused; pending seeks are protected against overlap and cancelling playback clears callbacks. Native AVPlay path unchanged. TV validation required.
