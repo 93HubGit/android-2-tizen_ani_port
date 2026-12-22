@@ -38,3 +38,9 @@ Playback track selectors are now cycling buttons: OK changes the track, left/rig
 
 ## 0.2.2 HTML5 seek synchronisation
 Capture playback position before pausing, permit decoder pause to settle, assign exactly one absolute seek target, and wait for seek completion before resuming. Paused playback stays paused; pending seeks are protected against overlap and cancelling playback clears callbacks. Native AVPlay path unchanged. TV validation required.
+
+
+## Automated release QA
+The release workflow builds the WGT, unpacks it, serves its real contents over a loopback HTTP server (including byte ranges), and runs a pinned Playwright suite in Chrome. It exercises actual H.264/AAC playback, remote-like Enter/arrow navigation, playing and paused ±10 second seeks, one real seeking event per command, VTT overlay rendering and clearing, focus escape from subtitle controls, and browser runtime errors. This is integration testing, not an AVPlay or Tizen firmware emulator. A failure prevents releases from being published. QA report JSON, screenshots and Playwright trace are retained as the Actions artifact named Anilife-browser-QA, including on test failures. A separate non-gating runner capability probe reports whether /dev/kvm exists for future Samsung TV emulator evaluation.
+
+Run locally: build.py, extract the WGT to a temporary directory, install Playwright 1.56.1 and have Google Chrome available, then run `node tizen-port/qa/browser.cjs /path/to/extracted-wgt /path/to/qa-results`. QA_BROWSER_CHANNEL can override the Chrome channel. For real TV or emulator testing, Samsung Tizen SDK and a supported runtime are still required; no credentials or runtime server are bundled. Future device-farm tests must use a securely authorised connection, not expose the TV's SDB port to the internet.

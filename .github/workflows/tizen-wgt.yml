@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,6 +23,33 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Package unsigned WGT
         run: python3 tizen-port/build.py
+      - name: Install pinned Playwright for browser QA
+        run: npm install --prefix "$RUNNER_TEMP/anilife-qa" --no-audit --no-fund --no-save --ignore-scripts playwright@1.56.1
+      - name: Browser test actual WGT (real playback, focus, subtitles)
+        env:
+          QA_BROWSER_CHANNEL: chrome
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/anilife-qa/node_modules"
+          mkdir -p "$RUNNER_TEMP/wgt"
+          python3 -m zipfile -e "$(find tizen-port/dist -name '*.wgt' -print -quit)" "$RUNNER_TEMP/wgt"
+          node tizen-port/qa/browser.cjs "$RUNNER_TEMP/wgt" qa-results
+      - name: Upload QA report, screenshots and trace
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anilife-browser-QA
+          path: qa-results/
+          if-no-files-found: warn
+      - name: Probe feasibility of future Tizen emulator
+        if: always()
+        run: |
+          {
+            echo "### Tizen emulator host probe"
+            echo "\`$(uname -m)\`"
+            if [ -e /dev/kvm ]; then ls -l /dev/kvm; else echo "No /dev/kvm on runner"; fi
+            command -v google-chrome || true
+            df -h .
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: Anilife-Tizen-unsigned
@@ -34,4 +61,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="tizen-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" tizen-port/dist/*.wgt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Anilife-Tizen development build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" --notes "Unsigned WGT for Apps2Samsung. Development build: tests passed in CI; Samsung TV runtime and upstream provider integration are not yet fully validated. GPL-3.0-only source is available at the tagged commit."
+          gh release create "$tag" tizen-port/dist/*.wgt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Anilife-Tizen development build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" --notes "Unsigned WGT for Apps2Samsung. Development build: unit and Chrome playback/navigation tests passed in CI; Samsung TV runtime and upstream provider integration are not yet fully validated. GPL-3.0-only source is available at the tagged commit."
+
