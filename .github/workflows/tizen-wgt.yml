@@ -1,0 +1,30 @@
+name: Tizen WGT
+on:
+  push:
+    branches: [tizen-port]
+    paths: ['tizen-port/**', '.github/workflows/tizen-wgt.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test compatibility layer
+        run: |
+          node --check tizen-port/web/app.js
+          node --test tizen-port/tests/*.test.cjs
+      - name: Install free build tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Package unsigned WGT
+        run: python3 tizen-port/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anilife-Tizen-unsigned
+          path: tizen-port/dist/*.wgt
+          if-no-files-found: error
