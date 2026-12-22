@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SDK: ${{ runner.temp }}/tizen-studio
-      DOWNLOAD: ${{ runner.temp }}/tizen-downloads
+      SDK: /tmp/anilife-tizen-studio
+      DOWNLOAD: /tmp/anilife-tizen-downloads
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,6 +62,17 @@ jobs:
           "$PM" extra --add -n "Samsung TV 9.0 archive" -f "$DOWNLOAD/tv9.zip" | tee native-results/tv-repo.log
           "$PM" extra --add -n "Samsung RTL tools" -f "$DOWNLOAD/rtl.zip" | tee native-results/rtl-repo.log
           "$PM" show-pkgs --tree | tee native-results/packages.txt
+      - name: Install RTL SDB proxy from the official offline image
+        run: |
+          set -euxo pipefail
+          PM="$SDK/package-manager/package-manager-cli.bin"
+          if [ ! -x "$PM" ]; then PM="$SDK/package-manager/package-manager-cli"; fi
+          "$PM" install --accept-license --no-java-check TV-SAMSUNG-Extension-RTL-TV-Tools | tee native-results/rtl-install.log
+          find "$SDK" -type f -iname "*sdbproxy*" -printf "%P\\n" | tee native-results/proxy-files.txt
+          test -s native-results/proxy-files.txt
+      - name: Identify exact TV package IDs in the offline 9.0 image
+        run: |
+          unzip -p "$DOWNLOAD/tv9.zip" pkg_list_ubuntu-64 | grep -E "^(Package|Label|Version|Attribute|Install-dependency) :" | tee native-results/tv9-packages.txt
       - name: Capture setup evidence without publishing vendor SDK
         if: always()
         run: |
