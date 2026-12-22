@@ -42,7 +42,7 @@ async function openClip(){
 }
 async function seek(delta,playing){
   const before=await evaluate('document.getElementById("video").currentTime');
-  await evaluate('window.qaSeeks=[];document.getElementById("video").addEventListener("seeking",()=>window.qaSeeks.push(document.getElementById("video").currentTime));true');
+  await evaluate('window.qaSeeks=[];document.getElementById("video").onseeking=()=>window.qaSeeks.push(document.getElementById("video").currentTime);true');
   await key('Enter',13);
   const target=before+delta;
   await retry(()=>evaluate('(()=>{const v=document.getElementById("video");return !v.seeking&&v.paused!=='+playing+'&&Math.abs(v.currentTime-'+target+')<1.5})()'),8000);
