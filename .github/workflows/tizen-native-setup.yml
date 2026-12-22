@@ -22,7 +22,7 @@ jobs:
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libegl1 libgl1 libxkbcommon0 libxcb-xinerama0 libnss3 libncurses6 libtinfo6 ffmpeg
+          sudo apt-get install -y xvfb xauth libegl1 libgl1 libxkbcommon0 libxcb-xinerama0 libnss3 libncurses6 libtinfo6 ffmpeg python3-pexpect
       - name: Download official Tizen Studio 6.1 Web CLI and install
         run: |
           set -euxo pipefail
@@ -78,7 +78,8 @@ jobs:
           PM="$SDK/package-manager/package-manager-cli.bin"
           "$PM" extra --list | tee native-results/extension-list.txt
           # Disable only the vendor's online TV repository, leaving the local 9.0 archive active.
-          online=$(awk '/^Index[[:space:]]*:/ {idx=$NF} /^Repository[[:space:]]*:/ && /stv_ext_public/ {print idx}' native-results/extension-list.txt)
+          online=$(awk '/^Index[[:space:]]*:/ {idx=$NF} /^Name[[:space:]]*:/ && /Samsung Tizen TV SDK[[:space:]]*$/ {print idx}' native-results/extension-list.txt)
+          test -n "$online"
           for id in $online; do "$PM" extra -dact "$id"; done
           "$PM" show-pkgs --tree | tee native-results/packages-selected.txt
           grep -E 'TV-SAMSUNG-Public-Emulator[[:space:]]+9\.0\.0' native-results/packages-selected.txt
@@ -110,6 +111,31 @@ jobs:
           done
           cat native-results/emulator-launch.log
           exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Sign and install the actual Anilife WGT on the emulator
+        run: |
+          set -euo pipefail
+          python3 tizen-port/build.py
+          unsigned=$(find tizen-port/dist -name '*unsigned.wgt' -print -quit)
+          test -n "$unsigned"
+          mkdir -p "$RUNNER_TEMP/qa-signed"
+          /usr/bin/python3 .github/scripts/tizen-test-sign.py "$SDK" "$unsigned" "$RUNNER_TEMP/qa-signed/Anilife-QA.wgt" | tee native-results/sign.log
+          serial=$(awk '/^emulator-[0-9]+[[:space:]]+device/ {print $1;exit}' native-results/emulator-devices.txt)
+          test -n "$serial"
+          "$SDK/tools/ide/bin/tizen" install -s "$serial" -n Anilife-QA.wgt -- "$RUNNER_TEMP/qa-signed" | tee native-results/install.log
+          "$SDK/tools/sdb" -s "$serial" shell 0 applist | tee native-results/applist.txt
+          grep -F AniPort001.AnilifeTV native-results/applist.txt
+      - name: Exercise installed application through Samsung Web Inspector
+        run: |
+          set -euo pipefail
+          serial=$(awk '/^emulator-[0-9]+[[:space:]]+device/ {print $1;exit}' native-results/emulator-devices.txt)
+          "$SDK/tools/sdb" -s "$serial" shell 0 debug AniPort001.AnilifeTV | tee native-results/debug-launch.txt
+          port=$(grep -oE 'port:[[:space:]]*[0-9]+' native-results/debug-launch.txt | tail -1 | grep -oE '[0-9]+')
+          test -n "$port"
+          "$SDK/tools/sdb" -s "$serial" forward "tcp:$port" "tcp:$port"
+          node .github/scripts/tizen-native-cdp.cjs "$port" native-results/runtime.json
       - name: Capture setup evidence without publishing vendor SDK
         if: always()
         run: |
