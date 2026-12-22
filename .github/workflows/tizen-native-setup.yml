@@ -1,0 +1,78 @@
+name: Tizen 9 official SDK setup
+on:
+  push:
+    branches: [tizen-port]
+    paths: ['.github/workflows/tizen-native-setup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SDK: ${{ runner.temp }}/tizen-studio
+      DOWNLOAD: ${{ runner.temp }}/tizen-downloads
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare isolated test host
+        run: |
+          mkdir -p "$DOWNLOAD" native-results
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libegl1 libgl1 libxkbcommon0 libxcb-xinerama0 libnss3 libncurses6 libtinfo6 ffmpeg
+      - name: Download official Tizen Studio 6.1 Web CLI and install
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 2 --connect-timeout 20 --max-time 600 -o "$DOWNLOAD/studio.bin" https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_ubuntu-64.bin
+          test "$(stat -c%s "$DOWNLOAD/studio.bin")" -gt 200000000
+          sha256sum "$DOWNLOAD/studio.bin" | tee native-results/studio.sha256
+          chmod +x "$DOWNLOAD/studio.bin"
+          "$DOWNLOAD/studio.bin" --accept-license --no-java-check "$SDK" 2>&1 | tee native-results/studio-install.log
+          test -x "$SDK/tools/sdb"
+          "$SDK/tools/sdb" version | tee native-results/sdb-version.txt
+          "$SDK/tools/ide/bin/tizen" version | tee native-results/tizen-version.txt
+      - name: Download Samsung TV 9.0 archived extension
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 2 --connect-timeout 20 --max-time 900 -o "$DOWNLOAD/tv9.zip" https://developer.samsung.com/SmartTV/file/bcee25f5-e973-4160-a194-a25a8c42ce88
+          python3 -m zipfile -t "$DOWNLOAD/tv9.zip"
+          sha256sum "$DOWNLOAD/tv9.zip" | tee native-results/tv9.sha256
+          unzip -Z1 "$DOWNLOAD/tv9.zip" > native-results/tv9-inventory.txt
+          sed -n '1,60p' native-results/tv9-inventory.txt
+      - name: Download official Remote Test Lab proxy extension
+        if: always()
+        run: |
+          set -euxo pipefail
+          mkdir -p "$DOWNLOAD" native-results
+          curl -fL --retry 1 --connect-timeout 15 --max-time 180 -o "$DOWNLOAD/rtl.zip" https://developer.samsung.com/smarttv/file/2ed800b6-4a82-4ec3-8e1c-c4d456c4854d
+          python3 -m zipfile -t "$DOWNLOAD/rtl.zip"
+          sha256sum "$DOWNLOAD/rtl.zip" | tee native-results/rtl.sha256
+          unzip -Z1 "$DOWNLOAD/rtl.zip" > native-results/rtl-inventory.txt
+          sed -n '1,60p' native-results/rtl-inventory.txt
+      - name: Register local extension repositories and inspect installable packages
+        run: |
+          set -euxo pipefail
+          PM="$SDK/package-manager/package-manager-cli.bin"
+          if [ ! -x "$PM" ]; then PM="$SDK/package-manager/package-manager-cli"; fi
+          test -x "$PM"
+          "$PM" extra --add -n "Samsung TV 9.0 archive" -f "$DOWNLOAD/tv9.zip" | tee native-results/tv-repo.log
+          "$PM" extra --add -n "Samsung RTL tools" -f "$DOWNLOAD/rtl.zip" | tee native-results/rtl-repo.log
+          "$PM" show-pkgs --tree | tee native-results/packages.txt
+      - name: Capture setup evidence without publishing vendor SDK
+        if: always()
+        run: |
+          mkdir -p native-results
+          if [ -d "$SDK" ]; then
+            find "$SDK" -type f \( -name sdb -o -name sdbproxy -o -name em-cli -o -name 'pkg_list*' \) -printf '%P\n' | tee native-results/tool-inventory.txt
+          fi
+          df -h . | tee native-results/disk.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-sdk-setup-evidence
+          path: native-results/
+          if-no-files-found: warn
