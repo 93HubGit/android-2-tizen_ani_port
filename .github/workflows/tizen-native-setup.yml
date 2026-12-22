@@ -10,16 +10,15 @@ jobs:
   sdk:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    env:
-      SDK: /tmp/anilife-tizen-studio
-      DOWNLOAD: /tmp/anilife-tizen-downloads
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Prepare isolated test host
         run: |
-          mkdir -p "$DOWNLOAD" native-results
+          echo "SDK=$HOME/tizen-studio" >> "$GITHUB_ENV"
+          echo "DOWNLOAD=$RUNNER_TEMP/tizen-downloads" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/tizen-downloads" native-results
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           sudo apt-get update
