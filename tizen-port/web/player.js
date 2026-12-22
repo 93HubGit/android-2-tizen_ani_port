@@ -1,36 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 (function(root){
 'use strict';
+const C=typeof module==='object'&&module.exports?require('./tessel-cues.js'):root.TesselCues;
+const S=typeof module==='object'&&module.exports?require('./subtitles.js'):root.PortSubtitles;
 class Player {
-  constructor({native,video,object,status,rect}) {Object.assign(this,{native,video,object,status,rect});this.generation=0;this.active=null;this.seekSerial=0;this.wantPlaying=false;
+  constructor({native,video,object,status,rect,paint=()=>{},tracks=()=>{}}) {Object.assign(this,{native,video,object,status,rect});this.generation=0;this.active=null;this.seekSerial=0;this.wantPlaying=false;
+    this.tracksChanged=tracks;this.sources=[];this.subs=new S.Subtitles({paint,time:()=>this.time(),status});
     if(video.addEventListener){video.addEventListener('ended',()=>{if(this.active==='html'){this.wantPlaying=false;this.status('Completed — rewind or Play to restart');}});video.addEventListener('pause',()=>{if(this.active==='html'&&!this.wantPlaying&&!video.ended)this.status('Paused');});video.addEventListener('playing',()=>{if(this.active==='html')this.status('Playing (HTML5)');});}}
   close(){
-    ++this.generation;++this.seekSerial;this.wantPlaying=false;
+    ++this.generation;++this.seekSerial;this.wantPlaying=false;this.subs.clear();this.sources=[];this.tracksChanged({audio:[],subtitle:[]});
     if(this.active==='native'){try{this.native.stop();}catch(_){}try{this.native.close();}catch(_){}}
     this.video.pause();this.video.removeAttribute('src');this.video.load();
     this.object.hidden=true;this.video.hidden=true;this.active=null;
   }
   async open(source){
-    this.close();const token=this.generation;this.status('Opening media…');
+    this.close();this.sources=source.subtitles||[];const token=this.generation;this.status('Opening media…');
     if(this.native&&source.url!=='test.mp4'){
       this.active='native';this.object.hidden=false;
       try {
         const a=this.native;a.open(source.url);
-        a.setListener({onbufferingstart:()=>{if(token===this.generation)this.status('Buffering…');},onbufferingcomplete:()=>{if(token===this.generation)this.status('Ready');},onstreamcompleted:()=>{if(token===this.generation){this.close();this.status('Completed');}},onerror:e=>{if(token===this.generation){this.close();this.status('AVPlay error: '+e);}}});
+        a.setListener({onsubtitlechange:(duration,text)=>{if(token===this.generation)this.subs.nativeCue(duration,text);},onbufferingstart:()=>{if(token===this.generation)this.status('Buffering…');},onbufferingcomplete:()=>{if(token===this.generation)this.status('Ready');},onstreamcompleted:()=>{if(token===this.generation){this.close();this.status('Completed');}},onerror:e=>{if(token===this.generation){this.close();this.status('AVPlay error: '+e);}}});
         a.setDisplayRect(...this.rect());a.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
         await new Promise((ok,bad)=>{const timer=setTimeout(()=>bad(Error('AVPlay prepare timeout')),20000);a.prepareAsync(()=>{clearTimeout(timer);ok();},e=>{clearTimeout(timer);bad(Error(String(e)));});});
         if(token!==this.generation)return;
-        a.play();this.status('Playing (AVPlay)');return;
+        try{a.setSilentSubtitle(true);}catch(_){}
+        a.play();this.publishTracks();this.status('Playing (AVPlay)');return;
       }catch(e){if(token!==this.generation)return;this.close();this.status('AVPlay failed: '+e.message);throw e;}
     }
     this.active='html';this.wantPlaying=true;this.video.hidden=false;this.video.src=source.url;
-    try {await this.video.play();if(token===this.generation)this.status('Playing (HTML5)');}
+    try {await this.video.play();if(token===this.generation){this.publishTracks();this.status('Playing (HTML5)');}}
     catch(e){if(token===this.generation){this.close();this.status('HTML5 failed: '+e.message);}throw e;}
+  }
+  time(){try{return this.active==='native'?this.native.getCurrentTime()/1000:this.active==='html'?this.video.currentTime:NaN;}catch(_){return NaN;}}
+  publishTracks(){const list=this.active==='native'?C.nativeTracks(this.native):[];
+    this.tracksChanged({audio:list.filter(x=>x.type==='AUDIO'),subtitle:[...list.filter(x=>x.type==='TEXT').map(x=>({...x,key:'native:'+x.index})),...this.sources.map((x,i)=>({...x,key:'external:'+i}))]});
+  }
+  selectAudio(index){if(this.active!=='native')return;try{this.native.setSelectTrack('AUDIO',Number(index));}catch(e){this.status('Audio selection failed: '+e.message);}}
+  selectSubtitle(key){this.subs.clear();if(this.active==='native'){try{this.native.setSilentSubtitle(true);}catch(_){}}
+    if(key==='off')return;
+    if(key.startsWith('external:')){const track=this.sources[Number(key.slice(9))];if(track)this.subs.external(track);return;}
+    if(key.startsWith('native:')&&this.active==='native'){try{this.subs.native();this.native.setSilentSubtitle(false);try{this.native.setSelectTrack('TEXT',Number(key.slice(7)));}catch(_){this.native.setSelectTrack('SUBTITLE',Number(key.slice(7)));}}catch(e){this.subs.clear();try{this.native.setSilentSubtitle(true);}catch(_){}this.status('Embedded subtitle selection failed: '+e.message);}}
   }
   toggle(){if(this.active==='native'){const s=this.native.getState();if(s==='PLAYING')this.native.pause();else if(s==='PAUSED'||s==='READY')this.native.play();}else if(this.active==='html'){if(this.wantPlaying&&!this.video.ended){this.wantPlaying=false;this.video.pause();this.status('Paused');}else{this.wantPlaying=true;if(this.video.ended)this.video.currentTime=0;this.video.play().catch(e=>{this.wantPlaying=false;this.status(e.message);});}}}
   seek(delta){
-    if(!Number.isFinite(delta))return;
-    if(this.active==='native'&&['PLAYING','PAUSED'].includes(this.native.getState())){try{const at=Math.max(0,Math.min(this.native.getDuration(),this.native.getCurrentTime()+delta*1000));this.native.seekTo(at);this.status('Seek requested: '+Math.round(at/1000)+' s');}catch(e){this.status('Seek failed: '+e.message);}return;}
+    if(!Number.isFinite(delta))return;this.subs.seek();
+    if(this.active==='native'&&['PLAYING','PAUSED'].includes(this.native.getState())){try{const at=C.nativeSeekTarget(this.native,delta*1000);this.native.seekTo(at);this.status('Seek requested: '+Math.round(at/1000)+' s');}catch(e){this.status('Seek failed: '+e.message);}return;}
     if(this.active!=='html'||!Number.isFinite(this.video.duration)||this.video.duration<=0){this.status('Media not ready to seek');return;}
     const v=this.video, token=this.generation, serial=++this.seekSerial;
     if(v.ended&&delta<0)this.wantPlaying=true;

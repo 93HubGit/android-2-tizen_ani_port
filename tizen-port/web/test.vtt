@@ -1,0 +1,19 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.000
+Subtitle diagnostics: beginning
+
+00:00:03.000 --> 00:00:08.000
+Cue two: three seconds
+
+00:00:06.000 --> 00:00:10.000
+Overlapping line
+
+00:00:08.000 --> 00:00:15.000
+Cue three: eight seconds
+
+00:00:15.000 --> 00:00:30.000
+Cue four: fifteen seconds
+
+00:00:30.000 --> 00:00:59.000
+Cue five: thirty seconds

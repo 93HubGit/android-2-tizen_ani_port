@@ -20,9 +20,13 @@
         title:text(e.title), category:['sub','dub'].includes(e.category)?e.category:fail('Invalid audio category'),
         sources:unique(list(e.sources,50).map(s=>{
           if (!['mp4','hls','dash'].includes(s.container)) fail('Unsupported media type');
-          if (s.drm || s.parts || s.audioTracks || Object.keys(s.headers||{}).length || (s.subtitles||[]).length) fail('Typed transport not supported');
+          if (s.drm || s.parts || s.audioTracks || Object.keys(s.headers||{}).length) fail('Typed transport not supported');
           return {id:text(s.id,128), label:text(s.label), container:s.container,
-            url:bundled&&s.url==='test.mp4'?'test.mp4':https(s.url)};
+            url:bundled&&s.url==='test.mp4'?'test.mp4':https(s.url),
+            subtitles:list(s.subtitles===undefined?[]:s.subtitles,30).map(sub=>{
+              if(!sub||!['srt','vtt','ass','ssa'].includes(sub.format)||sub.headers||sub.drm)fail('Unsupported subtitle transport');
+              return {label:text(sub.label,128),format:sub.format,url:bundled&&sub.url==='test.vtt'?'test.vtt':https(sub.url)};
+            })};
         }))
       })))
     })))});
