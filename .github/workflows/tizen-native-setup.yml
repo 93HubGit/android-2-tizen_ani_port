@@ -9,7 +9,7 @@ permissions:
 jobs:
   sdk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +72,44 @@ jobs:
       - name: Identify exact TV package IDs in the offline 9.0 image
         run: |
           unzip -p "$DOWNLOAD/tv9.zip" pkg_list_ubuntu-64 | grep -E "^(Package|Label|Version|Attribute|Install-dependency) :" | tee native-results/tv9-packages.txt
+      - name: Select archived TV 9.0, not the current online TV version
+        run: |
+          set -euo pipefail
+          PM="$SDK/package-manager/package-manager-cli.bin"
+          "$PM" extra --list | tee native-results/extension-list.txt
+          # Disable only the vendor's online TV repository, leaving the local 9.0 archive active.
+          online=$(awk '/^Index[[:space:]]*:/ {idx=$NF} /^Repository[[:space:]]*:/ && /stv_ext_public/ {print idx}' native-results/extension-list.txt)
+          for id in $online; do "$PM" extra -dact "$id"; done
+          "$PM" show-pkgs --tree | tee native-results/packages-selected.txt
+          grep -E 'TV-SAMSUNG-Public-Emulator[[:space:]]+9\.0\.0' native-results/packages-selected.txt
+      - name: Install TV 9.0 emulator and manager
+        run: |
+          set -euo pipefail
+          PM="$SDK/package-manager/package-manager-cli.bin"
+          "$PM" install --accept-license --no-java-check Emulator | tee native-results/emulator-manager-install.log
+          "$PM" install --accept-license --no-java-check TV-SAMSUNG-Public-Emulator | tee native-results/emulator-install.log
+          test -x "$SDK/tools/emulator/bin/em-cli"
+          test -f "$SDK/platforms/tizen-9.0/tv-samsung/emulator-images/tv-samsung-9.0-x86/emulimg-9.0.x86"
+      - name: Create and boot the exact TV 9.0 emulator
+        run: |
+          set -euo pipefail
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          Xvfb :99 -screen 0 1920x1080x24 > native-results/xvfb.log 2>&1 &
+          EM="$SDK/tools/emulator/bin/em-cli"
+          "$EM" list-package | tee native-results/emulator-platforms.txt
+          grep -F tv-samsung-9.0-x86 native-results/emulator-platforms.txt
+          "$EM" create -n Anilife-TV9 -p tv-samsung-9.0-x86 | tee native-results/emulator-create.log
+          "$EM" launch -n Anilife-TV9 > native-results/emulator-launch.log 2>&1 &
+          for n in $(seq 1 60); do
+            "$SDK/tools/sdb" devices | tee native-results/emulator-devices.txt
+            if grep -Eq '^emulator-[0-9]+[[:space:]]+device' native-results/emulator-devices.txt; then
+              echo "TV 9.0 emulator attached over SDB"
+              exit 0
+            fi
+            sleep 5
+          done
+          cat native-results/emulator-launch.log
+          exit 1
       - name: Capture setup evidence without publishing vendor SDK
         if: always()
         run: |
